@@ -191,6 +191,22 @@ export interface MarketplaceProduct {
   allowEmail?: boolean;
 }
 
+export interface SellerReview {
+  id: string;
+  sellerUid: string;
+  sellerName: string;
+  productId?: string;
+  productTitle?: string;
+  reviewerUid: string;
+  reviewerName: string;
+  rating: number;
+  comment: string;
+  sellerReply?: string;
+  sellerRepliedAt?: string;
+  hiddenByAdmin: boolean;
+  createdAt: string;
+}
+
 export type ConversationContextType = 'service' | 'product' | 'general';
 
 export interface Conversation {
@@ -310,7 +326,7 @@ export interface BackendHealthSnapshot {
   crashCount: number;
   unresolvedCrashCount: number;
   firestoreConfigured: boolean;
-  geminiConfigured: boolean;
+  smartSearchReady: boolean;
   payments: IntegrationStatus['payments'];
   sms: IntegrationStatus['sms'];
   dailyVisitorsToday: number;
@@ -336,6 +352,7 @@ export interface MarketplaceState {
   listingFlags: ListingFlag[];
   payments: PaymentRecord[];
   users: AdminUserSummary[];
+  sellerReviews: SellerReview[];
   subscriptionMonthlyPriceZar: number;
 }
 

@@ -604,6 +604,10 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                   </button>
                 </p>
               </div>
+              <p className="text-xs text-[#6B7075]">
+                8420 Pages is a local directory only and is not responsible for quotes, workmanship,
+                payments, or agreements between customers and advertisers.
+              </p>
             </form>
           )}
         </section>

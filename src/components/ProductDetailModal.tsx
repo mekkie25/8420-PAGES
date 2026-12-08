@@ -178,7 +178,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[#6B7075]">
-                  Meet in a safe public spot or inspect the item in person before paying.
+                  Meet in a safe public spot and inspect before paying. 8420 Pages is a directory
+                  only and is not responsible for transactions between buyers and sellers.
                 </p>
                 <button
                   type="button"

@@ -12,6 +12,7 @@ import {
 import { IntegrationStatus, PortfolioPhoto, ProviderProfile } from '../types';
 import { evaluateProfileCompleteness } from '../utils/profileCompleteness';
 import { compressImageFile } from '../utils/imageCompress';
+import { checkProhibitedContent } from '../utils/contentModeration';
 import { CategorizedPhotosEditor, ServiceCatalogEditor } from './ProviderCatalogEditor';
 
 interface ProviderOnboardingWizardProps {
@@ -224,15 +225,34 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
       setSubmitError('Please go back to Step 1 and enter your full name.');
       return;
     }
+    const finalCategory =
+      form.category === 'Other Services' && customCategory.trim().length >= 2
+        ? customCategory.trim().slice(0, 60)
+        : form.category;
+    const mod = checkProhibitedContent([
+      { label: 'businessName', text: form.businessName },
+      { label: 'ownerName', text: form.ownerName },
+      { label: 'category', text: finalCategory },
+      { label: 'description', text: form.description },
+      { label: 'qualifications', text: form.qualifications },
+      {
+        label: 'services',
+        text: form.services.map((s) => `${s.name} ${s.subCategory || ''}`).join(' '),
+      },
+    ]);
+    if (!mod.allowed) {
+      setSubmitError(
+        mod.reason ||
+          'Prohibited services or illegal content cannot be listed on 8420 Pages.'
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const cleanServices = form.services.filter(
         (s) => s.name.trim().length > 0 && s.priceRange.trim().length > 0
       );
-      const finalCategory =
-        form.category === 'Other Services' && customCategory.trim().length >= 2
-          ? customCategory.trim().slice(0, 60)
-          : form.category;
       const created = await onCompleteSignup({
         ...form,
         category: finalCategory,
@@ -763,6 +783,17 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               </p>
             </div>
 
+            <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] text-xs text-[#42464A] space-y-1">
+              <p className="font-semibold text-[#181A1B]">
+                Advertiser Responsibility &amp; Safety Rules
+              </p>
+              <p>
+                8420 Pages is an advertising directory only and is not responsible for agreements,
+                workmanship, quotes, or payments between you and customers. Illegal drugs,
+                prostitution/adult services, weapons, and fraudulent listings are strictly prohibited.
+              </p>
+            </div>
+
             {submitError && (
               <p className="text-sm text-[#B91C1C] bg-[#FEF2F2] p-3 rounded-xl">{submitError}</p>
             )}
@@ -822,6 +853,33 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   }
                   if (form.ownerName.trim().length < 1) {
                     setStepError('Please enter your full name.');
+                    return;
+                  }
+                  const step1Cat =
+                    form.category === 'Other Services' && customCategory.trim().length >= 2
+                      ? customCategory.trim()
+                      : form.category;
+                  const mod = checkProhibitedContent([
+                    { label: 'businessName', text: form.businessName },
+                    { label: 'ownerName', text: form.ownerName },
+                    { label: 'category', text: step1Cat },
+                    { label: 'description', text: form.description },
+                  ]);
+                  if (!mod.allowed) {
+                    setStepError(mod.reason || 'Prohibited content is not allowed.');
+                    return;
+                  }
+                }
+                if (step === 2) {
+                  const mod2 = checkProhibitedContent([
+                    { label: 'qualifications', text: form.qualifications },
+                    {
+                      label: 'services',
+                      text: form.services.map((s) => `${s.name} ${s.subCategory || ''}`).join(' '),
+                    },
+                  ]);
+                  if (!mod2.allowed) {
+                    setStepError(mod2.reason || 'Prohibited content is not allowed.');
                     return;
                   }
                 }

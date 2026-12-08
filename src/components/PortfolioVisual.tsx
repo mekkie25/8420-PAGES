@@ -50,7 +50,7 @@ export const ProviderAvatar: React.FC<AvatarProps> = ({
         style={{ backgroundColor: bg }}
         aria-label={name}
       >
-        <span className="text-lg">{initials.slice(0, 2).toUpperCase()}</span>
+        <span className="text-sm md:text-lg">{initials.slice(0, 2).toUpperCase()}</span>
       </div>
     );
   }
@@ -68,7 +68,7 @@ export const ProviderAvatar: React.FC<AvatarProps> = ({
         className={`${sizeClass} rounded-xl bg-[#1B5E3F] text-white flex items-center justify-center font-display font-semibold shrink-0 select-none`}
         aria-label={name}
       >
-        <span className="text-lg">{initials || '84'}</span>
+        <span className="text-sm md:text-lg">{initials || '84'}</span>
       </div>
     );
   }
@@ -90,7 +90,7 @@ interface WorkPhotoProps {
   aspectClass?: string;
 }
 
-const SVG_PRESETS: Record<
+export const SVG_PRESETS: Record<
   string,
   { bg: string; fg: string; accent: string; label: string; kind: string }
 > = {

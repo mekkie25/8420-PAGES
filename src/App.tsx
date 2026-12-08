@@ -1,27 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
-  ArrowDown,
-  ArrowDownAZ,
-  ArrowDownZA,
   ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  ArrowUpDown,
   ClipboardList,
-  DollarSign,
   Home,
   LogIn,
   LogOut,
   MessageSquare,
   Plus,
+  QrCode,
   Search,
   Send,
   Shield,
   ShoppingBag,
-  SlidersHorizontal,
   Sparkles,
-  Star,
   Store,
   User as UserIcon,
   X,
@@ -86,12 +78,16 @@ import { CustomerDashboard } from './components/CustomerDashboard';
 import { ProviderDashboard } from './components/ProviderDashboard';
 import { ProviderOnboardingWizard } from './components/ProviderOnboardingWizard';
 import { AdminPanel } from './components/AdminPanel';
-import { getCategoryIcon } from './components/PortfolioVisual';
-import { ProductCard, ProductsMarketplace } from './components/ProductsMarketplace';
+import { ProductsMarketplace } from './components/ProductsMarketplace';
 import { SellProductModal } from './components/SellProductModal';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { MessengerCenter } from './components/MessengerCenter';
 import { FlagListingModal } from './components/FlagListingModal';
+import { LegalModal, LegalTab } from './components/LegalModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { ShareAppModal } from './components/ShareAppModal';
+import { runSmartLocalSearch } from './utils/smartSearch';
+import { checkProhibitedContent } from './utils/contentModeration';
 import {
   BrowseMode,
   BrowseModeToggle,
@@ -116,44 +112,6 @@ type ServiceSortOption =
   | 'price_asc'
   | 'price_desc';
 
-const SERVICE_SORT_OPTIONS: Array<{
-  value: ServiceSortOption;
-  label: string;
-  showText?: boolean;
-}> = [
-  { value: 'highest_rated', label: 'Highest rated', showText: true },
-  { value: 'alpha_asc', label: 'Alphabetically (A to Z)' },
-  { value: 'alpha_desc', label: 'Reverse alphabetical (Z to A)' },
-  { value: 'price_asc', label: 'Price lowest to highest' },
-  { value: 'price_desc', label: 'Price highest to lowest' },
-];
-
-function renderServiceSortIcon(option: ServiceSortOption) {
-  switch (option) {
-    case 'alpha_asc':
-      return <ArrowDownAZ size={18} />;
-    case 'alpha_desc':
-      return <ArrowDownZA size={18} />;
-    case 'price_asc':
-      return (
-        <span className="inline-flex items-center -space-x-0.5">
-          <DollarSign size={16} />
-          <ArrowUp size={15} />
-        </span>
-      );
-    case 'price_desc':
-      return (
-        <span className="inline-flex items-center -space-x-0.5">
-          <DollarSign size={16} />
-          <ArrowDown size={15} />
-        </span>
-      );
-    case 'highest_rated':
-    default:
-      return <Star size={15} />;
-  }
-}
-
 const SERVICE_AREA_FILTERS = [
   'All areas',
   'Postmasburg Town',
@@ -166,11 +124,10 @@ const SERVICE_AREA_FILTERS = [
 ];
 
 const QUICK_SEARCH_EXAMPLES = [
-  'my geyser is leaking',
-  'someone to bake a birthday cake',
-  'a plumber who works weekends',
-  'help with my tax return',
-  'my bakkie needs a service',
+  'My geyser is leaking',
+  'Birthday cake baker',
+  'Bakkie service',
+  'Tax return help',
 ];
 
 const DEFAULT_INTEGRATION_STATUS: IntegrationStatus = {
@@ -199,6 +156,8 @@ export default function App() {
 
   const [view, setView] = useState<AppView>('home');
   const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginModalError, setLoginModalError] = useState('');
+  const [postLoginView, setPostLoginView] = useState<AppView | null>(null);
   const [selectedProviderId, setSelectedProviderId] = useState<string>('prov-1');
   const [quickViewItem, setQuickViewItem] = useState<{
     providerId: string;
@@ -207,6 +166,8 @@ export default function App() {
   const [activeProfileProviderId, setActiveProfileProviderId] = useState<string | null>(null);
   const [showSellModal, setShowSellModal] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<MarketplaceProduct | null>(null);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+  const [showShareModal, setShowShareModal] = useState(false);
   const [flagTarget, setFlagTarget] = useState<{
     targetType: ListingFlagTargetType;
     targetId: string;
@@ -234,8 +195,7 @@ export default function App() {
   const [selectedAreaFilter, setSelectedAreaFilter] = useState<string>('All areas');
   const [ratingFilter, setRatingFilter] = useState<'all' | '4_plus' | 'weekends'>('all');
   const [serviceSort, setServiceSort] = useState<ServiceSortOption>('highest_rated');
-  const [filterSortTab, setFilterSortTab] = useState<'filter' | 'sort'>('filter');
-  const [showAllCategoryChips, setShowAllCategoryChips] = useState(false);
+  const [categoryFilterMode, setCategoryFilterMode] = useState<'all' | 'category'>('all');
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([]);
   const [servicesBrowseMode, setServicesBrowseMode] = useState<BrowseMode>(() => {
     try {
@@ -278,7 +238,12 @@ export default function App() {
           subscriptionMonthlyPriceZar: loaded.monthlyPriceZar,
         });
       } catch (err) {
-        console.error('Could not load Firestore state:', err);
+        const msg = err instanceof Error ? err.message : String(err || '');
+        if (msg.includes('client is offline') || msg.includes('unavailable')) {
+          console.warn('Firestore temporarily unreachable; using local fallback data.');
+        } else {
+          console.error('Could not load Firestore state:', err);
+        }
       }
     },
     []
@@ -288,28 +253,43 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
-      if (user) {
-        const account = await ensureUserDocs(
-          user.uid,
-          user.displayName || 'Postmasburg Resident',
-          user.email || ''
-        );
-        setCustomer(account);
-        const adminFlag =
-          Boolean(user.emailVerified) &&
-          user.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
-        await refreshCloud(user.uid, adminFlag);
-      } else {
-        setCustomer({
-          id: 'guest',
-          uid: 'guest',
-          name: 'Guest Resident',
-          phone: '',
-          area: 'Postmasburg Town Centre',
-        });
-        await refreshCloud(undefined, false);
+      try {
+        if (user) {
+          try {
+            const account = await ensureUserDocs(
+              user.uid,
+              user.displayName || 'Postmasburg Resident',
+              user.email || ''
+            );
+            setCustomer(account);
+          } catch (err) {
+            console.warn('Could not sync user profile document yet:', err);
+            setCustomer({
+              id: user.uid,
+              uid: user.uid,
+              name: user.displayName || 'Postmasburg Resident',
+              phone: '',
+              email: user.email || '',
+              area: 'Postmasburg Town Centre',
+            });
+          }
+          const adminFlag =
+            Boolean(user.emailVerified) &&
+            user.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
+          await refreshCloud(user.uid, adminFlag);
+        } else {
+          setCustomer({
+            id: 'guest',
+            uid: 'guest',
+            name: 'Guest Resident',
+            phone: '',
+            area: 'Postmasburg Town Centre',
+          });
+          await refreshCloud(undefined, false);
+        }
+      } finally {
+        setAuthReady(true);
       }
-      setAuthReady(true);
     });
     return unsubscribe;
   }, [refreshCloud]);
@@ -495,34 +475,69 @@ export default function App() {
         ? String((err as { code?: unknown }).code || '')
         : '';
     if (code === 'auth/unauthorized-domain') {
-      return 'This domain is not authorized for Google Sign-In in Firebase Authentication yet.';
+      const currentHost =
+        typeof window !== 'undefined' && window.location?.hostname
+          ? window.location.hostname
+          : 'this app domain';
+      return `Google Sign-In is not authorized for "${currentHost}" yet. In Firebase Console (project gen-lang-client-0504063957 → Authentication → Settings → Authorized domains), add "${currentHost}" and try again.`;
     }
     if (code === 'auth/popup-blocked') {
-      return 'Google sign-in popup was blocked by your browser. Please allow popups and try again.';
+      return 'Google sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
     }
-    return 'Google sign-in popup was closed or blocked. Please try again.';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'Google sign-in window was closed before completing sign-in. Please try again.';
+    }
+    return 'Google sign-in could not complete. Please try again.';
+  };
+
+  const signInWithGooglePopup = async () => {
+    try {
+      return await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const message = formatSignInError(err);
+      console.warn('Google Sign-In did not complete:', message);
+      throw new Error(message);
+    }
   };
 
   const handleSignIn = async () => {
     try {
-      await signInWithPopup(auth, googleProvider);
+      setLoginModalError('');
+      await signInWithGooglePopup();
     } catch (err) {
-      console.error('Sign-in failed:', err);
-      setStatusBanner(formatSignInError(err));
+      const msg = err instanceof Error ? err.message : formatSignInError(err);
+      setStatusBanner(msg);
+      setLoginModalError(msg);
     }
   };
 
   const handlePortalSignIn = async (targetView: AppView, forceNewLogin = false) => {
     try {
+      setLoginModalError('');
       if (!firebaseUser || forceNewLogin) {
-        await signInWithPopup(auth, googleProvider);
+        await signInWithGooglePopup();
       }
+      const nextView =
+        postLoginView && targetView !== 'admin' ? postLoginView : targetView;
+      setPostLoginView(null);
       setShowLoginModal(false);
-      setView(targetView);
+      setView(nextView);
     } catch (err) {
-      console.error('Sign-in failed:', err);
-      setStatusBanner(formatSignInError(err));
+      const msg = err instanceof Error ? err.message : formatSignInError(err);
+      setLoginModalError(msg);
+      setStatusBanner(msg);
     }
+  };
+
+  const handleAddMyServicesClick = () => {
+    if (firebaseUser) {
+      setView('onboarding');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setLoginModalError('');
+    setPostLoginView('onboarding');
+    setShowLoginModal(true);
   };
 
   const handleSignOut = async () => {
@@ -637,26 +652,48 @@ export default function App() {
     if (!trimmed) return;
     setSearchInput(trimmed);
     setView('home');
-    setSearching(true);
     setSearchError('');
     setTownRequestSent(false);
 
+    const mod = checkProhibitedContent([{ label: 'search', text: trimmed }]);
+    if (!mod.allowed) {
+      setSearchResult(null);
+      setSearchError(
+        mod.reason ||
+          'This search contains prohibited items or services and is blocked by Restriction Mode.'
+      );
+      return;
+    }
+
+    setSearching(true);
     try {
-      const res = await fetch('/api/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      let typed: SearchResponse;
+      try {
+        const res = await fetch('/api/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query: trimmed,
+            providers: state.providers,
+            reviews: state.reviews,
+            categories: state.categories,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Search could not complete.');
+        }
+        typed = data as SearchResponse;
+      } catch {
+        // Guaranteed deterministic client-side fallback (zero external API keys)
+        typed = runSmartLocalSearch({
           query: trimmed,
           providers: state.providers,
           reviews: state.reviews,
           categories: state.categories,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Search could not complete.');
+        });
       }
-      const typed = data as SearchResponse;
+
       setSearchResult(typed);
       setTownRequestCategory(typed.suggestedCategory || state.categories[0] || 'Plumbing');
       setTownRequestDetails(trimmed);
@@ -706,7 +743,7 @@ export default function App() {
     let activeUser = firebaseUser;
     let activeCustomer = customer;
     if (!activeUser) {
-      const cred = await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithGooglePopup();
       activeUser = cred.user;
       activeCustomer = await ensureUserDocs(
         activeUser.uid,
@@ -753,6 +790,15 @@ export default function App() {
   const handlePostOpenTownRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchResult) return;
+    const mod = checkProhibitedContent([
+      { label: 'searchQuery', text: searchResult.query },
+      { label: 'categoryHint', text: townRequestCategory },
+      { label: 'details', text: townRequestDetails },
+    ]);
+    if (!mod.allowed) {
+      setStatusBanner(mod.reason || 'Prohibited requests are blocked by Restriction Mode.');
+      return;
+    }
     if (!firebaseUser) {
       await handleSignIn();
       return;
@@ -861,7 +907,7 @@ export default function App() {
   }) => {
     let activeUser = firebaseUser;
     if (!activeUser) {
-      const cred = await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithGooglePopup();
       activeUser = cred.user;
       const account = await ensureUserDocs(
         activeUser.uid,
@@ -911,14 +957,19 @@ export default function App() {
     let activeUser = firebaseUser;
     let activeCustomer = customer;
     if (!activeUser) {
-      const cred = await signInWithPopup(auth, googleProvider);
-      activeUser = cred.user;
-      activeCustomer = await ensureUserDocs(
-        activeUser.uid,
-        activeUser.displayName || 'Postmasburg Resident',
-        activeUser.email || ''
-      );
-      setCustomer(activeCustomer);
+      try {
+        const cred = await signInWithGooglePopup();
+        activeUser = cred.user;
+        activeCustomer = await ensureUserDocs(
+          activeUser.uid,
+          activeUser.displayName || 'Postmasburg Resident',
+          activeUser.email || ''
+        );
+        setCustomer(activeCustomer);
+      } catch (err) {
+        setStatusBanner(err instanceof Error ? err.message : formatSignInError(err));
+        return;
+      }
     }
 
     const sellerUid = params.sellerUid || `seller-${params.contextId}`;
@@ -953,16 +1004,11 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const availableProducts = useMemo(
-    () => state.products.filter((p) => p.status === 'available'),
-    [state.products]
-  );
-
   const isBusinessPortal = view === 'provider' || view === 'onboarding';
   const isOwnerPortal = view === 'admin';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F9F9F7] text-[#181A1B] pb-20 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-[#F9F9F7] text-[#181A1B] pb-16 md:pb-0">
       {/* SEPARATE PORTAL TOP HEADERS */}
       {isOwnerPortal ? (
         <header className="bg-[#181A1B] text-white border-b border-[#2D3134]">
@@ -1059,11 +1105,11 @@ export default function App() {
         </header>
       ) : (
         <header className="bg-white border-b border-[#E5E3DC]">
-          <div className="max-w-6xl mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-6">
+          <div className="max-w-6xl mx-auto px-3 md:px-6 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-6">
             <button
               type="button"
               onClick={() => setView('home')}
-              className="font-display text-xl font-bold tracking-tight text-[#181A1B] whitespace-nowrap shrink-0 cursor-pointer"
+              className="font-display text-lg md:text-xl font-bold tracking-tight text-[#181A1B] whitespace-nowrap shrink-0 cursor-pointer"
             >
               8420 Pages
             </button>
@@ -1130,20 +1176,30 @@ export default function App() {
               )}
             </nav>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => setShowShareModal(true)}
+                className="inline-flex items-center gap-1.5 min-h-[34px] md:min-h-[40px] px-2.5 md:px-3 py-1.5 md:py-2 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Share link, download printable QR poster, or save to home screen"
+              >
+                <QrCode className="w-3.5 h-3.5 md:w-[15px] md:h-[15px] text-[#1B5E3F]" />
+                <span className="hidden sm:inline">Share / QR</span>
+              </button>
               {firebaseUser ? (
                 <>
                   <button
                     type="button"
                     onClick={() => setView('onboarding')}
-                    className="hidden sm:inline-flex min-h-[40px] px-3.5 py-2 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="hidden lg:inline-flex min-h-[40px] px-3.5 py-2 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     List Your Business
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowLoginModal(true)}
-                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#181A1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[34px] md:min-h-[40px] px-2.5 md:px-3.5 py-1.5 md:py-2 rounded-lg md:rounded-xl bg-[#181A1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {customer.name.split(' ')[0]} · Portals
                   </button>
@@ -1153,16 +1209,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setView('onboarding')}
-                    className="hidden sm:inline-flex min-h-[40px] px-3.5 py-2 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="hidden lg:inline-flex min-h-[40px] px-3.5 py-2 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     List Your Business
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowLoginModal(true)}
-                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[34px] md:min-h-[40px] px-3 md:px-4 py-1.5 md:py-2 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <LogIn size={16} />
+                    <LogIn className="w-3.5 h-3.5 md:w-4 md:h-4" />
                     <span>Sign In</span>
                   </button>
                 </>
@@ -1172,7 +1228,7 @@ export default function App() {
         </header>
       )}
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 md:px-6 py-6 md:py-8 space-y-6">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3 md:px-6 py-3 md:py-8 space-y-4 md:space-y-6">
         {/* Account & Cloud Status Toolbar (shown when signed in or inside private portals) */}
         {authReady && (firebaseUser || isBusinessPortal || isOwnerPortal) && (
           <div className="bg-white rounded-2xl border border-[#E5E3DC] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1243,12 +1299,21 @@ export default function App() {
         )}
 
         {statusBanner && (
-          <div className="p-3.5 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] flex items-center justify-between gap-3 text-sm font-medium text-[#1B5E3F]">
+          <div
+            className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 text-sm font-medium ${
+              statusBanner.includes('not authorized') ||
+              statusBanner.includes('blocked') ||
+              statusBanner.includes('could not') ||
+              statusBanner.includes('Blocked')
+                ? 'bg-[#FEF9EC] border-[#FDE68A] text-[#92400E]'
+                : 'bg-[#EEF5F0] border-[#C6DFCD] text-[#1B5E3F]'
+            }`}
+          >
             <span>{statusBanner}</span>
             <button
               type="button"
               onClick={() => setStatusBanner('')}
-              className="text-xs underline cursor-pointer"
+              className="text-xs underline cursor-pointer shrink-0"
             >
               Dismiss
             </button>
@@ -1257,88 +1322,103 @@ export default function App() {
 
         {/* HOME VIEW (SERVICES SECTION) */}
         {view === 'home' && (
-          <div className="space-y-10">
-            <section className="rounded-3xl overflow-hidden border border-[#E5E3DC] bg-[#181A1B] relative">
+          <div className="space-y-4 md:space-y-10">
+            <section className="rounded-2xl md:rounded-3xl overflow-hidden border border-[#E5E3DC] bg-[#0B2239] relative shadow-sm">
               <img
-                src="/src/assets/images/postmasburg_hero_town_1796719209603.jpg"
-                alt="Postmasburg main street in morning sunlight"
-                referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover opacity-55"
+                src="/assets/aistudio/Postmasburg_Sunset_Welcome_Banner__1__cabd057a.png"
+                alt="Postmasburg 1893–1993 stone monument and water tower at sunset"
+                className="absolute inset-0 w-full h-full object-cover object-right md:object-[82%_center]"
               />
               <div
-                className="absolute inset-0 bg-gradient-to-t from-[#111314]/95 via-[#111314]/75 to-[#111314]/55"
+                className="absolute inset-0 bg-gradient-to-r from-[#071B30]/88 via-[#071B30]/62 md:via-[#071B30]/45 to-[#071B30]/20 md:to-transparent"
                 aria-hidden="true"
               />
 
-              <div className="relative z-10 p-6 sm:p-8 md:p-12 max-w-3xl space-y-5">
-                <div className="space-y-2.5">
-                  <p className="text-sm font-medium text-[#D5E8DC]">
-                    Postmasburg (8420) Local Directory · {liveProviders.length} verified businesses
-                  </p>
-                  <h1 className="font-display text-3xl sm:text-4xl md:text-5xl font-bold text-white leading-[1.12] [text-wrap:balance]">
-                    Tell us what you need help with in Postmasburg
-                  </h1>
-                  <p className="text-base text-[#E5E7EB] leading-relaxed max-w-2xl">
-                    Type in your own everyday words. We match you with trusted local plumbers,
-                    bakers, mechanics, electricians, and tutors with verified reviews.
-                  </p>
-                </div>
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    runSearch(searchInput);
-                  }}
-                  className="bg-white rounded-2xl p-2 flex flex-col sm:flex-row gap-2 shadow-lg"
-                >
-                  <div className="flex-1 flex items-center gap-3 px-3">
-                    <Search size={20} className="text-[#5E6266] shrink-0" />
-                    <input
-                      type="text"
-                      value={searchInput}
-                      onChange={(e) => setSearchInput(e.target.value)}
-                      placeholder="e.g. my geyser is leaking, or a baker for a birthday cake"
-                      aria-label="Describe what service you need"
-                      className="w-full min-h-[48px] text-base text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent"
-                    />
-                    {searchInput && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchInput('');
-                          setSearchResult(null);
-                          setSearchError('');
-                        }}
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer"
-                        aria-label="Clear search"
-                      >
-                        <X size={18} />
-                      </button>
-                    )}
+              <div className="relative z-10 p-3.5 sm:p-5 md:px-8 md:py-7">
+                <div className="w-full md:max-w-[60%] lg:max-w-[57%] space-y-2.5 md:space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
+                      Postmasburg (8420) Directory
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleAddMyServicesClick}
+                      className="min-h-[30px] md:min-h-[36px] px-2.5 md:px-3.5 py-1 md:py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-[11px] md:text-xs inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
+                    >
+                      <Plus className="w-3.5 h-3.5 md:w-[15px] md:h-[15px]" />
+                      <span>Add My Services</span>
+                    </button>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={searching}
-                    className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-base inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Sparkles size={18} />
-                    <span>{searching ? 'Searching...' : 'Find Help'}</span>
-                  </button>
-                </form>
 
-                <div className="space-y-2">
-                  <p className="text-xs text-[#D1D5DB]">Tap an example to try smart search:</p>
-                  <div className="flex flex-wrap gap-2">
-                    {QUICK_SEARCH_EXAMPLES.map((example) => (
-                      <button
-                        key={example}
-                        type="button"
-                        onClick={() => runSearch(example)}
-                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white/14 hover:bg-white/24 text-white text-xs sm:text-sm font-medium border border-white/20 transition-colors cursor-pointer"
-                      >
-                        “{example}”
-                      </button>
-                    ))}
+                  <div className="space-y-1">
+                    <h1 className="font-display text-xl sm:text-3xl md:text-[2.15rem] font-bold text-white leading-[1.13] [text-wrap:balance] drop-shadow-sm">
+                      Find local help fast
+                    </h1>
+                    <p className="hidden sm:block text-xs md:text-sm text-white/90 leading-snug max-w-xl drop-shadow-xs">
+                      Type what you need to match with trusted local plumbers, bakers, mechanics,
+                      electricians, and tutors.
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      runSearch(searchInput);
+                    }}
+                    className="bg-white/95 backdrop-blur-xs rounded-xl md:rounded-2xl p-1 md:p-1.5 flex flex-row items-center gap-1 md:gap-1.5 shadow-xl border border-white/40"
+                  >
+                    <div className="flex-1 flex items-center gap-2 px-2.5 md:px-3 min-w-0">
+                      <Search className="w-4 h-4 md:w-[18px] md:h-[18px] text-[#5E6266] shrink-0" />
+                      <input
+                        type="text"
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                        placeholder="e.g. leaking geyser, birthday cake, mechanic"
+                        aria-label="Describe what service you need"
+                        className="w-full min-h-[36px] md:min-h-[42px] text-xs sm:text-sm md:text-base text-[#181A1B] placeholder:text-[#6E7378] focus:outline-none bg-transparent min-w-0"
+                      />
+                      {searchInput && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchInput('');
+                            setSearchResult(null);
+                            setSearchError('');
+                          }}
+                          className="min-h-[30px] min-w-[30px] md:min-h-[34px] md:min-w-[34px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
+                          aria-label="Clear search"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={searching}
+                      className="min-h-[36px] md:min-h-[42px] px-3 md:px-5 py-1.5 md:py-2 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm md:text-base inline-flex items-center justify-center gap-1.5 md:gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 md:w-[17px] md:h-[17px]" />
+                      <span className="hidden sm:inline">{searching ? 'Searching...' : 'Find Help'}</span>
+                      <span className="sm:hidden">{searching ? '...' : 'Find'}</span>
+                    </button>
+                  </form>
+
+                  <div className="space-y-1 md:space-y-1.5">
+                    <p className="hidden sm:block text-xs font-medium text-white/85 drop-shadow-xs">
+                      Try a common search:
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {QUICK_SEARCH_EXAMPLES.map((example) => (
+                        <button
+                          key={example}
+                          type="button"
+                          onClick={() => runSearch(example)}
+                          className="min-h-[28px] md:min-h-[32px] px-2.5 py-1 rounded-lg bg-[#071B30]/55 hover:bg-[#1B5E3F] text-white text-[11px] md:text-xs font-medium border border-white/25 backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          {example}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1355,7 +1435,8 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-xs font-medium text-[#1B5E3F]">
-                      Smart search results · Ranked by best fit, verified rating &amp; reviews
+                      Smart search results · Cross-checked across profiles, phrases &amp; verified
+                      reviews
                     </p>
                     <h2 className="font-display text-2xl font-bold text-[#181A1B]">
                       Results for “{searchResult.query}”
@@ -1363,7 +1444,11 @@ export default function App() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSearchResult(null)}
+                    onClick={() => {
+                      setSearchResult(null);
+                      setSearchInput('');
+                      setSearchError('');
+                    }}
                     className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm font-medium cursor-pointer"
                   >
                     Show all businesses
@@ -1448,13 +1533,14 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                    {searchResult.matches.map((m) => (
+                    {searchResult.matches.map((m, idx) => (
                       <ProviderCard
                         key={m.provider.id}
                         provider={m.provider}
                         avgRating={m.avgRating}
                         reviewCount={m.reviewCount}
                         matchReason={m.reason}
+                        isRecommended={idx === 0 && m.relevanceTier >= 2}
                         onSelect={(p) => handleOpenQuickView(p.id, m.reason)}
                       />
                     ))}
@@ -1463,27 +1549,27 @@ export default function App() {
               </section>
             )}
 
-            <section ref={servicesSectionRef} className="space-y-5 scroll-mt-4">
-              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+            <section ref={servicesSectionRef} className="space-y-3 md:space-y-5 scroll-mt-4">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-2 md:gap-3">
                 <div>
-                  <h2 className="font-display text-2xl font-bold text-[#181A1B]">
+                  <h2 className="font-display text-lg sm:text-xl md:text-2xl font-bold text-[#181A1B]">
                     Browse trusted Postmasburg businesses
                   </h2>
-                  <p className="text-sm text-[#5E6266] mt-0.5">
+                  <p className="hidden sm:block text-sm text-[#5E6266] mt-0.5">
                     Only 100% complete, phone-verified, admin-approved businesses with active
                     listings appear here.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-sm font-medium text-[#5E6266] tabular-nums">
+                <div className="flex items-center justify-between sm:justify-start gap-2 md:gap-3">
+                  <span className="text-xs md:text-sm font-medium text-[#5E6266] tabular-nums">
                     {browsableProviders.length === 0
-                      ? `0 of ${liveProviders.length} live`
+                      ? `0 of ${liveProviders.length}`
                       : servicesBrowseMode === 'continuous'
-                      ? `Showing all ${browsableProviders.length} of ${liveProviders.length} live`
-                      : `Showing ${(safeServicesPage - 1) * LISTINGS_PER_PAGE + 1}–${Math.min(
+                      ? `All ${browsableProviders.length} live`
+                      : `${(safeServicesPage - 1) * LISTINGS_PER_PAGE + 1}–${Math.min(
                           safeServicesPage * LISTINGS_PER_PAGE,
                           browsableProviders.length
-                        )} of ${browsableProviders.length} live`}
+                        )} of ${browsableProviders.length}`}
                   </span>
                   <BrowseModeToggle
                     mode={servicesBrowseMode}
@@ -1492,254 +1578,171 @@ export default function App() {
                 </div>
               </div>
 
-              {/* FILTER & SORTER TABS PANEL */}
-              <div className="bg-white rounded-2xl border border-[#E5E3DC] p-4 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F0EEE8] pb-3">
-                  <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC]">
-                    <button
-                      type="button"
-                      onClick={() => setFilterSortTab('filter')}
-                      className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        filterSortTab === 'filter'
-                          ? 'bg-[#181A1B] text-white'
-                          : 'text-[#5E6266] hover:text-[#181A1B]'
-                      }`}
+              {/* CLEAN DROPDOWN FILTER & SORT BAR */}
+              <div className="bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] p-3 md:p-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-end gap-2.5 md:gap-3">
+                  <div className="lg:min-w-[140px]">
+                    <label
+                      htmlFor="service-scope-select"
+                      className="block text-[11px] font-semibold text-[#5E6266] mb-1"
                     >
-                      <SlidersHorizontal size={14} />
-                      <span>Filter</span>
-                      {(selectedCategory !== 'All' ||
-                        selectedAreaFilter !== 'All areas' ||
-                        ratingFilter !== 'all') && (
-                        <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-[#1B5E3F] text-white text-[10px] font-bold">
-                          {[
-                            selectedCategory !== 'All',
-                            selectedAreaFilter !== 'All areas',
-                            ratingFilter !== 'all',
-                          ].filter(Boolean).length}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterSortTab('sort')}
-                      className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        filterSortTab === 'sort'
-                          ? 'bg-[#1B5E3F] text-white'
-                          : 'text-[#5E6266] hover:text-[#181A1B]'
-                      }`}
+                      Show
+                    </label>
+                    <select
+                      id="service-scope-select"
+                      value={categoryFilterMode}
+                      onChange={(e) => {
+                        const mode = e.target.value as 'all' | 'category';
+                        setCategoryFilterMode(mode);
+                        if (mode === 'all') {
+                          setSelectedCategory('All');
+                        }
+                      }}
+                      className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
                     >
-                      <ArrowUpDown size={14} />
-                      <span>Sort</span>
-                      <span className="inline-flex items-center opacity-90">
-                        {renderServiceSortIcon(serviceSort)}
-                      </span>
-                    </button>
+                      <option value="all">All ({liveProviders.length})</option>
+                      <option value="category">Category</option>
+                    </select>
                   </div>
 
-                  {(selectedCategory !== 'All' ||
+                  {categoryFilterMode === 'category' && (
+                    <div className="col-span-1 lg:min-w-[210px]">
+                      <label
+                        htmlFor="service-cat-select"
+                        className="block text-[11px] font-semibold text-[#1B5E3F] mb-1"
+                      >
+                        Choose category
+                      </label>
+                      <select
+                        id="service-cat-select"
+                        value={selectedCategory}
+                        onChange={(e) => setSelectedCategory(e.target.value)}
+                        className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#1B5E3F] bg-[#EEF5F0]/40 text-xs md:text-sm font-medium text-[#181A1B] focus:outline-none"
+                      >
+                        <option value="All">All categories ({liveProviders.length})</option>
+                        {state.categories.map((cat) => {
+                          const count = liveProviders.filter((p) => p.category === cat).length;
+                          return (
+                            <option key={cat} value={cat}>
+                              {cat} ({count})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="lg:min-w-[160px]">
+                    <label
+                      htmlFor="service-area-select"
+                      className="block text-[11px] font-semibold text-[#5E6266] mb-1"
+                    >
+                      Area
+                    </label>
+                    <select
+                      id="service-area-select"
+                      value={selectedAreaFilter}
+                      onChange={(e) => setSelectedAreaFilter(e.target.value)}
+                      className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+                    >
+                      {SERVICE_AREA_FILTERS.map((area) => (
+                        <option key={area} value={area}>
+                          {area}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="lg:min-w-[165px]">
+                    <label
+                      htmlFor="service-rating-select"
+                      className="block text-[11px] font-semibold text-[#5E6266] mb-1"
+                    >
+                      Rating &amp; hours
+                    </label>
+                    <select
+                      id="service-rating-select"
+                      value={ratingFilter}
+                      onChange={(e) =>
+                        setRatingFilter(e.target.value as 'all' | '4_plus' | 'weekends')
+                      }
+                      className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+                    >
+                      <option value="all">All ratings &amp; hours</option>
+                      <option value="4_plus">4.0★ &amp; above</option>
+                      <option value="weekends">Open weekends</option>
+                    </select>
+                  </div>
+
+                  <div className="lg:min-w-[175px]">
+                    <label
+                      htmlFor="service-sort-select"
+                      className="block text-[11px] font-semibold text-[#5E6266] mb-1"
+                    >
+                      Sort by
+                    </label>
+                    <select
+                      id="service-sort-select"
+                      value={serviceSort}
+                      onChange={(e) => setServiceSort(e.target.value as ServiceSortOption)}
+                      className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+                    >
+                      <option value="highest_rated">Highest rated</option>
+                      <option value="alpha_asc">Name (A to Z)</option>
+                      <option value="alpha_desc">Name (Z to A)</option>
+                      <option value="price_asc">Price: lowest first</option>
+                      <option value="price_desc">Price: highest first</option>
+                    </select>
+                  </div>
+
+                  {(categoryFilterMode !== 'all' ||
+                    selectedCategory !== 'All' ||
                     selectedAreaFilter !== 'All areas' ||
                     ratingFilter !== 'all' ||
                     serviceSort !== 'highest_rated') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedCategory('All');
-                        setSelectedAreaFilter('All areas');
-                        setRatingFilter('all');
-                        setServiceSort('highest_rated');
-                      }}
-                      className="min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-medium text-[#42464A] cursor-pointer"
-                    >
-                      Reset filters &amp; sort
-                    </button>
+                    <div className="col-span-2 sm:col-span-1 flex items-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCategoryFilterMode('all');
+                          setSelectedCategory('All');
+                          setSelectedAreaFilter('All areas');
+                          setRatingFilter('all');
+                          setServiceSort('highest_rated');
+                        }}
+                        className="w-full sm:w-auto min-h-[38px] md:min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
+                      >
+                        Reset
+                      </button>
+                    </div>
                   )}
                 </div>
-
-                {filterSortTab === 'filter' ? (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label
-                          htmlFor="service-cat-select"
-                          className="block text-xs font-semibold text-[#5E6266] mb-1"
-                        >
-                          Category ({state.categories.length} trades)
-                        </label>
-                        <select
-                          id="service-cat-select"
-                          value={selectedCategory}
-                          onChange={(e) => setSelectedCategory(e.target.value)}
-                          className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
-                        >
-                          <option value="All">All Categories ({liveProviders.length})</option>
-                          {state.categories.map((cat) => {
-                            const count = liveProviders.filter((p) => p.category === cat).length;
-                            return (
-                              <option key={cat} value={cat}>
-                                {cat} ({count})
-                              </option>
-                            );
-                          })}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="service-area-select"
-                          className="block text-xs font-semibold text-[#5E6266] mb-1"
-                        >
-                          Postmasburg Area
-                        </label>
-                        <select
-                          id="service-area-select"
-                          value={selectedAreaFilter}
-                          onChange={(e) => setSelectedAreaFilter(e.target.value)}
-                          className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
-                        >
-                          {SERVICE_AREA_FILTERS.map((area) => (
-                            <option key={area} value={area}>
-                              {area}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="service-rating-select"
-                          className="block text-xs font-semibold text-[#5E6266] mb-1"
-                        >
-                          Rating &amp; Availability
-                        </label>
-                        <select
-                          id="service-rating-select"
-                          value={ratingFilter}
-                          onChange={(e) =>
-                            setRatingFilter(e.target.value as 'all' | '4_plus' | 'weekends')
-                          }
-                          className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
-                        >
-                          <option value="all">All ratings &amp; hours</option>
-                          <option value="4_plus">4.0★ &amp; above only</option>
-                          <option value="weekends">Open weekends (Sat/Sun)</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#5E6266]">
-                          Quick category browse
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowAllCategoryChips((prev) => !prev)}
-                          className="text-xs font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
-                        >
-                          {showAllCategoryChips
-                            ? 'Collapse categories'
-                            : `Show all ${state.categories.length} categories`}
-                        </button>
-                      </div>
-
-                      <div
-                        className={
-                          showAllCategoryChips
-                            ? 'flex flex-wrap items-center gap-2'
-                            : 'flex items-center gap-2 overflow-x-auto pb-1'
-                        }
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCategory('All')}
-                          className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                            selectedCategory === 'All'
-                              ? 'bg-[#181A1B] text-white'
-                              : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A] hover:border-[#181A1B]'
-                          }`}
-                        >
-                          All Categories ({liveProviders.length})
-                        </button>
-                        {state.categories.map((cat) => {
-                          const Icon = getCategoryIcon(cat);
-                          const count = liveProviders.filter((p) => p.category === cat).length;
-                          const active = selectedCategory === cat;
-                          return (
-                            <button
-                              key={cat}
-                              type="button"
-                              onClick={() => setSelectedCategory(cat)}
-                              className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-[#1B5E3F] text-white'
-                                  : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A] hover:border-[#1B5E3F]'
-                              }`}
-                            >
-                              <Icon size={14} />
-                              <span>
-                                {cat} ({count})
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    <p className="text-xs font-semibold text-[#5E6266]">
-                      Sort Postmasburg services by
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {SERVICE_SORT_OPTIONS.map((option) => {
-                        const active = serviceSort === option.value;
-                        return (
-                          <button
-                            key={option.value}
-                            type="button"
-                            onClick={() => setServiceSort(option.value)}
-                            aria-pressed={active}
-                            aria-label={option.label}
-                            title={option.label}
-                            className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#1B5E3F] text-white'
-                                : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A] hover:border-[#181A1B]'
-                            }`}
-                          >
-                            {renderServiceSortIcon(option.value)}
-                            {option.showText && <span>{option.label}</span>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {browsableProviders.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-[#E5E3DC] p-8 text-center space-y-3">
-                  <p className="font-display text-lg font-bold text-[#181A1B]">
+                <div className="bg-white rounded-2xl border border-[#E5E3DC] p-6 md:p-8 text-center space-y-3">
+                  <p className="font-display text-base md:text-lg font-bold text-[#181A1B]">
                     No listed businesses match those filters yet
                   </p>
-                  <p className="text-sm text-[#5E6266] max-w-md mx-auto">
-                    Try resetting your category, area, or rating filter, or post a smart search
-                    above to notify local providers.
+                  <p className="text-xs md:text-sm text-[#5E6266] max-w-md mx-auto">
+                    Try resetting your category, area, or rating filter, or search above to notify
+                    local providers.
                   </p>
                   <button
                     type="button"
                     onClick={() => {
+                      setCategoryFilterMode('all');
                       setSelectedCategory('All');
                       setSelectedAreaFilter('All areas');
                       setRatingFilter('all');
                     }}
-                    className="min-h-[42px] px-5 py-2 rounded-xl bg-[#181A1B] text-white text-sm font-semibold cursor-pointer"
+                    className="min-h-[38px] md:min-h-[42px] px-4 md:px-5 py-2 rounded-xl bg-[#181A1B] text-white text-xs md:text-sm font-semibold cursor-pointer"
                   >
                     Show all live businesses
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 md:gap-5">
                   {visibleServices.map(({ provider, avgRating, reviewCount }) => (
                     <ProviderCard
                       key={provider.id}
@@ -1762,52 +1765,28 @@ export default function App() {
               )}
             </section>
 
-            {/* BUY & SELL PREVIEW STRIP ON HOME PAGE */}
-            <section className="pt-4 border-t border-[#E5E3DC] space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-[#1B5E3F]">
-                    Free Postmasburg Marketplace
-                  </p>
-                  <h2 className="font-display text-2xl font-bold text-[#181A1B]">
-                    Latest items for sale in 8420
-                  </h2>
-                  <p className="text-sm text-[#5E6266] mt-0.5">
-                    Post used furniture, tools, appliances, or free giveaways to neighbours at zero cost.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowSellModal(true)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus size={16} />
-                    <span>Post Item Free</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setView('products');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] bg-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>See all items ({state.products.length})</span>
-                    <ArrowRight size={16} />
-                  </button>
-                </div>
+            {/* INVITING LOCAL BUSINESS OWNER CALLOUT */}
+            <section className="rounded-2xl md:rounded-3xl bg-[#14281D] text-white p-5 md:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-[#214230]">
+              <div className="space-y-1 max-w-xl">
+                <p className="text-xs font-semibold text-[#A7D7BA]">
+                  For Postmasburg Trades &amp; Small Businesses
+                </p>
+                <h3 className="font-display text-lg md:text-2xl font-bold leading-snug">
+                  Own a local skill or business in 8420?
+                </h3>
+                <p className="text-xs md:text-sm text-[#D7E6DD] leading-relaxed">
+                  Show off your work photos, display transparent service prices, and build verified
+                  word-of-mouth reviews from real Postmasburg jobs.
+                </p>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                {availableProducts.slice(0, 3).map((prod) => (
-                  <ProductCard
-                    key={prod.id}
-                    product={prod}
-                    onSelect={(p) => setSelectedProduct(p)}
-                  />
-                ))}
-              </div>
+              <button
+                type="button"
+                onClick={handleAddMyServicesClick}
+                className="min-h-[42px] md:min-h-[46px] px-5 py-2.5 rounded-xl bg-white hover:bg-[#EEF5F0] text-[#14281D] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+              >
+                <Plus className="w-4 h-4" />
+                <span>List Your Business</span>
+              </button>
             </section>
           </div>
         )}
@@ -2171,30 +2150,69 @@ export default function App() {
       </main>
 
       <footer className="border-t border-[#E5E3DC] bg-white py-6 px-4 md:px-6 text-xs text-[#5E6266]">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p>8420 Pages · Built for Postmasburg residents and local small businesses.</p>
-          <div className="flex flex-wrap items-center gap-4">
-            <button
-              type="button"
-              onClick={() => setView('provider')}
-              className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
-            >
-              Business Owner Login
-            </button>
-            <button
-              type="button"
-              onClick={() => setView('admin')}
-              className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
-            >
-              Website Owner Login
-            </button>
+        <div className="max-w-6xl mx-auto space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="font-medium text-[#181A1B]">
+              8420 Pages · Built for Postmasburg residents and local small businesses.
+            </p>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setLegalTab('terms')}
+                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+              >
+                Terms &amp; Disclaimer
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalTab('prohibited')}
+                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+              >
+                Prohibited Items &amp; Safety
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalTab('privacy')}
+                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+              >
+                Privacy &amp; POPIA
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(true)}
+                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+              >
+                Share &amp; QR Poster
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('provider')}
+                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+              >
+                Business Owner Login
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('admin')}
+                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+              >
+                Website Owner Login
+              </button>
+            </div>
           </div>
+          <p className="text-[11px] text-[#6B7075] leading-relaxed border-t border-[#F0EEE8] pt-3">
+            Legal Disclaimer: 8420 Pages is a local directory and community noticeboard only. We are
+            not responsible or liable for any transactions, payments, quotes, workmanship, item
+            conditions, or agreements between buyers, sellers, customers, and advertisers.
+            Restriction Mode actively blocks illegal drugs, prostitution/adult services, weapons,
+            stolen goods, and scams.
+          </p>
         </div>
       </footer>
 
       <nav
         aria-label="Mobile navigation"
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DC] h-16 pb-safe grid ${
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DC] h-14 pb-safe grid ${
           isAdmin ? 'grid-cols-6' : 'grid-cols-5'
         }`}
       >
@@ -2205,8 +2223,8 @@ export default function App() {
             view === 'home' || view === 'profile' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
           }`}
         >
-          <Home size={19} />
-          <span className="text-[11px]">Services</span>
+          <Home size={17} />
+          <span className="text-[10px]">Services</span>
         </button>
         <button
           type="button"
@@ -2215,8 +2233,8 @@ export default function App() {
             view === 'products' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
           }`}
         >
-          <ShoppingBag size={19} />
-          <span className="text-[11px]">Buy &amp; Sell</span>
+          <ShoppingBag size={17} />
+          <span className="text-[10px]">Buy &amp; Sell</span>
         </button>
         <button
           type="button"
@@ -2226,14 +2244,14 @@ export default function App() {
           }`}
         >
           <div className="relative">
-            <MessageSquare size={19} />
+            <MessageSquare size={17} />
             {unreadMessagesCount > 0 && (
               <span className="absolute -top-1 -right-2 px-1 rounded-full bg-[#1B5E3F] text-white text-[9px] font-bold leading-tight tabular-nums">
                 {unreadMessagesCount}
               </span>
             )}
           </div>
-          <span className="text-[11px]">Messages</span>
+          <span className="text-[10px]">Messages</span>
         </button>
         <button
           type="button"
@@ -2242,8 +2260,8 @@ export default function App() {
             view === 'customer' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
           }`}
         >
-          <ClipboardList size={19} />
-          <span className="text-[11px]">Bookings</span>
+          <ClipboardList size={17} />
+          <span className="text-[10px]">Bookings</span>
         </button>
         <button
           type="button"
@@ -2254,8 +2272,8 @@ export default function App() {
               : 'text-[#5E6266]'
           }`}
         >
-          <Store size={19} />
-          <span className="text-[11px]">Business</span>
+          <Store size={17} />
+          <span className="text-[10px]">Business</span>
         </button>
         {isAdmin && (
           <button
@@ -2283,21 +2301,35 @@ export default function App() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="font-display text-xl font-bold text-[#181A1B]">
-                  Choose how you want to sign in
+                  {postLoginView === 'onboarding'
+                    ? 'Sign in to add your services'
+                    : 'Choose how you want to sign in'}
                 </h2>
                 <p className="text-xs text-[#5E6266] mt-0.5">
-                  Browsing the directory is always free with no login needed.
+                  {postLoginView === 'onboarding'
+                    ? 'Sign in with Google and you will go straight to setting up your local service listing.'
+                    : 'Browsing the directory is always free with no login needed.'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowLoginModal(false)}
+                onClick={() => {
+                  setShowLoginModal(false);
+                  setPostLoginView(null);
+                  setLoginModalError('');
+                }}
                 className="min-h-[38px] min-w-[38px] rounded-xl border border-[#E5E3DC] flex items-center justify-center cursor-pointer"
                 aria-label="Close login options"
               >
                 <X size={18} />
               </button>
             </div>
+
+            {loginModalError && (
+              <div className="p-3.5 rounded-xl bg-[#FEF9EC] border border-[#FDE68A] text-xs text-[#92400E] leading-relaxed">
+                {loginModalError}
+              </div>
+            )}
 
             <div className="space-y-3">
               {/* 1. Customer Login */}
@@ -2315,7 +2347,13 @@ export default function App() {
                     onClick={() => handlePortalSignIn('customer', false)}
                     className="min-h-[40px] px-4 rounded-xl bg-[#1B5E3F] text-white text-xs font-semibold cursor-pointer"
                   >
-                    {firebaseUser ? 'Open My Bookings' : 'Sign in as Customer'}
+                    {firebaseUser
+                      ? postLoginView === 'onboarding'
+                        ? 'Continue to Add Services'
+                        : 'Open My Bookings'
+                      : postLoginView === 'onboarding'
+                      ? 'Sign in & Add Services'
+                      : 'Sign in as Customer'}
                   </button>
                   {firebaseUser && (
                     <button
@@ -2345,7 +2383,13 @@ export default function App() {
                     onClick={() => handlePortalSignIn('provider', false)}
                     className="min-h-[40px] px-4 rounded-xl bg-[#14281D] text-white text-xs font-semibold cursor-pointer"
                   >
-                    {firebaseUser ? 'Open Business Portal' : 'Sign in as Business Owner'}
+                    {firebaseUser
+                      ? postLoginView === 'onboarding'
+                        ? 'Continue to Add My Services'
+                        : 'Open Business Portal'
+                      : postLoginView === 'onboarding'
+                      ? 'Sign in & Add My Services'
+                      : 'Sign in as Business Owner'}
                   </button>
                   {firebaseUser && (
                     <button
@@ -2486,6 +2530,17 @@ export default function App() {
           }}
         />
       )}
+      {legalTab && (
+        <LegalModal
+          activeTab={legalTab}
+          onChangeTab={setLegalTab}
+          onClose={() => setLegalTab(null)}
+        />
+      )}
+      {showShareModal && (
+        <ShareAppModal onClose={() => setShowShareModal(false)} />
+      )}
+      <OfflineIndicator />
     </div>
   );
 }

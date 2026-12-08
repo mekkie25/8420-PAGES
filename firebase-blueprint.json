@@ -428,6 +428,39 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SellerReview": {
+      "title": "SellerReview",
+      "description": "Community review left by a Postmasburg buyer on a Buy & Sell marketplace seller.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reviewerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reviewerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "sellerReply": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "sellerRepliedAt": { "type": "string", "maxLength": 32 },
+        "hiddenByAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "sellerUid",
+        "sellerName",
+        "reviewerUid",
+        "reviewerName",
+        "rating",
+        "comment",
+        "hiddenByAdmin",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -490,6 +523,10 @@
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/PaymentRecord" },
       "description": "Subscription payment records for business listings."
+    },
+    "/sellerReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/SellerReview" },
+      "description": "Buyer reviews on Buy & Sell marketplace sellers."
     }
   }
 }

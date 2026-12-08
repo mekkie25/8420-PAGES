@@ -23,6 +23,7 @@ import {
   INITIAL_MARKETPLACE_STATE,
   mergeCategoryLists,
 } from '../data/seedData';
+import { checkProhibitedContent } from '../utils/contentModeration';
 import type {
   AdminUserSummary,
   ChatMessage,
@@ -464,6 +465,16 @@ export async function checkIsCloudSeeded(): Promise<{
       monthlyPriceZar: Number(data.subscriptionMonthlyPriceZar) || 149,
     };
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    const code = (err as { code?: string })?.code || '';
+    if (
+      msg.includes('the client is offline') ||
+      code === 'unavailable' ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    ) {
+      console.warn('Firestore unavailable during startup check; using local directory data.');
+      return { seeded: false, monthlyPriceZar: 149 };
+    }
     handleFirestoreError(err, OperationType.GET, 'settings/marketplace');
   }
 }
@@ -888,6 +899,23 @@ export async function createProviderInCloud(
   ownerUid: string,
   data: Partial<ProviderProfile>
 ): Promise<ProviderProfile> {
+  const mod = checkProhibitedContent([
+    { label: 'businessName', text: data.businessName || '' },
+    { label: 'ownerName', text: data.ownerName || '' },
+    { label: 'category', text: data.category || '' },
+    { label: 'description', text: data.description || '' },
+    { label: 'qualifications', text: data.qualifications || '' },
+    {
+      label: 'services',
+      text: (data.services || [])
+        .map((s) => `${s.name || ''} ${s.subCategory || ''}`)
+        .join(' '),
+    },
+  ]);
+  if (!mod.allowed) {
+    throw new Error(mod.reason || 'This business profile contains prohibited content.');
+  }
+
   const id = makeSlugId('prov');
   const today = new Date().toISOString().slice(0, 10);
   const subEnd =
@@ -945,6 +973,23 @@ export async function updateProviderInCloud(
   providerId: string,
   updates: Partial<ProviderProfile>
 ): Promise<void> {
+  const mod = checkProhibitedContent([
+    { label: 'businessName', text: updates.businessName || '' },
+    { label: 'ownerName', text: updates.ownerName || '' },
+    { label: 'category', text: updates.category || '' },
+    { label: 'description', text: updates.description || '' },
+    { label: 'qualifications', text: updates.qualifications || '' },
+    {
+      label: 'services',
+      text: (updates.services || [])
+        .map((s) => `${s.name || ''} ${s.subCategory || ''}`)
+        .join(' '),
+    },
+  ]);
+  if (!mod.allowed) {
+    throw new Error(mod.reason || 'This profile update contains prohibited content.');
+  }
+
   const clean: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
   };
@@ -1019,6 +1064,14 @@ export async function createServiceRequestInCloud(payload: {
   details: string;
   preferredTime: string;
 }): Promise<ServiceRequest> {
+  const mod = checkProhibitedContent([
+    { label: 'serviceNeeded', text: payload.serviceNeeded },
+    { label: 'details', text: payload.details },
+  ]);
+  if (!mod.allowed) {
+    throw new Error(mod.reason || 'This service request contains prohibited content.');
+  }
+
   const id = makeSlugId('req');
   const reqData = {
     id,
@@ -1155,6 +1208,15 @@ export async function createOpenTownRequestInCloud(payload: {
   details: string;
   matchingProviders: ProviderProfile[];
 }): Promise<void> {
+  const mod = checkProhibitedContent([
+    { label: 'searchQuery', text: payload.searchQuery },
+    { label: 'categoryHint', text: payload.categoryHint },
+    { label: 'details', text: payload.details },
+  ]);
+  if (!mod.allowed) {
+    throw new Error(mod.reason || 'This town request contains prohibited content.');
+  }
+
   const id = makeSlugId('town-req');
   const notifiedIds = payload.matchingProviders.map((p) => p.id).slice(0, 30);
   const notifiedOwners = Array.from(
@@ -1340,6 +1402,16 @@ export async function createProductInCloud(
     allowEmail?: boolean;
   }
 ): Promise<MarketplaceProduct> {
+  const mod = checkProhibitedContent([
+    { label: 'title', text: data.title },
+    { label: 'category', text: data.category },
+    { label: 'description', text: data.description },
+    { label: 'sellerName', text: data.sellerName },
+  ]);
+  if (!mod.allowed) {
+    throw new Error(mod.reason || 'This item cannot be listed under Restriction Mode.');
+  }
+
   const id = makeSlugId('prod');
   const cleanPhotos = data.photos
     .filter((p) => typeof p === 'string' && p.length > 0)

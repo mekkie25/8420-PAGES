@@ -678,7 +678,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                 No searches saved yet
               </p>
               <p className="text-sm text-[#5E6266] mt-1">
-                Your recent AI searches on the home page will appear here so you can repeat them
+                Your recent smart searches on the home page will appear here so you can repeat them
                 with one tap.
               </p>
             </div>

@@ -36,6 +36,7 @@ import {
   getProviderRatingStats,
   isProviderLive,
 } from '../utils/profileCompleteness';
+import { checkProhibitedContent } from '../utils/contentModeration';
 import { compressImageFile } from '../utils/imageCompress';
 import { ProviderAvatar } from './PortfolioVisual';
 import { CategorizedPhotosEditor, ServiceCatalogEditor } from './ProviderCatalogEditor';
@@ -268,6 +269,21 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
     }
     if (draft.ownerName.trim().length < 1) {
       setErrorMsg('Owner name is required.');
+      return;
+    }
+    const mod = checkProhibitedContent([
+      { label: 'businessName', text: draft.businessName },
+      { label: 'ownerName', text: draft.ownerName },
+      { label: 'category', text: draft.category },
+      { label: 'description', text: draft.description },
+      { label: 'qualifications', text: draft.qualifications },
+      {
+        label: 'services',
+        text: draft.services.map((s) => `${s.name} ${s.subCategory || ''}`).join(' '),
+      },
+    ]);
+    if (!mod.allowed) {
+      setErrorMsg(mod.reason || 'Prohibited services or terms cannot be saved.');
       return;
     }
     setBusy(true);
@@ -1372,9 +1388,9 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
           </div>
 
           <p className="text-sm text-[#42464A] leading-relaxed">
-            Your monthly subscription keeps {provider.businessName} visible in Postmasburg AI search
-            and category listings. If your subscription lapses, your listing is hidden from search
-            while your profile details, past work photos, and verified reviews are kept safe.
+            Your monthly subscription keeps {provider.businessName} visible in Postmasburg smart
+            search and category listings. If your subscription lapses, your listing is hidden from
+            search while your profile details, past work photos, and verified reviews are kept safe.
           </p>
 
           <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] text-sm space-y-1">

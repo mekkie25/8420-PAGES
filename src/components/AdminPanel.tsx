@@ -1878,7 +1878,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     Backend &amp; External Service Connectivity
                   </h2>
                   <p className="text-xs text-[#5E6266]">
-                    Live status of database, AI search, payment gateways, and SMS providers.
+                    Live status of database, smart search, restriction mode, payment gateways, and SMS providers.
                   </p>
                 </div>
               </div>
@@ -1900,10 +1900,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     ok: Boolean(health?.firestoreConfigured),
                   },
                   {
-                    name: 'Gemini Smart Search',
-                    detail: 'Natural-language matching for Postmasburg services',
-                    status: health?.geminiConfigured ? 'CONNECTED' : 'KEY NOT SET',
-                    ok: Boolean(health?.geminiConfigured),
+                    name: 'Smart Local Search',
+                    detail:
+                      'Phrase, synonym & profile cross-check matcher (zero external API keys)',
+                    status: health?.smartSearchReady !== false ? 'ACTIVE · NO API KEY' : 'FALLBACK',
+                    ok: true,
+                  },
+                  {
+                    name: 'Restriction Mode (Safety Guard)',
+                    detail:
+                      'Automatically blocks drugs, prostitution/adult services, weapons, stolen goods, and scams',
+                    status: 'STRICT · ACTIVE',
+                    ok: true,
                   },
                   {
                     name: 'Payment Gateway (PayFast / Yoco)',

@@ -3,6 +3,7 @@ import { Camera, CheckCircle2, LogIn, Trash2, X } from 'lucide-react';
 import { CustomerAccount, ProductCondition } from '../types';
 import { PRODUCT_CATEGORIES } from '../data/seedData';
 import { compressImageFile } from '../utils/imageCompress';
+import { checkProhibitedContent } from '../utils/contentModeration';
 
 interface SellProductModalProps {
   customer: CustomerAccount;
@@ -120,6 +121,20 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       category === 'Other' && customCategory.trim().length >= 2
         ? customCategory.trim().slice(0, 60)
         : category;
+
+    const mod = checkProhibitedContent([
+      { label: 'title', text: title },
+      { label: 'category', text: finalCategory },
+      { label: 'description', text: description },
+      { label: 'sellerName', text: sellerName },
+    ]);
+    if (!mod.allowed) {
+      setErrorMsg(
+        mod.reason ||
+          'This listing violates 8420 Pages safety rules (drugs, adult/prostitution services, weapons, stolen goods, or scams are not allowed).'
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -508,6 +523,17 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
               placeholder="Size, age, any small scratches, pickup or delivery info..."
               className="w-full px-4 py-3 rounded-xl border border-[#D4D0C5] text-base text-[#181A1B]"
             />
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] text-xs text-[#42464A] space-y-1">
+            <p className="font-semibold text-[#181A1B]">
+              Restriction Mode &amp; Marketplace Disclaimer
+            </p>
+            <p>
+              Illegal drugs, prostitution/adult services, weapons, explosives, stolen goods, and
+              scams are strictly blocked. 8420 Pages is a noticeboard only and is not responsible
+              for any transaction between buyers and sellers.
+            </p>
           </div>
 
           <div className="pt-2 border-t border-[#F0EEE8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">

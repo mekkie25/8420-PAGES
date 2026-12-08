@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, MapPin, Plus, Search, Tag, X } from 'lucide-react';
+import { Camera, MapPin, Plus, Search, X } from 'lucide-react';
 import { MarketplaceProduct } from '../types';
 import { mergeCategoryLists, PRODUCT_CATEGORIES } from '../data/seedData';
 import {
@@ -25,7 +25,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
   const isSold = product.status === 'sold';
 
   return (
-    <article className="bg-white rounded-2xl border border-[#E5E3DC] overflow-hidden flex flex-col justify-between transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#C9C5B9]">
+    <article className="bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] overflow-hidden flex flex-col justify-between transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#C9C5B9]">
       <button
         type="button"
         onClick={() => onSelect(product)}
@@ -41,47 +41,47 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
               className={`w-full h-full object-cover ${isSold ? 'opacity-65 grayscale-[30%]' : ''}`}
             />
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-[#6B7075]">
-              <Camera size={28} />
-              <span className="text-xs font-medium">No photo added</span>
+            <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-[#6B7075]">
+              <Camera className="w-5 h-5 md:w-7 md:h-7" />
+              <span className="text-[10px] md:text-xs font-medium">No photo</span>
             </div>
           )}
 
           {isSold && (
-            <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-[#181A1B]/90 text-white text-xs font-bold tracking-wide">
+            <div className="absolute top-2 left-2 md:top-3 md:left-3 px-1.5 py-0.5 md:px-2.5 md:py-1 rounded-md md:rounded-lg bg-[#181A1B]/90 text-white text-[10px] md:text-xs font-bold tracking-wide">
               SOLD
             </div>
           )}
 
           {product.photos.length > 1 && (
-            <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-lg bg-[#181A1B]/75 text-white text-[11px] font-medium tabular-nums">
+            <div className="absolute bottom-1.5 right-1.5 md:bottom-2.5 md:right-2.5 px-1.5 py-0.5 md:px-2 rounded-md md:rounded-lg bg-[#181A1B]/75 text-white text-[10px] md:text-[11px] font-medium tabular-nums">
               {product.photos.length} photos
             </div>
           )}
         </div>
 
-        <div className="p-4 flex-1 flex flex-col justify-between gap-2">
+        <div className="p-2.5 md:p-4 flex-1 flex flex-col justify-between gap-1.5 md:gap-2">
           <div>
-            <div className="flex items-baseline justify-between gap-2">
+            <div className="flex items-baseline justify-between gap-1.5">
               <span
-                className={`font-display text-xl font-bold tabular-nums ${
+                className={`font-display text-sm sm:text-lg md:text-xl font-bold tabular-nums ${
                   product.priceZar <= 0 ? 'text-[#1B5E3F]' : 'text-[#181A1B]'
                 }`}
               >
                 {formatZarPrice(product.priceZar)}
               </span>
-              <span className="text-xs text-[#5E6266] whitespace-nowrap">{product.category}</span>
+              <span className="text-[10px] md:text-xs text-[#5E6266] truncate">{product.category}</span>
             </div>
 
-            <h3 className="font-display font-semibold text-base text-[#181A1B] mt-1 line-clamp-1">
+            <h3 className="font-display font-semibold text-xs sm:text-sm md:text-base text-[#181A1B] mt-0.5 md:mt-1 line-clamp-1">
               {product.title}
             </h3>
           </div>
 
-          <p className="text-xs text-[#5E6266] truncate pt-2 border-t border-[#F0EEE8] flex items-center gap-1.5">
-            <MapPin size={13} className="shrink-0 text-[#7A7E82]" />
+          <p className="text-[10px] md:text-xs text-[#5E6266] truncate pt-1.5 md:pt-2 border-t border-[#F0EEE8] flex items-center gap-1 md:gap-1.5">
+            <MapPin className="w-2.5 h-2.5 md:w-3.5 md:h-3.5 shrink-0 text-[#7A7E82]" />
             <span className="truncate">
-              {product.area} · {product.condition} · {product.createdAt}
+              {product.area} · {product.condition}
             </span>
           </p>
         </div>
@@ -116,7 +116,6 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
     }
   });
   const [currentPage, setCurrentPage] = useState(1);
-  const [showAllCats, setShowAllCats] = useState(false);
   const listingsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const availableCount = products.filter((p) => p.status === 'available').length;
@@ -180,17 +179,17 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
   };
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-4 md:space-y-7">
       {/* Top Buy & Sell Banner */}
-      <section className="bg-white rounded-3xl border border-[#E5E3DC] p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div className="space-y-2 max-w-2xl">
-          <p className="text-sm font-semibold text-[#1B5E3F]">
-            Postmasburg (8420) Buy &amp; Sell · {availableCount} items available right now
+      <section className="bg-white rounded-2xl md:rounded-3xl border border-[#E5E3DC] p-4 sm:p-6 md:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-3 md:gap-6">
+        <div className="space-y-1 md:space-y-2 max-w-2xl">
+          <p className="text-xs md:text-sm font-semibold text-[#1B5E3F]">
+            Postmasburg (8420) Buy &amp; Sell · {availableCount} available
           </p>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#181A1B] leading-tight">
-            Buy &amp; sell goods in Postmasburg for free
+          <h1 className="font-display text-xl sm:text-3xl md:text-4xl font-bold text-[#181A1B] leading-tight">
+            Buy &amp; sell locally for free
           </h1>
-          <p className="text-base text-[#42464A] leading-relaxed">
+          <p className="hidden sm:block text-sm md:text-base text-[#42464A] leading-relaxed">
             Sell furniture, appliances, tools, solar backup gear, or give away items to neighbours
             in 8420. Always free to post — no fees, no commission.
           </p>
@@ -199,139 +198,71 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
         <button
           type="button"
           onClick={onOpenSellModal}
-          className="min-h-[52px] px-6 py-3.5 rounded-2xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-base inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+          className="min-h-[40px] md:min-h-[52px] px-4 md:px-6 py-2 md:py-3.5 rounded-xl md:rounded-2xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-sm md:text-base inline-flex items-center justify-center gap-1.5 md:gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm self-start lg:self-auto"
         >
-          <Plus size={20} />
+          <Plus className="w-4 h-4 md:w-5 md:h-5" />
           <span>Sell an Item for Free</span>
         </button>
       </section>
 
       {/* Search & Filter Row */}
-      <section className="space-y-4">
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
-          <div className="flex-1 bg-white rounded-2xl border border-[#D4D0C5] px-3.5 flex items-center gap-2.5 focus-within:border-[#1B5E3F]">
-            <Search size={19} className="text-[#5E6266] shrink-0" />
+      <section className="space-y-2.5 md:space-y-4">
+        <div className="flex flex-col sm:flex-row gap-2 md:gap-3 items-stretch sm:items-center">
+          <div className="flex-1 bg-white rounded-xl md:rounded-2xl border border-[#D4D0C5] px-3 md:px-3.5 flex items-center gap-2 focus-within:border-[#1B5E3F]">
+            <Search className="w-4 h-4 md:w-[19px] md:h-[19px] text-[#5E6266] shrink-0" />
             <input
               type="text"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Search items for sale (e.g. dining table, braai, fridge, Newton)"
+              placeholder="Search items for sale (e.g. dining table, braai, fridge)"
               aria-label="Search local products for sale"
-              className="w-full min-h-[48px] text-base text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent"
+              className="w-full min-h-[38px] md:min-h-[48px] text-sm md:text-base text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent"
             />
             {searchText && (
               <button
                 type="button"
                 onClick={() => setSearchText('')}
-                className="min-h-[36px] min-w-[36px] flex items-center justify-center text-[#5E6266] hover:text-[#181A1B] cursor-pointer"
+                className="min-h-[32px] min-w-[32px] flex items-center justify-center text-[#5E6266] hover:text-[#181A1B] cursor-pointer"
                 aria-label="Clear item search"
               >
-                <X size={18} />
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>
 
-          <select
-            aria-label="Filter items by category"
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="min-h-[48px] px-3.5 rounded-2xl bg-white border border-[#E5E3DC] text-sm font-medium text-[#181A1B]"
-          >
-            <option value="All">All Categories ({products.length})</option>
-            {currentUserUid && (
-              <option value="My Listings">My Listings ({myListingsCount})</option>
-            )}
-            {allProductCategories.map((cat) => {
-              const count = products.filter((p) => p.category === cat).length;
-              return (
-                <option key={cat} value={cat}>
-                  {cat} ({count})
-                </option>
-              );
-            })}
-          </select>
-
-          <label className="min-h-[48px] px-4 rounded-2xl bg-white border border-[#E5E3DC] inline-flex items-center gap-2.5 text-sm font-medium text-[#42464A] cursor-pointer select-none whitespace-nowrap">
-            <input
-              type="checkbox"
-              checked={showSold}
-              onChange={(e) => setShowSold(e.target.checked)}
-              className="w-4 h-4 accent-[#1B5E3F]"
-            />
-            <span>Show sold items</span>
-          </label>
-        </div>
-
-        {/* Category Filter Buttons */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#5E6266]">
-              Browse by category ({allProductCategories.length})
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowAllCats((prev) => !prev)}
-              className="text-xs font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+          <div className="grid grid-cols-2 sm:flex gap-2 md:gap-3">
+            <select
+              aria-label="Filter items by category"
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="min-h-[38px] md:min-h-[48px] px-2.5 md:px-3.5 rounded-xl md:rounded-2xl bg-white border border-[#E5E3DC] text-xs md:text-sm font-medium text-[#181A1B]"
             >
-              {showAllCats ? 'Collapse categories' : `Show all ${allProductCategories.length} categories`}
-            </button>
-          </div>
-          <div
-            className={
-              showAllCats
-                ? 'flex flex-wrap items-center gap-2'
-                : 'flex items-center gap-2 overflow-x-auto pb-1'
-            }
-          >
-          <button
-            type="button"
-            onClick={() => setSelectedCategory('All')}
-            className={`min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              selectedCategory === 'All'
-                ? 'bg-[#181A1B] text-white'
-                : 'bg-white border border-[#E5E3DC] text-[#42464A] hover:border-[#181A1B]'
-            }`}
-          >
-            All Items ({products.length})
-          </button>
+              <option value="All">All ({products.length})</option>
+              {currentUserUid && (
+                <option value="My Listings">My Listings ({myListingsCount})</option>
+              )}
+              {allProductCategories.map((cat) => {
+                const count = products.filter((p) => p.category === cat).length;
+                return (
+                  <option key={cat} value={cat}>
+                    {cat} ({count})
+                  </option>
+                );
+              })}
+            </select>
 
-          {currentUserUid && (
-            <button
-              type="button"
-              onClick={() => setSelectedCategory('My Listings')}
-              className={`min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                selectedCategory === 'My Listings'
-                  ? 'bg-[#1B5E3F] text-white'
-                  : 'bg-[#EEF5F0] border border-[#C6DFCD] text-[#1B5E3F]'
-              }`}
-            >
-              My Listings ({myListingsCount})
-            </button>
-          )}
-
-          {allProductCategories.map((cat) => {
-            const count = products.filter((p) => p.category === cat).length;
-            const active = selectedCategory === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#1B5E3F] text-white'
-                    : 'bg-white border border-[#E5E3DC] text-[#42464A] hover:border-[#1B5E3F]'
-                }`}
-              >
-                <Tag size={14} />
-                <span>
-                  {cat} ({count})
-                </span>
-              </button>
-            );
-          })}
+            <label className="min-h-[38px] md:min-h-[48px] px-3 md:px-4 rounded-xl md:rounded-2xl bg-white border border-[#E5E3DC] inline-flex items-center justify-center gap-2 text-xs md:text-sm font-medium text-[#42464A] cursor-pointer select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={showSold}
+                onChange={(e) => setShowSold(e.target.checked)}
+                className="w-3.5 h-3.5 md:w-4 md:h-4 accent-[#1B5E3F]"
+              />
+              <span>Show sold</span>
+            </label>
           </div>
         </div>
+
       </section>
 
       {/* Listings Display Controls */}
@@ -387,8 +318,8 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
           </div>
         </div>
       ) : (
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="space-y-4 md:space-y-5">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 md:gap-5">
             {visibleProducts.map((prod) => (
               <ProductCard key={prod.id} product={prod} onSelect={onSelectProduct} />
             ))}

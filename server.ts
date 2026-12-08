@@ -5,12 +5,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI, Type } from '@google/genai';
 import { INITIAL_MARKETPLACE_STATE } from './src/data/seedData.ts';
-import {
-  getProviderRatingStats,
-  isProviderLive,
-} from './src/utils/profileCompleteness.ts';
+import { runSmartLocalSearch } from './src/utils/smartSearch.ts';
 import type {
   AdminTelemetryPayload,
   BackendHealthSnapshot,
@@ -20,7 +16,6 @@ import type {
   MarketplaceState,
   ProviderProfile,
   Review,
-  SearchMatchResult,
 } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -280,9 +275,6 @@ function buildAdminTelemetryPayload(): AdminTelemetryPayload {
   const unresolvedCrashCount = telemetryStore.crashes.filter((c) => !c.resolved).length;
   const totalCrashOccurrences = telemetryStore.crashes.reduce((sum, c) => sum + (c.count || 1), 0);
 
-  const geminiKey = process.env.GEMINI_API_KEY;
-  const geminiConfigured = Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
-
   const health: BackendHealthSnapshot = {
     serverConnected: true,
     uptimeSeconds: Math.round((Date.now() - SERVER_STARTED_AT) / 1000),
@@ -294,7 +286,7 @@ function buildAdminTelemetryPayload(): AdminTelemetryPayload {
     crashCount: totalCrashOccurrences,
     unresolvedCrashCount,
     firestoreConfigured: Boolean(fbConfig.projectId && fbConfig.apiKey),
-    geminiConfigured,
+    smartSearchReady: true,
     payments: integration.payments,
     sms: integration.sms,
     dailyVisitorsToday,
@@ -308,21 +300,6 @@ function buildAdminTelemetryPayload(): AdminTelemetryPayload {
     traffic: last14Days,
     crashes: telemetryStore.crashes,
   };
-}
-
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error('GEMINI_API_KEY is not configured in Secrets.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
 }
 
 function getIntegrationStatus(): IntegrationStatus {
@@ -574,8 +551,8 @@ async function startServer() {
     res.json(fallbackState);
   });
 
-  // AI-powered local service search using Gemini API
-  app.post('/api/search', async (req, res) => {
+  // Smart local service search (zero external API keys; matches phrases, synonyms & profile details)
+  app.post('/api/search', (req, res) => {
     const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
     if (!query || query.length > 300) {
       res.status(400).json({ error: 'Please type what you need help with (under 300 characters).' });
@@ -592,137 +569,14 @@ async function startServer() {
       ? (req.body.categories as string[])
       : fallbackState.categories;
 
-    const liveProviders = inputProviders.filter((p) => isProviderLive(p));
-    if (liveProviders.length === 0) {
-      res.json({
-        query,
-        matches: [],
-        noGoodMatch: true,
-        helpfulMessage:
-          'There are no active, approved providers listed yet. Post a request below so new local businesses can see it.',
-        suggestedCategory: inputCategories[0] || 'General',
-        usedAi: false,
-      });
-      return;
-    }
+    const result = runSmartLocalSearch({
+      query,
+      providers: inputProviders,
+      reviews: inputReviews,
+      categories: inputCategories,
+    });
 
-    const catalogForAi = liveProviders.map((p) => ({
-      id: p.id,
-      businessName: p.businessName,
-      category: p.category,
-      description: p.description,
-      services: p.services.map((s) => `${s.name} (${s.priceRange})`),
-      workingHours: p.workingHours,
-      serviceArea: p.serviceArea,
-      yearsExperience: p.yearsExperience,
-      qualifications: p.qualifications,
-    }));
-
-    try {
-      const ai = getGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Customer search in Postmasburg (8420), South Africa: "${query}"
-
-Available verified, active local providers:
-${JSON.stringify(catalogForAi, null, 2)}
-
-Available categories: ${inputCategories.join(', ')}`,
-        config: {
-          systemInstruction: `You are the smart search assistant for 8420 Pages, a local service directory in Postmasburg, South Africa.
-Understand natural everyday wording, South African slang, and vague descriptions:
-- "geyser" = hot water cylinder/plumber; "bakkie" = pickup truck/mechanic; "DB board" / "trip switch" / "loadshedding" / "inverter" = electrician; "SARS" / "eFiling" / "books" = accounting & tax; "koeksisters" / "melktert" / "birthday cake" / "braai platter" = baking & catering; "extra classes" / "matric" = tutoring; "braids" / "gelish" / "matric hair" = beauty & hair; "red dust" / "couch clean" = cleaning; "thorn tree" / "sprinkler" / "lawn" = gardening.
-- Also notice schedule/location constraints like "works weekends", "Saturday", "Boichoko", "Postdene", "roadside".
-
-Task:
-1. Return matching providers from the provided list ONLY. Never invent provider IDs.
-2. Assign each matched provider a relevanceTier:
-   - 3 = Direct, strong match for the exact request (including any weekend/location constraint)
-   - 2 = Good match for the job, though maybe slightly broader or partial fit
-   - 1 = Useful related option
-3. Write a friendly, plain-English 1-line "reason" (max 14 words) explaining why this specific provider matched the customer's words.
-4. If NO provider genuinely fits the request, set noGoodMatch: true, matches: [], and write a kind 1–2 sentence helpfulMessage in plain language inviting them to post a town request.
-5. Set suggestedCategory to the closest category from the available categories list.`,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              matches: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    providerId: { type: Type.STRING },
-                    relevanceTier: { type: Type.INTEGER },
-                    reason: { type: Type.STRING },
-                  },
-                  required: ['providerId', 'relevanceTier', 'reason'],
-                },
-              },
-              noGoodMatch: { type: Type.BOOLEAN },
-              helpfulMessage: { type: Type.STRING },
-              suggestedCategory: { type: Type.STRING },
-            },
-            required: ['matches', 'noGoodMatch', 'helpfulMessage', 'suggestedCategory'],
-          },
-        },
-      });
-
-      const rawText = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(rawText) as {
-        matches: Array<{ providerId: string; relevanceTier: number; reason: string }>;
-        noGoodMatch: boolean;
-        helpfulMessage: string;
-        suggestedCategory: string;
-      };
-
-      const liveMap = new Map(liveProviders.map((p) => [p.id, p]));
-      const seenIds = new Set<string>();
-      const enrichedMatches: SearchMatchResult[] = [];
-
-      for (const m of parsed.matches || []) {
-        const provider = liveMap.get(m.providerId);
-        if (!provider || seenIds.has(provider.id)) continue;
-        seenIds.add(provider.id);
-        const { avgRating, reviewCount } = getProviderRatingStats(provider.id, inputReviews);
-        enrichedMatches.push({
-          provider,
-          relevanceTier: Math.max(1, Math.min(3, Number(m.relevanceTier) || 2)),
-          reason: m.reason || `Matches your search for "${query}"`,
-          avgRating,
-          reviewCount,
-        });
-      }
-
-      enrichedMatches.sort((a, b) => {
-        if (b.relevanceTier !== a.relevanceTier) {
-          return b.relevanceTier - a.relevanceTier;
-        }
-        if (b.avgRating !== a.avgRating) {
-          return b.avgRating - a.avgRating;
-        }
-        return b.reviewCount - a.reviewCount;
-      });
-
-      res.json({
-        query,
-        matches: enrichedMatches,
-        noGoodMatch: Boolean(parsed.noGoodMatch) || enrichedMatches.length === 0,
-        helpfulMessage:
-          parsed.helpfulMessage ||
-          (enrichedMatches.length === 0
-            ? `We could not find a listed business in Postmasburg for "${query}" yet.`
-            : ''),
-        suggestedCategory: parsed.suggestedCategory || inputCategories[0] || 'Plumbing',
-        usedAi: true,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Smart search request failed.';
-      console.error('Gemini search error:', message);
-      res.status(502).json({
-        error: `Smart search could not connect to Gemini right now (${message}). Check Settings > Secrets for GEMINI_API_KEY, or browse categories below.`,
-      });
-    }
+    res.json(result);
   });
 
   // SMS Verification: Send OTP via Twilio, Clickatell, or clear Demo fallback

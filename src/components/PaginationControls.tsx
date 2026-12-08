@@ -20,33 +20,35 @@ export const BrowseModeToggle: React.FC<BrowseModeToggleProps> = ({
     <div
       role="group"
       aria-label="Listing display mode"
-      className="inline-flex items-center p-1 rounded-xl bg-white border border-[#E5E3DC] gap-1 shrink-0"
+      className="inline-flex items-center p-0.5 md:p-1 rounded-lg md:rounded-xl bg-white border border-[#E5E3DC] gap-0.5 md:gap-1 shrink-0"
     >
       <button
         type="button"
         onClick={() => onChange('paged')}
         aria-pressed={mode === 'paged'}
-        className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+        className={`min-h-[30px] md:min-h-[36px] px-2 md:px-3 py-1 md:py-1.5 rounded-md md:rounded-lg text-[11px] md:text-xs font-semibold inline-flex items-center gap-1 md:gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
           mode === 'paged'
             ? 'bg-[#181A1B] text-white'
             : 'text-[#5E6266] hover:text-[#181A1B] hover:bg-[#FAF9F6]'
         }`}
       >
-        <Layers size={14} />
-        <span>Pages ({pageSize}/page)</span>
+        <Layers className="w-3 h-3 md:w-3.5 md:h-3.5" />
+        <span className="sm:hidden">Pages</span>
+        <span className="hidden sm:inline">Pages ({pageSize}/page)</span>
       </button>
       <button
         type="button"
         onClick={() => onChange('continuous')}
         aria-pressed={mode === 'continuous'}
-        className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+        className={`min-h-[30px] md:min-h-[36px] px-2 md:px-3 py-1 md:py-1.5 rounded-md md:rounded-lg text-[11px] md:text-xs font-semibold inline-flex items-center gap-1 md:gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
           mode === 'continuous'
             ? 'bg-[#1B5E3F] text-white'
             : 'text-[#5E6266] hover:text-[#181A1B] hover:bg-[#FAF9F6]'
         }`}
       >
-        <ScrollText size={14} />
-        <span>Continuous scroll</span>
+        <ScrollText className="w-3 h-3 md:w-3.5 md:h-3.5" />
+        <span className="sm:hidden">All</span>
+        <span className="hidden sm:inline">Continuous scroll</span>
       </button>
     </div>
   );
