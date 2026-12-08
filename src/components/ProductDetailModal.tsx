@@ -2,9 +2,8 @@ import React, { useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  Flag,
   MapPin,
-  MessageCircle,
-  Phone,
   RotateCcw,
   Trash2,
   User,
@@ -12,31 +11,26 @@ import {
 } from 'lucide-react';
 import { MarketplaceProduct } from '../types';
 import { formatZarPrice } from './ProductsMarketplace';
+import { ContactOptionsPanel } from './ContactOptionsPanel';
 
 interface ProductDetailModalProps {
   product: MarketplaceProduct;
   canManage: boolean;
   onClose: () => void;
+  onContactSellerInApp: (product: MarketplaceProduct) => void | Promise<void>;
   onToggleSold: (product: MarketplaceProduct) => Promise<void>;
   onDelete: (product: MarketplaceProduct) => Promise<void>;
-}
-
-function buildWhatsAppHref(rawPhone: string, title: string): string | null {
-  const digits = rawPhone.replace(/\D/g, '');
-  if (digits.length < 9) return null;
-  const intl = digits.startsWith('0') ? `27${digits.slice(1)}` : digits;
-  const text = encodeURIComponent(
-    `Hi, I saw your "${title}" on 8420 Pages Postmasburg. Is it still available?`
-  );
-  return `https://wa.me/${intl}?text=${text}`;
+  onFlagProduct: (product: MarketplaceProduct) => void;
 }
 
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   product,
   canManage,
   onClose,
+  onContactSellerInApp,
   onToggleSold,
   onDelete,
+  onFlagProduct,
 }) => {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
@@ -45,8 +39,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   const activePhoto = !imgFailed ? product.photos[selectedIdx] || product.photos[0] : '';
   const isSold = product.status === 'sold';
-  const waHref = buildWhatsAppHref(product.sellerPhone, product.title);
-  const telDigits = product.sellerPhone.replace(/[^+\d]/g, '');
 
   return (
     <div
@@ -164,35 +156,39 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
             </div>
 
-            <div className="space-y-3 pt-2 border-t border-[#F0EEE8]">
+            <div className="space-y-3 pt-3 border-t border-[#F0EEE8]">
               {!isSold && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {telDigits && (
-                    <a
-                      href={`tel:${telDigits}`}
-                      className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#181A1B] hover:bg-[#2D3134] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
-                    >
-                      <Phone size={17} />
-                      <span>Call {product.sellerPhone}</span>
-                    </a>
-                  )}
-                  {waHref && (
-                    <a
-                      href={waHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
-                    >
-                      <MessageCircle size={17} />
-                      <span>WhatsApp Seller</span>
-                    </a>
-                  )}
-                </div>
+                <ContactOptionsPanel
+                  compact
+                  target={{
+                    displayName: product.sellerName,
+                    phone: product.sellerPhone,
+                    email: product.sellerEmail,
+                    contactStartTime: product.contactStartTime,
+                    contactEndTime: product.contactEndTime,
+                    allowInAppChat: product.allowInAppChat,
+                    allowCall: product.allowCall,
+                    allowWhatsApp: product.allowWhatsApp,
+                    allowEmail: product.allowEmail,
+                    contextLabel: product.title,
+                  }}
+                  onContactInApp={() => onContactSellerInApp(product)}
+                />
               )}
 
-              <p className="text-xs text-[#6B7075]">
-                Meet in a safe public spot or inspect the item in person before paying.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[#6B7075]">
+                  Meet in a safe public spot or inspect the item in person before paying.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onFlagProduct(product)}
+                  className="text-xs font-semibold text-[#5E6266] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Flag size={13} />
+                  <span>Flag / Report item</span>
+                </button>
+              </div>
 
               {canManage && (
                 <div className="pt-3 border-t border-[#E5E3DC] flex flex-wrap items-center gap-2">

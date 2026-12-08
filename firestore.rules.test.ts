@@ -92,4 +92,25 @@ export const DIRTY_DOZEN_TESTS: SecurityTestCase[] = [
     expected: 'PERMISSION_DENIED',
     payload: { id: 'newCat', name: 'Hacked' },
   },
+  {
+    name: '13. Reject non-participant message injection into another user conversation',
+    collection: 'conversations/convAB/messages/msg1',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { id: 'msg1', senderUid: 'userC', senderName: 'Intruder', text: 'Hi' },
+  },
+  {
+    name: '14. Reject non-admin resolution of a listing flag',
+    collection: 'listingFlags/flag1',
+    operation: 'update',
+    expected: 'PERMISSION_DENIED',
+    payload: { status: 'dismissed' },
+  },
+  {
+    name: '15. Reject unscoped payment history read by non-admin',
+    collection: 'payments',
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+  },
 ];
+

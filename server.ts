@@ -12,6 +12,10 @@ import {
   isProviderLive,
 } from './src/utils/profileCompleteness.ts';
 import type {
+  AdminTelemetryPayload,
+  BackendHealthSnapshot,
+  CrashLogEntry,
+  DailyTrafficPoint,
   IntegrationStatus,
   MarketplaceState,
   ProviderProfile,
@@ -23,6 +27,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_DIR = path.join(__dirname, '.data');
 const DATA_FILE = path.join(DATA_DIR, 'marketplace-state.json');
+const TELEMETRY_FILE = path.join(DATA_DIR, 'telemetry.json');
+const FIREBASE_CONFIG_FILE = path.join(__dirname, 'firebase-applet-config.json');
+const OWNER_ADMIN_EMAIL = 'mypostcodepages@gmail.com';
+const SERVER_STARTED_AT = Date.now();
 
 // In-memory HMAC secret for OTP hashing and sandbox checkout tokens
 const SERVER_HMAC_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
@@ -62,6 +70,245 @@ function loadFallbackState(): MarketplaceState {
 }
 
 const fallbackState: MarketplaceState = loadFallbackState();
+
+interface StoredTrafficBucket {
+  date: string;
+  visits: number;
+  visitorHashes: string[];
+  apiErrors: number;
+}
+
+interface StoredTelemetry {
+  dailyTraffic: Record<string, StoredTrafficBucket>;
+  crashes: CrashLogEntry[];
+  totalRequests: number;
+  apiErrorCount: number;
+  lastVisitAt?: string;
+}
+
+function loadTelemetry(): StoredTelemetry {
+  try {
+    if (fs.existsSync(TELEMETRY_FILE)) {
+      const raw = fs.readFileSync(TELEMETRY_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<StoredTelemetry>;
+      return {
+        dailyTraffic:
+          parsed.dailyTraffic && typeof parsed.dailyTraffic === 'object'
+            ? parsed.dailyTraffic
+            : {},
+        crashes: Array.isArray(parsed.crashes) ? parsed.crashes : [],
+        totalRequests: Number(parsed.totalRequests) || 0,
+        apiErrorCount: Number(parsed.apiErrorCount) || 0,
+        ...(typeof parsed.lastVisitAt === 'string' ? { lastVisitAt: parsed.lastVisitAt } : {}),
+      };
+    }
+  } catch {
+    // Initialize fresh telemetry store
+  }
+  return {
+    dailyTraffic: {},
+    crashes: [],
+    totalRequests: 0,
+    apiErrorCount: 0,
+  };
+}
+
+const telemetryStore: StoredTelemetry = loadTelemetry();
+let telemetrySaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleTelemetrySave(): void {
+  if (telemetrySaveTimer) return;
+  telemetrySaveTimer = setTimeout(() => {
+    telemetrySaveTimer = null;
+    try {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      // Trim to last 90 days of traffic
+      const sortedDates = Object.keys(telemetryStore.dailyTraffic).sort();
+      if (sortedDates.length > 90) {
+        for (const oldDate of sortedDates.slice(0, sortedDates.length - 90)) {
+          delete telemetryStore.dailyTraffic[oldDate];
+        }
+      }
+      fs.writeFileSync(TELEMETRY_FILE, JSON.stringify(telemetryStore, null, 2), 'utf-8');
+    } catch (err) {
+      console.error('Could not persist telemetry file:', err);
+    }
+  }, 400);
+}
+
+function getTodayDateKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getOrCreateTrafficBucket(dateKey: string): StoredTrafficBucket {
+  if (!telemetryStore.dailyTraffic[dateKey]) {
+    telemetryStore.dailyTraffic[dateKey] = {
+      date: dateKey,
+      visits: 0,
+      visitorHashes: [],
+      apiErrors: 0,
+    };
+  }
+  return telemetryStore.dailyTraffic[dateKey];
+}
+
+function recordCrashEntry(input: {
+  source: 'client' | 'server';
+  severity?: 'crash' | 'error';
+  message: string;
+  stack?: string;
+  path?: string;
+}): CrashLogEntry {
+  const cleanMsg = (input.message || 'Unknown error').trim().slice(0, 500);
+  const cleanStack = input.stack ? input.stack.trim().slice(0, 1500) : undefined;
+  const cleanPath = input.path ? input.path.trim().slice(0, 200) : undefined;
+  const nowMs = Date.now();
+  const timestamp = new Date(nowMs).toISOString();
+
+  // Deduplicate identical crashes within 5 minutes
+  const existing = telemetryStore.crashes.find(
+    (c) =>
+      c.source === input.source &&
+      c.message === cleanMsg &&
+      !c.resolved &&
+      nowMs - c.timestampMs < 5 * 60 * 1000
+  );
+  if (existing) {
+    existing.count += 1;
+    existing.timestamp = timestamp;
+    existing.timestampMs = nowMs;
+    scheduleTelemetrySave();
+    return existing;
+  }
+
+  const entry: CrashLogEntry = {
+    id: `crash_${crypto.randomBytes(6).toString('hex')}`,
+    source: input.source,
+    severity: input.severity === 'error' ? 'error' : 'crash',
+    message: cleanMsg,
+    ...(cleanStack ? { stack: cleanStack } : {}),
+    ...(cleanPath ? { path: cleanPath } : {}),
+    resolved: false,
+    timestamp,
+    timestampMs: nowMs,
+    count: 1,
+  };
+
+  telemetryStore.crashes.unshift(entry);
+  if (telemetryStore.crashes.length > 100) {
+    telemetryStore.crashes.length = 100;
+  }
+  scheduleTelemetrySave();
+  return entry;
+}
+
+function loadFirebaseWebConfig(): { apiKey?: string; projectId?: string; firestoreDatabaseId?: string } {
+  try {
+    if (fs.existsSync(FIREBASE_CONFIG_FILE)) {
+      return JSON.parse(fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf-8')) as {
+        apiKey?: string;
+        projectId?: string;
+        firestoreDatabaseId?: string;
+      };
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return {};
+}
+
+async function verifyOwnerAdminBearer(req: express.Request): Promise<{ ok: boolean; email?: string; reason?: string }> {
+  const authHeader = req.get('authorization') || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    return { ok: false, reason: 'Missing Authorization Bearer token.' };
+  }
+  const fbConfig = loadFirebaseWebConfig();
+  if (!fbConfig.apiKey) {
+    return { ok: false, reason: 'Firebase configuration missing on server.' };
+  }
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(fbConfig.apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: token }),
+      }
+    );
+    if (!resp.ok) {
+      return { ok: false, reason: 'Invalid or expired authentication session.' };
+    }
+    const payload = (await resp.json()) as {
+      users?: Array<{ email?: string; emailVerified?: boolean }>;
+    };
+    const user = payload.users?.[0];
+    const email = user?.email?.toLowerCase() || '';
+    if (!user || user.emailVerified !== true || email !== OWNER_ADMIN_EMAIL.toLowerCase()) {
+      return { ok: false, reason: 'Owner admin privileges required.' };
+    }
+    return { ok: true, email };
+  } catch {
+    return { ok: false, reason: 'Could not verify authentication token.' };
+  }
+}
+
+function buildAdminTelemetryPayload(): AdminTelemetryPayload {
+  const fbConfig = loadFirebaseWebConfig();
+  const integration = getIntegrationStatus();
+  const todayKey = getTodayDateKey();
+
+  const last14Days: DailyTrafficPoint[] = [];
+  for (let i = 13; i >= 0; i -= 1) {
+    const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const bucket = telemetryStore.dailyTraffic[d];
+    last14Days.push({
+      date: d,
+      visits: bucket?.visits || 0,
+      uniqueVisitors: bucket?.visitorHashes?.length || 0,
+      apiErrors: bucket?.apiErrors || 0,
+    });
+  }
+
+  const allBuckets = Object.values(telemetryStore.dailyTraffic);
+  const totalVisitsRecorded = allBuckets.reduce((sum, b) => sum + (b.visits || 0), 0);
+  const activeDaysCount = Math.max(1, allBuckets.length);
+  const avgVisitorsPerDay = Number((totalVisitsRecorded / activeDaysCount).toFixed(1));
+  const dailyVisitorsToday = telemetryStore.dailyTraffic[todayKey]?.visits || 0;
+  const unresolvedCrashCount = telemetryStore.crashes.filter((c) => !c.resolved).length;
+  const totalCrashOccurrences = telemetryStore.crashes.reduce((sum, c) => sum + (c.count || 1), 0);
+
+  const geminiKey = process.env.GEMINI_API_KEY;
+  const geminiConfigured = Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
+
+  const health: BackendHealthSnapshot = {
+    serverConnected: true,
+    uptimeSeconds: Math.round((Date.now() - SERVER_STARTED_AT) / 1000),
+    startedAt: new Date(SERVER_STARTED_AT).toISOString(),
+    nodeVersion: process.version,
+    memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+    totalRequests: telemetryStore.totalRequests,
+    apiErrorCount: telemetryStore.apiErrorCount,
+    crashCount: totalCrashOccurrences,
+    unresolvedCrashCount,
+    firestoreConfigured: Boolean(fbConfig.projectId && fbConfig.apiKey),
+    geminiConfigured,
+    payments: integration.payments,
+    sms: integration.sms,
+    dailyVisitorsToday,
+    avgVisitorsPerDay,
+    totalVisitsRecorded,
+    ...(telemetryStore.lastVisitAt ? { lastVisitAt: telemetryStore.lastVisitAt } : {}),
+  };
+
+  return {
+    health,
+    traffic: last14Days,
+    crashes: telemetryStore.crashes,
+  };
+}
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -221,9 +468,105 @@ async function startServer() {
   }));
   app.use(express.urlencoded({ extended: true }));
 
+  // Request & error telemetry middleware for /api/*
+  app.use('/api', (req, res, next) => {
+    telemetryStore.totalRequests += 1;
+    res.on('finish', () => {
+      if (res.statusCode >= 500) {
+        telemetryStore.apiErrorCount += 1;
+        const bucket = getOrCreateTrafficBucket(getTodayDateKey());
+        bucket.apiErrors += 1;
+      }
+      scheduleTelemetrySave();
+    });
+    next();
+  });
+
   // Integration status (safe boolean flags only)
   app.get('/api/integrations/status', (_req, res) => {
     res.json(getIntegrationStatus());
+  });
+
+  // Record a site visit (hashed visitor ID, zero raw PII)
+  app.post('/api/telemetry/visit', (req, res) => {
+    const rawVisitorId =
+      typeof req.body?.visitorId === 'string' && req.body.visitorId.trim()
+        ? req.body.visitorId.trim().slice(0, 80)
+        : req.ip || 'anon';
+    const dateKey = getTodayDateKey();
+    const bucket = getOrCreateTrafficBucket(dateKey);
+    bucket.visits += 1;
+    const visitorHash = crypto
+      .createHmac('sha256', SERVER_HMAC_SECRET)
+      .update(`${dateKey}:${rawVisitorId}`)
+      .digest('hex')
+      .slice(0, 24);
+    if (!bucket.visitorHashes.includes(visitorHash) && bucket.visitorHashes.length < 5000) {
+      bucket.visitorHashes.push(visitorHash);
+    }
+    telemetryStore.lastVisitAt = new Date().toISOString();
+    scheduleTelemetrySave();
+    res.json({ ok: true, date: dateKey });
+  });
+
+  // Record a client or runtime crash/error report
+  app.post('/api/telemetry/crash', (req, res) => {
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    if (!message) {
+      res.status(400).json({ error: 'Crash message is required.' });
+      return;
+    }
+    const stack = typeof req.body?.stack === 'string' ? req.body.stack : undefined;
+    const reqPath = typeof req.body?.path === 'string' ? req.body.path : undefined;
+    const severity = req.body?.severity === 'error' ? 'error' : 'crash';
+    const entry = recordCrashEntry({
+      source: 'client',
+      severity,
+      message,
+      stack,
+      path: reqPath,
+    });
+    res.status(201).json({ ok: true, id: entry.id });
+  });
+
+  // Authenticated Website Owner telemetry, health, traffic, and crash feed
+  app.get('/api/admin/telemetry', async (req, res) => {
+    const authCheck = await verifyOwnerAdminBearer(req);
+    if (!authCheck.ok) {
+      res.status(403).json({ error: authCheck.reason || 'Forbidden' });
+      return;
+    }
+    res.json(buildAdminTelemetryPayload());
+  });
+
+  app.post('/api/admin/telemetry/crashes/:id/resolve', async (req, res) => {
+    const authCheck = await verifyOwnerAdminBearer(req);
+    if (!authCheck.ok) {
+      res.status(403).json({ error: authCheck.reason || 'Forbidden' });
+      return;
+    }
+    const target = telemetryStore.crashes.find((c) => c.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Crash entry not found.' });
+      return;
+    }
+    target.resolved = true;
+    scheduleTelemetrySave();
+    res.json(buildAdminTelemetryPayload());
+  });
+
+  app.post('/api/admin/telemetry/crashes/clear', async (req, res) => {
+    const authCheck = await verifyOwnerAdminBearer(req);
+    if (!authCheck.ok) {
+      res.status(403).json({ error: authCheck.reason || 'Forbidden' });
+      return;
+    }
+    const onlyResolved = req.body?.onlyResolved !== false;
+    telemetryStore.crashes = onlyResolved
+      ? telemetryStore.crashes.filter((c) => !c.resolved)
+      : [];
+    scheduleTelemetrySave();
+    res.json(buildAdminTelemetryPayload());
   });
 
   // Fallback initial state endpoint
@@ -737,6 +1080,21 @@ Task:
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
+
+  // Express uncaught API error logger
+  app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('Unhandled server error:', err);
+    recordCrashEntry({
+      source: 'server',
+      severity: 'crash',
+      message: err?.message || 'Unhandled Express server error',
+      stack: err?.stack,
+      path: req.originalUrl,
+    });
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Unexpected server error.' });
+    }
+  });
 
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {

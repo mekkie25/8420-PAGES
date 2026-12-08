@@ -4,16 +4,27 @@ export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 export type SubscriptionStatus = 'active' | 'expired';
 
+export type ServicePricingMode = 'fixed' | 'per_unit';
+
 export interface ServiceItem {
   id: string;
   name: string;
   priceRange: string;
+  subCategory?: string;
+  pricingMode?: ServicePricingMode;
+  unitPriceZar?: number;
+  unitLabel?: string;
+  minQty?: number;
+  maxQty?: number;
+  packSummary?: string;
+  description?: string;
 }
 
 export interface PortfolioPhoto {
   id: string;
   url: string;
   caption: string;
+  subCategory?: string;
 }
 
 export interface ProviderProfile {
@@ -41,6 +52,13 @@ export interface ProviderProfile {
   profileViews: number;
   requestsReceived: number;
   joinedAt: string;
+  contactStartTime?: string;
+  contactEndTime?: string;
+  allowInAppChat?: boolean;
+  allowCall?: boolean;
+  allowWhatsApp?: boolean;
+  allowEmail?: boolean;
+  websiteUrl?: string;
 }
 
 export type RequestStatus =
@@ -155,6 +173,7 @@ export interface MarketplaceProduct {
   sellerUid: string;
   sellerName: string;
   sellerPhone: string;
+  sellerEmail?: string;
   title: string;
   priceZar: number;
   category: string;
@@ -164,17 +183,107 @@ export interface MarketplaceProduct {
   photos: string[];
   status: 'available' | 'sold';
   createdAt: string;
+  contactStartTime?: string;
+  contactEndTime?: string;
+  allowInAppChat?: boolean;
+  allowCall?: boolean;
+  allowWhatsApp?: boolean;
+  allowEmail?: boolean;
 }
 
-export interface MarketplaceState {
-  providers: ProviderProfile[];
-  categories: string[];
-  requests: ServiceRequest[];
-  reviews: Review[];
-  reports: ReviewReport[];
-  openTownRequests: OpenTownRequest[];
-  products: MarketplaceProduct[];
-  subscriptionMonthlyPriceZar: number;
+export type ConversationContextType = 'service' | 'product' | 'general';
+
+export interface Conversation {
+  id: string;
+  participantUids: string[];
+  buyerUid: string;
+  buyerName: string;
+  sellerUid: string;
+  sellerName: string;
+  contextType: ConversationContextType;
+  contextId: string;
+  contextTitle: string;
+  lastMessageText: string;
+  lastSenderUid: string;
+  lastMessageAtMs: number;
+  buyerLastReadAtMs: number;
+  sellerLastReadAtMs: number;
+  lastMessageTimeLabel: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  text: string;
+  createdAtMs: number;
+  timeLabel: string;
+}
+
+export type ListingFlagTargetType = 'provider' | 'product';
+
+export type ListingFlagReason =
+  | 'suspected_scam'
+  | 'counterfeit_or_illegal'
+  | 'fake_contact'
+  | 'impersonation'
+  | 'harassment_or_spam'
+  | 'other';
+
+export interface ListingFlag {
+  id: string;
+  targetType: ListingFlagTargetType;
+  targetId: string;
+  targetName: string;
+  targetOwnerUid: string;
+  reporterUid: string;
+  reporterName: string;
+  reasonCategory: ListingFlagReason;
+  details: string;
+  status: 'open' | 'dismissed' | 'action_taken';
+  resolutionNote?: string;
+  createdAt: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  providerId: string;
+  businessName: string;
+  providerOwnerUid: string;
+  gateway: 'payfast' | 'yoco' | 'demo' | 'manual';
+  amountZar: number;
+  status: 'completed' | 'pending' | 'failed';
+  checkoutId?: string;
+  createdAt: string;
+  createdAtMs: number;
+}
+
+export interface AdminUserSummary {
+  uid: string;
+  displayName: string;
+  area: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DailyTrafficPoint {
+  date: string;
+  visits: number;
+  uniqueVisitors: number;
+  apiErrors: number;
+}
+
+export interface CrashLogEntry {
+  id: string;
+  source: 'client' | 'server';
+  severity: 'crash' | 'error';
+  message: string;
+  stack?: string;
+  path?: string;
+  resolved: boolean;
+  timestamp: string;
+  timestampMs: number;
+  count: number;
 }
 
 export interface IntegrationStatus {
@@ -189,3 +298,44 @@ export interface IntegrationStatus {
     activeSmsProvider: 'twilio' | 'clickatell' | 'demo';
   };
 }
+
+export interface BackendHealthSnapshot {
+  serverConnected: boolean;
+  uptimeSeconds: number;
+  startedAt: string;
+  nodeVersion: string;
+  memoryMb: number;
+  totalRequests: number;
+  apiErrorCount: number;
+  crashCount: number;
+  unresolvedCrashCount: number;
+  firestoreConfigured: boolean;
+  geminiConfigured: boolean;
+  payments: IntegrationStatus['payments'];
+  sms: IntegrationStatus['sms'];
+  dailyVisitorsToday: number;
+  avgVisitorsPerDay: number;
+  totalVisitsRecorded: number;
+  lastVisitAt?: string;
+}
+
+export interface AdminTelemetryPayload {
+  health: BackendHealthSnapshot;
+  traffic: DailyTrafficPoint[];
+  crashes: CrashLogEntry[];
+}
+
+export interface MarketplaceState {
+  providers: ProviderProfile[];
+  categories: string[];
+  requests: ServiceRequest[];
+  reviews: Review[];
+  reports: ReviewReport[];
+  openTownRequests: OpenTownRequest[];
+  products: MarketplaceProduct[];
+  listingFlags: ListingFlag[];
+  payments: PaymentRecord[];
+  users: AdminUserSummary[];
+  subscriptionMonthlyPriceZar: number;
+}
+

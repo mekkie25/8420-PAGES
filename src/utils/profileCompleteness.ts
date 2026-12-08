@@ -112,3 +112,29 @@ export function getProviderRatingStats(
     reviewCount: visibleReviews.length,
   };
 }
+
+export function extractPricesFromRange(priceRange: string): number[] {
+  if (!priceRange) return [];
+  const randMatches = Array.from(priceRange.matchAll(/R\s*([\d,]+)/gi));
+  const rawNums =
+    randMatches.length > 0
+      ? randMatches.map((m) => m[1])
+      : Array.from(priceRange.matchAll(/\b(\d[\d,]*)\b/g)).map((m) => m[1]);
+
+  return rawNums
+    .map((n) => Number(n.replace(/,/g, '')))
+    .filter((n) => Number.isFinite(n) && n >= 0);
+}
+
+export function getProviderMinPrice(provider: ProviderProfile): number | null {
+  const prices: number[] = [];
+  for (const service of provider.services) {
+    if (typeof service.unitPriceZar === 'number' && service.unitPriceZar > 0) {
+      prices.push(service.unitPriceZar);
+    }
+    prices.push(...extractPricesFromRange(service.priceRange));
+  }
+  if (prices.length === 0) return null;
+  return Math.min(...prices);
+}
+

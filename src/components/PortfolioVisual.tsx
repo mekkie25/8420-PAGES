@@ -2,15 +2,29 @@ import React, { useState } from 'react';
 import {
   BookOpen,
   Briefcase,
+  Bug,
   Camera,
   Car,
   Droplets,
+  Dumbbell,
   FileSpreadsheet,
+  Flame,
+  Hammer,
+  Home,
+  Laptop,
+  Music,
+  Paintbrush,
+  PawPrint,
+  Printer,
+  Scale,
   Scissors,
+  ShieldCheck,
   Sparkles,
   Sun,
   Trees,
+  Truck,
   UtensilsCrossed,
+  Wind,
   Wrench,
   Zap,
 } from 'lucide-react';
@@ -101,11 +115,32 @@ const SVG_PRESETS: Record<
     label: 'JoJo Tank & Pump',
     kind: 'plumbing',
   },
+  'svg:bakery-cake': {
+    bg: '#FDF0EE',
+    fg: '#9B2226',
+    accent: '#CA6702',
+    label: 'Custom Celebration Cake',
+    kind: 'bakery',
+  },
   'svg:bakery-cupcakes': {
     bg: '#FAF3EC',
     fg: '#8C3D19',
     accent: '#D97706',
     label: 'Fresh Cupcakes',
+    kind: 'bakery',
+  },
+  'svg:bakery-muffins': {
+    bg: '#FBF5EC',
+    fg: '#92400E',
+    accent: '#B45309',
+    label: 'Morning Muffins',
+    kind: 'bakery',
+  },
+  'svg:bakery-bread': {
+    bg: '#F7EFE3',
+    fg: '#78350F',
+    accent: '#A16207',
+    label: 'Artisan Loaves & Bread',
     kind: 'bakery',
   },
   'svg:bakery-platters': {
@@ -351,14 +386,30 @@ export const WorkPhotoTile: React.FC<WorkPhotoProps> = ({
 export function getCategoryIcon(category: string) {
   const lower = category.toLowerCase();
   if (lower.includes('plumb')) return Droplets;
-  if (lower.includes('electr') || lower.includes('solar')) return Zap;
-  if (lower.includes('bak') || lower.includes('cater')) return UtensilsCrossed;
-  if (lower.includes('tutor')) return BookOpen;
-  if (lower.includes('mech')) return Car;
-  if (lower.includes('beauty') || lower.includes('hair')) return Scissors;
+  if (lower.includes('solar')) return Sun;
+  if (lower.includes('electr')) return Zap;
+  if (lower.includes('bak') || lower.includes('cater') || lower.includes('food')) return UtensilsCrossed;
+  if (lower.includes('tutor') || lower.includes('study')) return BookOpen;
+  if (lower.includes('mech') || lower.includes('auto') || lower.includes('tyre')) return Car;
+  if (lower.includes('beauty') || lower.includes('hair') || lower.includes('tailor')) return Scissors;
   if (lower.includes('clean')) return Sparkles;
   if (lower.includes('photo')) return Camera;
   if (lower.includes('tax') || lower.includes('account')) return FileSpreadsheet;
   if (lower.includes('garden')) return Trees;
+  if (lower.includes('weld') || lower.includes('steel')) return Flame;
+  if (lower.includes('build') || lower.includes('renovat') || lower.includes('carpent') || lower.includes('joiner')) return Hammer;
+  if (lower.includes('paint')) return Paintbrush;
+  if (lower.includes('roof') || lower.includes('gutter')) return Home;
+  if (lower.includes('aircon') || lower.includes('refrig')) return Wind;
+  if (lower.includes('appliance')) return Wrench;
+  if (lower.includes('security') || lower.includes('cctv') || lower.includes('gate')) return ShieldCheck;
+  if (lower.includes('it,') || lower.includes('phone') || lower.includes('wi-fi') || lower.includes('comput')) return Laptop;
+  if (lower.includes('transport') || lower.includes('remov') || lower.includes('courier')) return Truck;
+  if (lower.includes('pest')) return Bug;
+  if (lower.includes('print') || lower.includes('sign')) return Printer;
+  if (lower.includes('health') || lower.includes('fitness') || lower.includes('wellness')) return Dumbbell;
+  if (lower.includes('pet')) return PawPrint;
+  if (lower.includes('event') || lower.includes('sound')) return Music;
+  if (lower.includes('legal')) return Scale;
   return Briefcase;
 }

@@ -1,7 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, MapPin, Plus, Search, Tag, X } from 'lucide-react';
 import { MarketplaceProduct } from '../types';
-import { PRODUCT_CATEGORIES } from '../data/seedData';
+import { mergeCategoryLists, PRODUCT_CATEGORIES } from '../data/seedData';
+import {
+  BrowseMode,
+  BrowseModeToggle,
+  LISTINGS_PER_PAGE,
+  PaginationBar,
+} from './PaginationControls';
 
 export function formatZarPrice(priceZar: number): string {
   if (priceZar <= 0) return 'Free';
@@ -100,11 +106,28 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
   const [searchText, setSearchText] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [showSold, setShowSold] = useState(true);
+  const [browseMode, setBrowseMode] = useState<BrowseMode>(() => {
+    try {
+      return localStorage.getItem('8420_products_browse_mode') === 'continuous'
+        ? 'continuous'
+        : 'paged';
+    } catch {
+      return 'paged';
+    }
+  });
+  const [currentPage, setCurrentPage] = useState(1);
+  const [showAllCats, setShowAllCats] = useState(false);
+  const listingsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const availableCount = products.filter((p) => p.status === 'available').length;
   const myListingsCount = currentUserUid
     ? products.filter((p) => p.sellerUid === currentUserUid).length
     : 0;
+
+  const allProductCategories = useMemo(
+    () => mergeCategoryLists(PRODUCT_CATEGORIES, products.map((p) => p.category)),
+    [products]
+  );
 
   const filteredProducts = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -127,6 +150,34 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
         return b.createdAt.localeCompare(a.createdAt);
       });
   }, [products, searchText, selectedCategory, showSold, currentUserUid]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchText, selectedCategory, showSold]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / LISTINGS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const visibleProducts = useMemo(() => {
+    if (browseMode === 'continuous') return filteredProducts;
+    const start = (safePage - 1) * LISTINGS_PER_PAGE;
+    return filteredProducts.slice(start, start + LISTINGS_PER_PAGE);
+  }, [browseMode, filteredProducts, safePage]);
+
+  const handleBrowseModeChange = (mode: BrowseMode) => {
+    setBrowseMode(mode);
+    setCurrentPage(1);
+    try {
+      localStorage.setItem('8420_products_browse_mode', mode);
+    } catch {
+      // Ignore storage failures
+    }
+  };
+
+  const handlePageChange = (page: number) => {
+    setCurrentPage(page);
+    listingsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <div className="space-y-7">
@@ -180,6 +231,26 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
             )}
           </div>
 
+          <select
+            aria-label="Filter items by category"
+            value={selectedCategory}
+            onChange={(e) => setSelectedCategory(e.target.value)}
+            className="min-h-[48px] px-3.5 rounded-2xl bg-white border border-[#E5E3DC] text-sm font-medium text-[#181A1B]"
+          >
+            <option value="All">All Categories ({products.length})</option>
+            {currentUserUid && (
+              <option value="My Listings">My Listings ({myListingsCount})</option>
+            )}
+            {allProductCategories.map((cat) => {
+              const count = products.filter((p) => p.category === cat).length;
+              return (
+                <option key={cat} value={cat}>
+                  {cat} ({count})
+                </option>
+              );
+            })}
+          </select>
+
           <label className="min-h-[48px] px-4 rounded-2xl bg-white border border-[#E5E3DC] inline-flex items-center gap-2.5 text-sm font-medium text-[#42464A] cursor-pointer select-none whitespace-nowrap">
             <input
               type="checkbox"
@@ -192,7 +263,26 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
         </div>
 
         {/* Category Filter Buttons */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#5E6266]">
+              Browse by category ({allProductCategories.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAllCats((prev) => !prev)}
+              className="text-xs font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+            >
+              {showAllCats ? 'Collapse categories' : `Show all ${allProductCategories.length} categories`}
+            </button>
+          </div>
+          <div
+            className={
+              showAllCats
+                ? 'flex flex-wrap items-center gap-2'
+                : 'flex items-center gap-2 overflow-x-auto pb-1'
+            }
+          >
           <button
             type="button"
             onClick={() => setSelectedCategory('All')}
@@ -219,7 +309,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
             </button>
           )}
 
-          {PRODUCT_CATEGORIES.map((cat) => {
+          {allProductCategories.map((cat) => {
             const count = products.filter((p) => p.category === cat).length;
             const active = selectedCategory === cat;
             return (
@@ -240,8 +330,27 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               </button>
             );
           })}
+          </div>
         </div>
       </section>
+
+      {/* Listings Display Controls */}
+      <div
+        ref={listingsSectionRef}
+        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 scroll-mt-4"
+      >
+        <p className="text-sm font-medium text-[#5E6266] tabular-nums">
+          {filteredProducts.length === 0
+            ? '0 items matching'
+            : browseMode === 'continuous'
+            ? `Showing all ${filteredProducts.length} items`
+            : `Showing ${(safePage - 1) * LISTINGS_PER_PAGE + 1}–${Math.min(
+                safePage * LISTINGS_PER_PAGE,
+                filteredProducts.length
+              )} of ${filteredProducts.length} items`}
+        </p>
+        <BrowseModeToggle mode={browseMode} onChange={handleBrowseModeChange} />
+      </div>
 
       {/* Listings Grid */}
       {filteredProducts.length === 0 ? (
@@ -278,10 +387,21 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredProducts.map((prod) => (
-            <ProductCard key={prod.id} product={prod} onSelect={onSelectProduct} />
-          ))}
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {visibleProducts.map((prod) => (
+              <ProductCard key={prod.id} product={prod} onSelect={onSelectProduct} />
+            ))}
+          </div>
+
+          {browseMode === 'paged' && (
+            <PaginationBar
+              currentPage={safePage}
+              totalItems={filteredProducts.length}
+              onPageChange={handlePageChange}
+              itemLabel="items"
+            />
+          )}
         </div>
       )}
     </div>

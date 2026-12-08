@@ -6,15 +6,13 @@ import {
   CreditCard,
   LogIn,
   Phone,
-  Plus,
   ShieldCheck,
-  Trash2,
   Upload,
 } from 'lucide-react';
-import { IntegrationStatus, PortfolioPhoto, ProviderProfile, ServiceItem } from '../types';
+import { IntegrationStatus, PortfolioPhoto, ProviderProfile } from '../types';
 import { evaluateProfileCompleteness } from '../utils/profileCompleteness';
 import { compressImageFile } from '../utils/imageCompress';
-import { WorkPhotoTile } from './PortfolioVisual';
+import { CategorizedPhotosEditor, ServiceCatalogEditor } from './ProviderCatalogEditor';
 
 interface ProviderOnboardingWizardProps {
   categories: string[];
@@ -34,7 +32,10 @@ interface ProviderOnboardingWizardProps {
 
 const DEMO_WORK_OPTIONS = [
   { url: 'svg:plumbing-pipes', label: 'Plumbing / maintenance sample' },
-  { url: 'svg:bakery-cupcakes', label: 'Baking / food sample' },
+  { url: 'svg:bakery-cake', label: 'Bakery cake sample' },
+  { url: 'svg:bakery-cupcakes', label: 'Bakery cupcakes sample' },
+  { url: 'svg:bakery-muffins', label: 'Bakery muffins sample' },
+  { url: 'svg:bakery-bread', label: 'Bakery bread sample' },
   { url: 'svg:electrical-solar', label: 'Electrical / solar sample' },
   { url: 'svg:mechanic-diagnostic', label: 'Mechanical / workshop sample' },
   { url: 'svg:garden-irrigation', label: 'Garden / outdoor sample' },
@@ -63,12 +64,6 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   const [smsError, setSmsError] = useState('');
   const [smsBusy, setSmsBusy] = useState(false);
 
-  const [newServiceName, setNewServiceName] = useState('');
-  const [newServicePrice, setNewServicePrice] = useState('');
-
-  const [samplePreset, setSamplePreset] = useState(DEMO_WORK_OPTIONS[0].url);
-  const [sampleCaption, setSampleCaption] = useState('');
-
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [createdProvider, setCreatedProvider] = useState<ProviderProfile | null>(null);
@@ -80,7 +75,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     ownerName: userName || '',
     category: categories[0] || 'Plumbing',
     description: '',
-    services: [{ id: 'srv-init', name: '', priceRange: '' }],
+    services: [],
     serviceArea: 'Postmasburg Town & surrounding areas',
     workingHours: 'Mon–Fri 08:00–17:00, Sat 08:00–13:00',
     phone: '',
@@ -96,9 +91,17 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     profileViews: 0,
     requestsReceived: 0,
     joinedAt: '',
+    contactStartTime: '08:00',
+    contactEndTime: '17:00',
+    allowInAppChat: true,
+    allowCall: true,
+    allowWhatsApp: true,
+    allowEmail: true,
+    websiteUrl: '',
   });
 
   const [stepError, setStepError] = useState('');
+  const [customCategory, setCustomCategory] = useState('');
 
   useEffect(() => {
     setForm((prev) => ({
@@ -169,7 +172,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
 
   const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    target: 'profile' | 'cover' | 'work'
+    target: 'profile' | 'cover'
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -177,17 +180,28 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
       const url = await compressImageFile(file, target === 'cover' ? 760 : 560, 0.62);
       if (target === 'profile') {
         setForm((prev) => ({ ...prev, profilePhoto: url }));
-      } else if (target === 'cover') {
-        setForm((prev) => ({ ...prev, coverPhoto: url }));
       } else {
-        const photo: PortfolioPhoto = {
-          id: `wp-${Date.now()}`,
-          url,
-          caption: sampleCaption.trim() || file.name.replace(/\.[^.]+$/, ''),
-        };
-        setForm((prev) => ({ ...prev, workPhotos: [...prev.workPhotos, photo] }));
-        setSampleCaption('');
+        setForm((prev) => ({ ...prev, coverPhoto: url }));
       }
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Could not load image.');
+    }
+  };
+
+  const handleWorkFileUpload = async (
+    file: File,
+    caption: string,
+    photoSubCategory: string
+  ) => {
+    try {
+      const url = await compressImageFile(file, 560, 0.62);
+      const photo: PortfolioPhoto = {
+        id: `wp-${Date.now()}`,
+        url,
+        caption: caption.trim() || file.name.replace(/\.[^.]+$/, ''),
+        subCategory: photoSubCategory,
+      };
+      setForm((prev) => ({ ...prev, workPhotos: [...prev.workPhotos, photo] }));
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Could not load image.');
     }
@@ -215,8 +229,13 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
       const cleanServices = form.services.filter(
         (s) => s.name.trim().length > 0 && s.priceRange.trim().length > 0
       );
+      const finalCategory =
+        form.category === 'Other Services' && customCategory.trim().length >= 2
+          ? customCategory.trim().slice(0, 60)
+          : form.category;
       const created = await onCompleteSignup({
         ...form,
+        category: finalCategory,
         services: cleanServices,
         subscriptionStatus: 'expired',
       });
@@ -352,7 +371,12 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 <label className="block text-sm font-medium mb-1">Main category *</label>
                 <select
                   value={form.category}
-                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  onChange={(e) => {
+                    setForm({ ...form, category: e.target.value });
+                    if (e.target.value !== 'Other Services') {
+                      setCustomCategory('');
+                    }
+                  }}
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm"
                 >
                   {categories.map((c) => (
@@ -361,6 +385,16 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                     </option>
                   ))}
                 </select>
+                {form.category === 'Other Services' && (
+                  <input
+                    type="text"
+                    value={customCategory}
+                    onChange={(e) => setCustomCategory(e.target.value)}
+                    maxLength={60}
+                    placeholder="Optional: type your exact trade (e.g. Borehole Drilling)"
+                    className="mt-2 w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
+                  />
+                )}
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1">Email address *</label>
@@ -517,86 +551,97 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               </div>
             </div>
 
-            <div className="space-y-2 pt-2 border-t border-[#F0EEE8]">
-              <label className="block text-sm font-medium">
-                Services &amp; price ranges (add at least 1) *
-              </label>
-              {form.services.map((srv, idx) => (
-                <div key={srv.id} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-3">
+              <p className="text-xs font-semibold text-[#181A1B]">
+                Contact channels &amp; available hours (for Calls &amp; WhatsApp)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#5E6266] mb-1">
+                    Available from
+                  </label>
                   <input
-                    type="text"
-                    value={srv.name}
-                    onChange={(e) => {
-                      const next = [...form.services];
-                      next[idx] = { ...srv, name: e.target.value };
-                      setForm({ ...form, services: next });
-                    }}
-                    placeholder="Service name (e.g. Call-out & inspection)"
-                    className="sm:col-span-6 min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
+                    type="time"
+                    value={form.contactStartTime || ''}
+                    onChange={(e) => setForm({ ...form, contactStartTime: e.target.value })}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
                   />
-                  <input
-                    type="text"
-                    value={srv.priceRange}
-                    onChange={(e) => {
-                      const next = [...form.services];
-                      next[idx] = { ...srv, priceRange: e.target.value };
-                      setForm({ ...form, services: next });
-                    }}
-                    placeholder="Price (e.g. R350 – R600)"
-                    className="sm:col-span-5 min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
-                  />
-                  {form.services.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setForm({
-                          ...form,
-                          services: form.services.filter((s) => s.id !== srv.id),
-                        })
-                      }
-                      className="sm:col-span-1 min-h-[44px] flex items-center justify-center text-[#B91C1C] cursor-pointer"
-                      aria-label="Remove service"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  )}
                 </div>
-              ))}
-
-              <div className="flex flex-wrap gap-2 pt-1">
-                <input
-                  type="text"
-                  value={newServiceName}
-                  onChange={(e) => setNewServiceName(e.target.value)}
-                  placeholder="Another service name"
-                  className="flex-1 min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] text-sm"
-                />
-                <input
-                  type="text"
-                  value={newServicePrice}
-                  onChange={(e) => setNewServicePrice(e.target.value)}
-                  placeholder="Price range"
-                  className="w-40 min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!newServiceName.trim() || !newServicePrice.trim()) return;
-                    const item: ServiceItem = {
-                      id: `srv-${Date.now()}`,
-                      name: newServiceName.trim(),
-                      priceRange: newServicePrice.trim(),
-                    };
-                    setForm({ ...form, services: [...form.services, item] });
-                    setNewServiceName('');
-                    setNewServicePrice('');
-                  }}
-                  className="min-h-[42px] px-4 rounded-xl border border-[#181A1B] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus size={15} />
-                  <span>Add service</span>
-                </button>
+                <div>
+                  <label className="block text-xs font-medium text-[#5E6266] mb-1">
+                    Available until
+                  </label>
+                  <input
+                    type="time"
+                    value={form.contactEndTime || ''}
+                    onChange={(e) => setForm({ ...form, contactEndTime: e.target.value })}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#5E6266] mb-1">
+                    Website / Page URL (optional)
+                  </label>
+                  <input
+                    type="url"
+                    maxLength={240}
+                    value={form.websiteUrl || ''}
+                    onChange={(e) => setForm({ ...form, websiteUrl: e.target.value })}
+                    placeholder="https://..."
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                  />
+                </div>
               </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.allowInAppChat !== false}
+                    onChange={(e) => setForm({ ...form, allowInAppChat: e.target.checked })}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>In-App Chat</span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.allowCall !== false}
+                    onChange={(e) => setForm({ ...form, allowCall: e.target.checked })}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>Phone Call</span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.allowWhatsApp !== false}
+                    onChange={(e) => setForm({ ...form, allowWhatsApp: e.target.checked })}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>WhatsApp</span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.allowEmail !== false}
+                    onChange={(e) => setForm({ ...form, allowEmail: e.target.checked })}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>Email</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-[#F0EEE8]">
+              <ServiceCatalogEditor
+                category={
+                  form.category === 'Other Services' && customCategory.trim()
+                    ? customCategory.trim()
+                    : form.category
+                }
+                services={form.services}
+                onChange={(nextServices) => setForm({ ...form, services: nextServices })}
+              />
             </div>
           </div>
         )}
@@ -661,81 +706,17 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               </div>
             )}
 
-            {form.workPhotos.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                {form.workPhotos.map((wp) => (
-                  <div key={wp.id} className="space-y-1">
-                    <WorkPhotoTile url={wp.url} caption={wp.caption} />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setForm({
-                          ...form,
-                          workPhotos: form.workPhotos.filter((x) => x.id !== wp.id),
-                        })
-                      }
-                      className="text-xs text-[#B91C1C] cursor-pointer"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-3">
-              <p className="text-xs font-semibold text-[#181A1B]">Add a past work photo</p>
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                <select
-                  value={samplePreset}
-                  onChange={(e) => setSamplePreset(e.target.value)}
-                  className="sm:col-span-5 min-h-[44px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
-                >
-                  {DEMO_WORK_OPTIONS.map((o) => (
-                    <option key={o.url} value={o.url}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={sampleCaption}
-                  onChange={(e) => setSampleCaption(e.target.value)}
-                  placeholder="Describe this completed job"
-                  className="sm:col-span-4 min-h-[44px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForm({
-                      ...form,
-                      workPhotos: [
-                        ...form.workPhotos,
-                        {
-                          id: `wp-${Date.now()}`,
-                          url: samplePreset,
-                          caption: sampleCaption.trim() || 'Completed job in Postmasburg',
-                        },
-                      ],
-                    });
-                    setSampleCaption('');
-                  }}
-                  className="sm:col-span-3 min-h-[44px] px-3 rounded-xl bg-[#181A1B] text-white text-xs font-semibold cursor-pointer"
-                >
-                  Add work item
-                </button>
-              </div>
-              <label className="min-h-[44px] px-4 py-2 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer">
-                <Upload size={15} />
-                <span>Or upload real photo from device</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleFileUpload(e, 'work')}
-                  className="hidden"
-                />
-              </label>
-            </div>
+            <CategorizedPhotosEditor
+              category={
+                form.category === 'Other Services' && customCategory.trim()
+                  ? customCategory.trim()
+                  : form.category
+              }
+              workPhotos={form.workPhotos}
+              samplePresets={DEMO_WORK_OPTIONS}
+              onUpdatePhotos={(nextPhotos) => setForm({ ...form, workPhotos: nextPhotos })}
+              onUploadWorkFile={handleWorkFileUpload}
+            />
           </div>
         )}
 

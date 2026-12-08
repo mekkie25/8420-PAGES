@@ -4,6 +4,7 @@ import {
   Clock,
   History,
   LogIn,
+  MessageSquare,
   MessageSquareText,
   Plus,
   Save,
@@ -44,6 +45,8 @@ interface CustomerDashboardProps {
   onOpenProvider: (providerId: string) => void;
   onSelectProduct: (product: MarketplaceProduct) => void;
   onOpenSellModal: () => void;
+  unreadMessagesCount?: number;
+  onOpenMessages?: () => void;
 }
 
 type CustomerTab = 'requests' | 'products' | 'reviews' | 'history';
@@ -73,6 +76,8 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
   onOpenProvider,
   onSelectProduct,
   onOpenSellModal,
+  unreadMessagesCount = 0,
+  onOpenMessages,
 }) => {
   const [activeTab, setActiveTab] = useState<CustomerTab>('requests');
   const [reviewDrafts, setReviewDrafts] = useState<
@@ -189,6 +194,16 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                 {readyToReviewCount}
               </span>
             </div>
+            {onOpenMessages && (
+              <button
+                type="button"
+                onClick={onOpenMessages}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageSquare size={14} />
+                <span>Messages{unreadMessagesCount > 0 ? ` (${unreadMessagesCount})` : ''}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

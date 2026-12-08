@@ -7,6 +7,8 @@
 4. **Strict Request-to-Review Progression**: Service requests start as `'sent'`, move `'sent' -> 'accepted' | 'declined'` (provider only), `'accepted' -> 'provider_completed'` (provider only), and `'provider_completed' -> 'customer_confirmed'` (customer only).
 5. **Atomic Verified Reviews**: A `/reviews/{reviewId}` document can only be created when the linked `/requests/{requestId}` belongs to `request.auth.uid`, has `status == 'customer_confirmed'`, has no existing `reviewId`, and is updated atomically in the same batch (`getAfter(...).data.reviewId == reviewId`). Reviews can never be deleted, and providers can only add a one-time `providerReply`.
 6. **Temporal Integrity & Path Guards**: All document IDs are validated with `isValidId()`, all strings enforce `.size()` bounds, all arrays enforce `.size() <= MAX`, and `createdAt`/`updatedAt` strictly enforce `request.time`.
+7. **Participant-Isolated Messaging**: `/conversations/{conversationId}` strictly limits `participantUids` to 2 valid UIDs, allows read/list/create only for verified participants or admins, and restricts `/conversations/{conversationId}/messages/{messageId}` via parent `get()` (`isConversationParticipant`) and `senderUid == request.auth.uid`.
+8. **Listing Legitimacy Flags & Subscription Payments Isolation**: `/listingFlags/{flagId}` allows any verified user to create an `'open'` flag against a `'provider'` or `'product'`, while only the reporter or an admin can read/list flags and only an admin can resolve them. `/payments/{paymentId}` allows creation only by the matching `providerOwnerUid` or an admin, and read/list strictly by the provider owner or an admin.
 
 ## 2. The "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
 1. **Shadow Admin Claim**: User writes `{ uid: auth.uid, displayName: "Betsie", area: "Newton", isAdmin: true, ... }` to `/users/{uid}`.
@@ -21,3 +23,5 @@
 10. **Status Skipping**: Customer updates `/requests/{id}` directly from `'sent'` to `'customer_confirmed'`.
 11. **1MB Payload / ID Poisoning**: Attacker creates `/providers/{2000-char-id}` or injects a 50,000-char `description`.
 12. **Unverified Email Bypass**: Attacker sends a token matching admin email with `email_verified: false`.
+13. **Cross-User Conversation Read / Message Injection**: User C attempts to list `/conversations` without `array-contains` on their UID or write to `/conversations/{convAB}/messages/{msg}` where they are not in `participantUids`.
+14. **Self-Resolved Listing Flag / Cross-User Payment Scrape**: Regular user attempts to update `/listingFlags/{flagId}` status to `'dismissed'` or list `/payments` belonging to another `providerOwnerUid`.

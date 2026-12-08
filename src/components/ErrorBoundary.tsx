@@ -21,6 +21,23 @@ export class ErrorBoundary extends React.Component<
     };
   }
 
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    try {
+      fetch('/api/telemetry/crash', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          severity: 'crash',
+          message: error?.message || 'React ErrorBoundary crash',
+          stack: [error?.stack, info?.componentStack].filter(Boolean).join('\n').slice(0, 1500),
+          path: typeof window !== 'undefined' ? window.location.pathname : '/',
+        }),
+      }).catch(() => {});
+    } catch {
+      // Ignore telemetry reporting failures
+    }
+  }
+
   render() {
     if (this.state.hasError) {
       return (

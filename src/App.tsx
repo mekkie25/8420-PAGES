@@ -1,26 +1,40 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  ArrowDown,
+  ArrowDownAZ,
+  ArrowDownZA,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
   ClipboardList,
+  DollarSign,
   Home,
   LogIn,
   LogOut,
+  MessageSquare,
   Plus,
   Search,
   Send,
   Shield,
   ShoppingBag,
+  SlidersHorizontal,
   Sparkles,
+  Star,
   Store,
   User as UserIcon,
-  Wrench,
   X,
 } from 'lucide-react';
 import {
+  AdminTelemetryPayload,
+  Conversation,
+  ConversationContextType,
   CustomerAccount,
   IntegrationStatus,
+  ListingFlag,
+  ListingFlagReason,
+  ListingFlagTargetType,
   MarketplaceProduct,
   MarketplaceState,
   ProductCondition,
@@ -35,12 +49,18 @@ import {
   adminDeleteCategoryInCloud,
   adminHandleReportInCloud,
   adminRenameCategoryInCloud,
+  adminResolveListingFlagInCloud,
   adminSetProviderApprovalInCloud,
+  adminSyncDefaultCategoriesInCloud,
+  adminUpdateSubscriptionPriceInCloud,
+  createListingFlagInCloud,
   createOpenTownRequestInCloud,
+  createPaymentRecordInCloud,
   createProductInCloud,
   createProviderInCloud,
   createServiceRequestInCloud,
   deleteProductInCloud,
+  ensureConversationInCloud,
   ensureUserDocs,
   incrementProviderViewInCloud,
   loadMarketplaceFromCloud,
@@ -49,11 +69,16 @@ import {
   saveUserProfileDetails,
   seedSampleDirectoryToCloud,
   submitVerifiedReviewAtomicInCloud,
+  subscribeToUserConversations,
   updateProductStatusInCloud,
   updateProviderInCloud,
   updateRequestStatusInCloud,
 } from './services/firestoreService';
-import { getProviderRatingStats, isProviderLive } from './utils/profileCompleteness';
+import {
+  getProviderMinPrice,
+  getProviderRatingStats,
+  isProviderLive,
+} from './utils/profileCompleteness';
 import { ProviderCard } from './components/ProviderCard';
 import { ProviderQuickViewModal } from './components/ProviderQuickViewModal';
 import { ProviderProfilePage } from './components/ProviderProfilePage';
@@ -65,8 +90,80 @@ import { getCategoryIcon } from './components/PortfolioVisual';
 import { ProductCard, ProductsMarketplace } from './components/ProductsMarketplace';
 import { SellProductModal } from './components/SellProductModal';
 import { ProductDetailModal } from './components/ProductDetailModal';
+import { MessengerCenter } from './components/MessengerCenter';
+import { FlagListingModal } from './components/FlagListingModal';
+import {
+  BrowseMode,
+  BrowseModeToggle,
+  LISTINGS_PER_PAGE,
+  PaginationBar,
+} from './components/PaginationControls';
 
-type AppView = 'home' | 'products' | 'profile' | 'customer' | 'provider' | 'onboarding' | 'admin';
+type AppView =
+  | 'home'
+  | 'products'
+  | 'messages'
+  | 'profile'
+  | 'customer'
+  | 'provider'
+  | 'onboarding'
+  | 'admin';
+
+type ServiceSortOption =
+  | 'highest_rated'
+  | 'alpha_asc'
+  | 'alpha_desc'
+  | 'price_asc'
+  | 'price_desc';
+
+const SERVICE_SORT_OPTIONS: Array<{
+  value: ServiceSortOption;
+  label: string;
+  showText?: boolean;
+}> = [
+  { value: 'highest_rated', label: 'Highest rated', showText: true },
+  { value: 'alpha_asc', label: 'Alphabetically (A to Z)' },
+  { value: 'alpha_desc', label: 'Reverse alphabetical (Z to A)' },
+  { value: 'price_asc', label: 'Price lowest to highest' },
+  { value: 'price_desc', label: 'Price highest to lowest' },
+];
+
+function renderServiceSortIcon(option: ServiceSortOption) {
+  switch (option) {
+    case 'alpha_asc':
+      return <ArrowDownAZ size={18} />;
+    case 'alpha_desc':
+      return <ArrowDownZA size={18} />;
+    case 'price_asc':
+      return (
+        <span className="inline-flex items-center -space-x-0.5">
+          <DollarSign size={16} />
+          <ArrowUp size={15} />
+        </span>
+      );
+    case 'price_desc':
+      return (
+        <span className="inline-flex items-center -space-x-0.5">
+          <DollarSign size={16} />
+          <ArrowDown size={15} />
+        </span>
+      );
+    case 'highest_rated':
+    default:
+      return <Star size={15} />;
+  }
+}
+
+const SERVICE_AREA_FILTERS = [
+  'All areas',
+  'Postmasburg Town',
+  'Newton',
+  'Postdene',
+  'Boichoko',
+  'Beeshoek',
+  'Groenwater',
+  'Industrial',
+];
 
 const QUICK_SEARCH_EXAMPLES = [
   'my geyser is leaking',
@@ -110,6 +207,23 @@ export default function App() {
   const [activeProfileProviderId, setActiveProfileProviderId] = useState<string | null>(null);
   const [showSellModal, setShowSellModal] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<MarketplaceProduct | null>(null);
+  const [flagTarget, setFlagTarget] = useState<{
+    targetType: ListingFlagTargetType;
+    targetId: string;
+    targetName: string;
+    targetOwnerUid: string;
+  } | null>(null);
+
+  // Owner Admin Telemetry state
+  const [telemetry, setTelemetry] = useState<AdminTelemetryPayload | null>(null);
+  const [telemetryLoading, setTelemetryLoading] = useState(false);
+  const [telemetryError, setTelemetryError] = useState('');
+
+  // In-app messenger state
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [conversationsError, setConversationsError] = useState<string | null>(null);
+  const [pendingChatDraft, setPendingChatDraft] = useState<string | null>(null);
 
   // Search state
   const [searchInput, setSearchInput] = useState('');
@@ -117,7 +231,23 @@ export default function App() {
   const [searchError, setSearchError] = useState('');
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [selectedAreaFilter, setSelectedAreaFilter] = useState<string>('All areas');
+  const [ratingFilter, setRatingFilter] = useState<'all' | '4_plus' | 'weekends'>('all');
+  const [serviceSort, setServiceSort] = useState<ServiceSortOption>('highest_rated');
+  const [filterSortTab, setFilterSortTab] = useState<'filter' | 'sort'>('filter');
+  const [showAllCategoryChips, setShowAllCategoryChips] = useState(false);
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([]);
+  const [servicesBrowseMode, setServicesBrowseMode] = useState<BrowseMode>(() => {
+    try {
+      return localStorage.getItem('8420_services_browse_mode') === 'continuous'
+        ? 'continuous'
+        : 'paged';
+    } catch {
+      return 'paged';
+    }
+  });
+  const [servicesPage, setServicesPage] = useState(1);
+  const servicesSectionRef = useRef<HTMLElement | null>(null);
 
   // No-match open town request form
   const [townRequestDetails, setTownRequestDetails] = useState('');
@@ -142,6 +272,9 @@ export default function App() {
           reports: loaded.reports,
           openTownRequests: loaded.openTownRequests,
           products: loaded.products,
+          listingFlags: loaded.listingFlags,
+          payments: loaded.payments,
+          users: loaded.users,
           subscriptionMonthlyPriceZar: loaded.monthlyPriceZar,
         });
       } catch (err) {
@@ -181,6 +314,46 @@ export default function App() {
     return unsubscribe;
   }, [refreshCloud]);
 
+  // Subscribe to real-time in-app conversations for signed-in user
+  useEffect(() => {
+    if (!authReady || !firebaseUser) {
+      setConversations([]);
+      setActiveConversationId(null);
+      setConversationsError(null);
+      return;
+    }
+    const unsubscribe = subscribeToUserConversations(
+      firebaseUser.uid,
+      (list) => {
+        setConversations(list);
+        setConversationsError(null);
+      },
+      (err) => {
+        const raw = err instanceof Error ? err.message : String(err || '');
+        if (raw.includes('permission') || raw.includes('PERMISSION_DENIED') || raw.startsWith('{')) {
+          setConversationsError(
+            'Could not sync in-app messages due to database permissions.'
+          );
+        } else {
+          setConversationsError(raw || 'Could not load conversations.');
+        }
+      }
+    );
+    return () => {
+      unsubscribe();
+    };
+  }, [authReady, firebaseUser]);
+
+  const unreadMessagesCount = useMemo(() => {
+    if (!firebaseUser) return 0;
+    const uid = firebaseUser.uid;
+    return conversations.filter((c) => {
+      const isBuyer = c.buyerUid === uid;
+      const myLastRead = isBuyer ? c.buyerLastReadAtMs : c.sellerLastReadAtMs;
+      return Boolean(c.lastSenderUid) && c.lastSenderUid !== uid && c.lastMessageAtMs > myLastRead;
+    }).length;
+  }, [conversations, firebaseUser]);
+
   // Fetch payment & SMS gateway status
   useEffect(() => {
     fetch('/api/integrations/status')
@@ -189,6 +362,82 @@ export default function App() {
       .catch(() => {});
   }, []);
 
+  // Record one site visit per browser session
+  useEffect(() => {
+    try {
+      const sessionFlag = '8420_visit_recorded';
+      if (sessionStorage.getItem(sessionFlag)) return;
+      sessionStorage.setItem(sessionFlag, '1');
+      let visitorId = localStorage.getItem('8420_visitor_id');
+      if (!visitorId) {
+        visitorId = `v_${Math.random().toString(36).slice(2, 12)}_${Date.now().toString(36)}`;
+        localStorage.setItem('8420_visitor_id', visitorId);
+      }
+      fetch('/api/telemetry/visit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visitorId }),
+      }).catch(() => {});
+    } catch {
+      // Non-fatal if storage is blocked
+    }
+  }, []);
+
+  const fetchOwnerTelemetry = useCallback(async () => {
+    if (!firebaseUser || !isAdmin) return;
+    setTelemetryLoading(true);
+    setTelemetryError('');
+    try {
+      const token = await firebaseUser.getIdToken();
+      const resp = await fetch('/api/admin/telemetry', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.error || 'Could not load server telemetry.');
+      }
+      setTelemetry(data as AdminTelemetryPayload);
+    } catch (err) {
+      setTelemetryError(err instanceof Error ? err.message : 'Telemetry unavailable.');
+    } finally {
+      setTelemetryLoading(false);
+    }
+  }, [firebaseUser, isAdmin]);
+
+  useEffect(() => {
+    if (view === 'admin' && isAdmin && firebaseUser) {
+      fetchOwnerTelemetry();
+    }
+  }, [view, isAdmin, firebaseUser, fetchOwnerTelemetry]);
+
+  const handleResolveCrash = async (crashId: string) => {
+    if (!firebaseUser || !isAdmin) return;
+    const token = await firebaseUser.getIdToken();
+    const resp = await fetch(`/api/admin/telemetry/crashes/${encodeURIComponent(crashId)}/resolve`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || 'Could not resolve crash.');
+    setTelemetry(data as AdminTelemetryPayload);
+  };
+
+  const handleClearCrashes = async (onlyResolved: boolean) => {
+    if (!firebaseUser || !isAdmin) return;
+    const token = await firebaseUser.getIdToken();
+    const resp = await fetch('/api/admin/telemetry/crashes/clear', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ onlyResolved }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || 'Could not clear crashes.');
+    setTelemetry(data as AdminTelemetryPayload);
+  };
+
   // Verify PayFast/Yoco return redirect if user returned from external checkout
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
@@ -196,6 +445,7 @@ export default function App() {
     const paymentState = params.get('payment');
     const checkoutId = params.get('checkoutId');
     const providerId = params.get('providerId');
+    const gatewayParam = params.get('gateway');
     if (paymentState === 'success' && checkoutId && providerId) {
       fetch('/api/payments/verify-checkout', {
         method: 'POST',
@@ -203,7 +453,7 @@ export default function App() {
         body: JSON.stringify({ checkoutId }),
       })
         .then((r) => r.json())
-        .then(async (res: { verified?: boolean }) => {
+        .then(async (res: { verified?: boolean; gateway?: 'payfast' | 'yoco' | 'demo' }) => {
           if (res.verified) {
             const subEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
               .toISOString()
@@ -212,6 +462,22 @@ export default function App() {
               subscriptionStatus: 'active',
               subscriptionEndsAt: subEnd,
             });
+            const prov = state.providers.find((p) => p.id === providerId);
+            await createPaymentRecordInCloud({
+              providerId,
+              businessName: prov?.businessName || 'Local Business',
+              providerOwnerUid: prov?.ownerUid || firebaseUser.uid,
+              gateway:
+                res.gateway ||
+                (gatewayParam === 'yoco'
+                  ? 'yoco'
+                  : gatewayParam === 'payfast'
+                  ? 'payfast'
+                  : 'demo'),
+              amountZar: state.subscriptionMonthlyPriceZar,
+              status: 'completed',
+              checkoutId,
+            }).catch(() => {});
             await refreshCloud(firebaseUser.uid, isAdmin);
             setStatusBanner('Payment verified! Your monthly listing subscription is now active.');
           } else {
@@ -221,14 +487,28 @@ export default function App() {
         })
         .catch(() => {});
     }
-  }, [authReady, firebaseUser, isAdmin, refreshCloud]);
+  }, [authReady, firebaseUser, isAdmin, refreshCloud, state.providers, state.subscriptionMonthlyPriceZar]);
+
+  const formatSignInError = (err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'auth/unauthorized-domain') {
+      return 'This domain is not authorized for Google Sign-In in Firebase Authentication yet.';
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'Google sign-in popup was blocked by your browser. Please allow popups and try again.';
+    }
+    return 'Google sign-in popup was closed or blocked. Please try again.';
+  };
 
   const handleSignIn = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       console.error('Sign-in failed:', err);
-      setStatusBanner('Google sign-in popup was closed or blocked. Please try again.');
+      setStatusBanner(formatSignInError(err));
     }
   };
 
@@ -241,7 +521,7 @@ export default function App() {
       setView(targetView);
     } catch (err) {
       console.error('Sign-in failed:', err);
-      setStatusBanner('Google sign-in popup was closed or blocked. Please try again.');
+      setStatusBanner(formatSignInError(err));
     }
   };
 
@@ -255,20 +535,95 @@ export default function App() {
   }, [state.providers]);
 
   const browsableProviders = useMemo(() => {
-    const filtered =
-      selectedCategory === 'All'
-        ? liveProviders
-        : liveProviders.filter((p) => p.category === selectedCategory);
-    return filtered
+    const filtered = liveProviders.filter((p) => {
+      if (selectedCategory !== 'All' && p.category !== selectedCategory) return false;
+      if (selectedAreaFilter !== 'All areas') {
+        const areaHay = p.serviceArea.toLowerCase();
+        const needle = selectedAreaFilter.toLowerCase();
+        if (!areaHay.includes(needle)) return false;
+      }
+      if (ratingFilter === 'weekends') {
+        const hrs = p.workingHours.toLowerCase();
+        if (!hrs.includes('sat') && !hrs.includes('sun') && !hrs.includes('weekend')) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const enriched = filtered
       .map((p) => {
         const stats = getProviderRatingStats(p.id, state.reviews);
-        return { provider: p, ...stats };
+        const minPrice = getProviderMinPrice(p);
+        return { provider: p, ...stats, minPrice };
       })
-      .sort((a, b) => {
-        if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
-        return b.reviewCount - a.reviewCount;
+      .filter((entry) => {
+        if (ratingFilter === '4_plus') {
+          return entry.avgRating >= 4;
+        }
+        return true;
       });
-  }, [liveProviders, selectedCategory, state.reviews]);
+
+    return enriched.sort((a, b) => {
+      switch (serviceSort) {
+        case 'alpha_asc':
+          return a.provider.businessName.localeCompare(b.provider.businessName);
+        case 'alpha_desc':
+          return b.provider.businessName.localeCompare(a.provider.businessName);
+        case 'price_asc': {
+          if (a.minPrice === null && b.minPrice === null) {
+            return a.provider.businessName.localeCompare(b.provider.businessName);
+          }
+          if (a.minPrice === null) return 1;
+          if (b.minPrice === null) return -1;
+          if (a.minPrice !== b.minPrice) return a.minPrice - b.minPrice;
+          return b.avgRating - a.avgRating;
+        }
+        case 'price_desc': {
+          if (a.minPrice === null && b.minPrice === null) {
+            return a.provider.businessName.localeCompare(b.provider.businessName);
+          }
+          if (a.minPrice === null) return 1;
+          if (b.minPrice === null) return -1;
+          if (b.minPrice !== a.minPrice) return b.minPrice - a.minPrice;
+          return b.avgRating - a.avgRating;
+        }
+        case 'highest_rated':
+        default:
+          if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
+          if (b.reviewCount !== a.reviewCount) return b.reviewCount - a.reviewCount;
+          return a.provider.businessName.localeCompare(b.provider.businessName);
+      }
+    });
+  }, [liveProviders, selectedCategory, selectedAreaFilter, ratingFilter, serviceSort, state.reviews]);
+
+  useEffect(() => {
+    setServicesPage(1);
+  }, [selectedCategory, selectedAreaFilter, ratingFilter, serviceSort]);
+
+  const totalServicePages = Math.max(1, Math.ceil(browsableProviders.length / LISTINGS_PER_PAGE));
+  const safeServicesPage = Math.min(servicesPage, totalServicePages);
+
+  const visibleServices = useMemo(() => {
+    if (servicesBrowseMode === 'continuous') return browsableProviders;
+    const start = (safeServicesPage - 1) * LISTINGS_PER_PAGE;
+    return browsableProviders.slice(start, start + LISTINGS_PER_PAGE);
+  }, [servicesBrowseMode, browsableProviders, safeServicesPage]);
+
+  const handleServicesBrowseModeChange = (mode: BrowseMode) => {
+    setServicesBrowseMode(mode);
+    setServicesPage(1);
+    try {
+      localStorage.setItem('8420_services_browse_mode', mode);
+    } catch {
+      // Ignore storage failures
+    }
+  };
+
+  const handleServicesPageChange = (page: number) => {
+    setServicesPage(page);
+    servicesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const quickViewProvider = quickViewItem
     ? state.providers.find((p) => p.id === quickViewItem.providerId) || null
@@ -472,6 +827,15 @@ export default function App() {
       subscriptionStatus: 'active',
       subscriptionEndsAt: subEnd,
     });
+    await createPaymentRecordInCloud({
+      providerId: provider.id,
+      businessName: provider.businessName,
+      providerOwnerUid: provider.ownerUid || firebaseUser?.uid || 'unknown',
+      gateway: 'demo',
+      amountZar: state.subscriptionMonthlyPriceZar,
+      status: 'completed',
+      checkoutId: data.checkoutId,
+    }).catch(() => {});
     if (firebaseUser) {
       await refreshCloud(firebaseUser.uid, isAdmin);
     }
@@ -480,6 +844,7 @@ export default function App() {
   const handleCreateProduct = async (payload: {
     sellerName: string;
     sellerPhone: string;
+    sellerEmail?: string;
     title: string;
     priceZar: number;
     category: string;
@@ -487,6 +852,12 @@ export default function App() {
     area: string;
     description: string;
     photos: string[];
+    contactStartTime?: string;
+    contactEndTime?: string;
+    allowInAppChat?: boolean;
+    allowCall?: boolean;
+    allowWhatsApp?: boolean;
+    allowEmail?: boolean;
   }) => {
     let activeUser = firebaseUser;
     if (!activeUser) {
@@ -527,6 +898,59 @@ export default function App() {
       products: prev.products.filter((p) => p.id !== productId),
     }));
     setSelectedProduct((prev) => (prev && prev.id === productId ? null : prev));
+  };
+
+  const handleStartConversation = async (params: {
+    sellerUid: string;
+    sellerName: string;
+    contextType: ConversationContextType;
+    contextId: string;
+    contextTitle: string;
+    initialDraftMessage?: string;
+  }) => {
+    let activeUser = firebaseUser;
+    let activeCustomer = customer;
+    if (!activeUser) {
+      const cred = await signInWithPopup(auth, googleProvider);
+      activeUser = cred.user;
+      activeCustomer = await ensureUserDocs(
+        activeUser.uid,
+        activeUser.displayName || 'Postmasburg Resident',
+        activeUser.email || ''
+      );
+      setCustomer(activeCustomer);
+    }
+
+    const sellerUid = params.sellerUid || `seller-${params.contextId}`;
+    if (sellerUid === activeUser.uid) {
+      setStatusBanner(
+        'This is your own listing. Opened your Messages inbox so you can reply to customers.'
+      );
+      setQuickViewItem(null);
+      setSelectedProduct(null);
+      setView('messages');
+      return;
+    }
+
+    const conv = await ensureConversationInCloud({
+      buyerUid: activeUser.uid,
+      buyerName: activeCustomer.name || activeUser.displayName || 'Postmasburg Resident',
+      sellerUid,
+      sellerName: params.sellerName,
+      contextType: params.contextType,
+      contextId: params.contextId,
+      contextTitle: params.contextTitle,
+    });
+
+    if (params.initialDraftMessage) {
+      setPendingChatDraft(params.initialDraftMessage);
+    }
+    setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
+    setActiveConversationId(conv.id);
+    setQuickViewItem(null);
+    setSelectedProduct(null);
+    setView('messages');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const availableProducts = useMemo(
@@ -598,6 +1022,14 @@ export default function App() {
             <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
+                onClick={() => setView('messages')}
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-white/25 hover:bg-white/10 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <MessageSquare size={15} />
+                <span>Messages{unreadMessagesCount > 0 ? ` (${unreadMessagesCount})` : ''}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setView('home')}
                 className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/25 hover:bg-white/10 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
@@ -656,6 +1088,20 @@ export default function App() {
                 }`}
               >
                 Buy &amp; Sell
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('messages')}
+                className={`hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
+                  view === 'messages' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
+                }`}
+              >
+                <span>Messages</span>
+                {unreadMessagesCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#1B5E3F] text-white text-[10px] font-bold leading-none tabular-nums">
+                    {unreadMessagesCount}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -805,47 +1251,6 @@ export default function App() {
               className="text-xs underline cursor-pointer"
             >
               Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* SERVICES vs PRODUCTS SECTION SWITCHER */}
-        {(view === 'home' || view === 'products') && (
-          <div className="bg-white rounded-2xl border border-[#E5E3DC] p-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="grid grid-cols-2 sm:flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setView('home')}
-                className={`min-h-[48px] px-5 py-2.5 rounded-xl text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
-                  view === 'home'
-                    ? 'bg-[#181A1B] text-white'
-                    : 'text-[#42464A] hover:bg-[#FAF9F6]'
-                }`}
-              >
-                <Wrench size={18} />
-                <span>Local Services ({liveProviders.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setView('products')}
-                className={`min-h-[48px] px-5 py-2.5 rounded-xl text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
-                  view === 'products'
-                    ? 'bg-[#1B5E3F] text-white'
-                    : 'text-[#42464A] hover:bg-[#FAF9F6]'
-                }`}
-              >
-                <ShoppingBag size={18} />
-                <span>Buy &amp; Sell ({availableProducts.length})</span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowSellModal(true)}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#EEF5F0] hover:bg-[#DCECE1] text-[#1B5E3F] text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Plus size={17} />
-              <span>Sell an Item for Free</span>
             </button>
           </div>
         )}
@@ -1058,8 +1463,8 @@ export default function App() {
               </section>
             )}
 
-            <section className="space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <section ref={servicesSectionRef} className="space-y-5 scroll-mt-4">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
                 <div>
                   <h2 className="font-display text-2xl font-bold text-[#181A1B]">
                     Browse trusted Postmasburg businesses
@@ -1069,58 +1474,292 @@ export default function App() {
                     listings appear here.
                   </p>
                 </div>
-                <span className="text-sm font-medium text-[#5E6266] tabular-nums">
-                  Showing {browsableProviders.length} of {liveProviders.length} live
-                </span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-sm font-medium text-[#5E6266] tabular-nums">
+                    {browsableProviders.length === 0
+                      ? `0 of ${liveProviders.length} live`
+                      : servicesBrowseMode === 'continuous'
+                      ? `Showing all ${browsableProviders.length} of ${liveProviders.length} live`
+                      : `Showing ${(safeServicesPage - 1) * LISTINGS_PER_PAGE + 1}–${Math.min(
+                          safeServicesPage * LISTINGS_PER_PAGE,
+                          browsableProviders.length
+                        )} of ${browsableProviders.length} live`}
+                  </span>
+                  <BrowseModeToggle
+                    mode={servicesBrowseMode}
+                    onChange={handleServicesBrowseModeChange}
+                  />
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 overflow-x-auto pb-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategory('All')}
-                  className={`min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    selectedCategory === 'All'
-                      ? 'bg-[#181A1B] text-white'
-                      : 'bg-white border border-[#E5E3DC] text-[#42464A] hover:border-[#181A1B]'
-                  }`}
-                >
-                  All Categories ({liveProviders.length})
-                </button>
-                {state.categories.map((cat) => {
-                  const Icon = getCategoryIcon(cat);
-                  const count = liveProviders.filter((p) => p.category === cat).length;
-                  const active = selectedCategory === cat;
-                  return (
+              {/* FILTER & SORTER TABS PANEL */}
+              <div className="bg-white rounded-2xl border border-[#E5E3DC] p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F0EEE8] pb-3">
+                  <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC]">
                     <button
-                      key={cat}
                       type="button"
-                      onClick={() => setSelectedCategory(cat)}
-                      className={`min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#1B5E3F] text-white'
-                          : 'bg-white border border-[#E5E3DC] text-[#42464A] hover:border-[#1B5E3F]'
+                      onClick={() => setFilterSortTab('filter')}
+                      className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        filterSortTab === 'filter'
+                          ? 'bg-[#181A1B] text-white'
+                          : 'text-[#5E6266] hover:text-[#181A1B]'
                       }`}
                     >
-                      <Icon size={15} />
-                      <span>
-                        {cat} ({count})
+                      <SlidersHorizontal size={14} />
+                      <span>Filter</span>
+                      {(selectedCategory !== 'All' ||
+                        selectedAreaFilter !== 'All areas' ||
+                        ratingFilter !== 'all') && (
+                        <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-[#1B5E3F] text-white text-[10px] font-bold">
+                          {[
+                            selectedCategory !== 'All',
+                            selectedAreaFilter !== 'All areas',
+                            ratingFilter !== 'all',
+                          ].filter(Boolean).length}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterSortTab('sort')}
+                      className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        filterSortTab === 'sort'
+                          ? 'bg-[#1B5E3F] text-white'
+                          : 'text-[#5E6266] hover:text-[#181A1B]'
+                      }`}
+                    >
+                      <ArrowUpDown size={14} />
+                      <span>Sort</span>
+                      <span className="inline-flex items-center opacity-90">
+                        {renderServiceSortIcon(serviceSort)}
                       </span>
                     </button>
-                  );
-                })}
+                  </div>
+
+                  {(selectedCategory !== 'All' ||
+                    selectedAreaFilter !== 'All areas' ||
+                    ratingFilter !== 'all' ||
+                    serviceSort !== 'highest_rated') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory('All');
+                        setSelectedAreaFilter('All areas');
+                        setRatingFilter('all');
+                        setServiceSort('highest_rated');
+                      }}
+                      className="min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-medium text-[#42464A] cursor-pointer"
+                    >
+                      Reset filters &amp; sort
+                    </button>
+                  )}
+                </div>
+
+                {filterSortTab === 'filter' ? (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label
+                          htmlFor="service-cat-select"
+                          className="block text-xs font-semibold text-[#5E6266] mb-1"
+                        >
+                          Category ({state.categories.length} trades)
+                        </label>
+                        <select
+                          id="service-cat-select"
+                          value={selectedCategory}
+                          onChange={(e) => setSelectedCategory(e.target.value)}
+                          className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                        >
+                          <option value="All">All Categories ({liveProviders.length})</option>
+                          {state.categories.map((cat) => {
+                            const count = liveProviders.filter((p) => p.category === cat).length;
+                            return (
+                              <option key={cat} value={cat}>
+                                {cat} ({count})
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="service-area-select"
+                          className="block text-xs font-semibold text-[#5E6266] mb-1"
+                        >
+                          Postmasburg Area
+                        </label>
+                        <select
+                          id="service-area-select"
+                          value={selectedAreaFilter}
+                          onChange={(e) => setSelectedAreaFilter(e.target.value)}
+                          className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                        >
+                          {SERVICE_AREA_FILTERS.map((area) => (
+                            <option key={area} value={area}>
+                              {area}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="service-rating-select"
+                          className="block text-xs font-semibold text-[#5E6266] mb-1"
+                        >
+                          Rating &amp; Availability
+                        </label>
+                        <select
+                          id="service-rating-select"
+                          value={ratingFilter}
+                          onChange={(e) =>
+                            setRatingFilter(e.target.value as 'all' | '4_plus' | 'weekends')
+                          }
+                          className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                        >
+                          <option value="all">All ratings &amp; hours</option>
+                          <option value="4_plus">4.0★ &amp; above only</option>
+                          <option value="weekends">Open weekends (Sat/Sun)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#5E6266]">
+                          Quick category browse
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAllCategoryChips((prev) => !prev)}
+                          className="text-xs font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+                        >
+                          {showAllCategoryChips
+                            ? 'Collapse categories'
+                            : `Show all ${state.categories.length} categories`}
+                        </button>
+                      </div>
+
+                      <div
+                        className={
+                          showAllCategoryChips
+                            ? 'flex flex-wrap items-center gap-2'
+                            : 'flex items-center gap-2 overflow-x-auto pb-1'
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCategory('All')}
+                          className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            selectedCategory === 'All'
+                              ? 'bg-[#181A1B] text-white'
+                              : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A] hover:border-[#181A1B]'
+                          }`}
+                        >
+                          All Categories ({liveProviders.length})
+                        </button>
+                        {state.categories.map((cat) => {
+                          const Icon = getCategoryIcon(cat);
+                          const count = liveProviders.filter((p) => p.category === cat).length;
+                          const active = selectedCategory === cat;
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => setSelectedCategory(cat)}
+                              className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#1B5E3F] text-white'
+                                  : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A] hover:border-[#1B5E3F]'
+                              }`}
+                            >
+                              <Icon size={14} />
+                              <span>
+                                {cat} ({count})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-semibold text-[#5E6266]">
+                      Sort Postmasburg services by
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {SERVICE_SORT_OPTIONS.map((option) => {
+                        const active = serviceSort === option.value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            onClick={() => setServiceSort(option.value)}
+                            aria-pressed={active}
+                            aria-label={option.label}
+                            title={option.label}
+                            className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#1B5E3F] text-white'
+                                : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A] hover:border-[#181A1B]'
+                            }`}
+                          >
+                            {renderServiceSortIcon(option.value)}
+                            {option.showText && <span>{option.label}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {browsableProviders.map(({ provider, avgRating, reviewCount }) => (
-                  <ProviderCard
-                    key={provider.id}
-                    provider={provider}
-                    avgRating={avgRating}
-                    reviewCount={reviewCount}
-                    onSelect={(p) => handleOpenQuickView(p.id)}
-                  />
-                ))}
-              </div>
+              {browsableProviders.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-[#E5E3DC] p-8 text-center space-y-3">
+                  <p className="font-display text-lg font-bold text-[#181A1B]">
+                    No listed businesses match those filters yet
+                  </p>
+                  <p className="text-sm text-[#5E6266] max-w-md mx-auto">
+                    Try resetting your category, area, or rating filter, or post a smart search
+                    above to notify local providers.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory('All');
+                      setSelectedAreaFilter('All areas');
+                      setRatingFilter('all');
+                    }}
+                    className="min-h-[42px] px-5 py-2 rounded-xl bg-[#181A1B] text-white text-sm font-semibold cursor-pointer"
+                  >
+                    Show all live businesses
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {visibleServices.map(({ provider, avgRating, reviewCount }) => (
+                    <ProviderCard
+                      key={provider.id}
+                      provider={provider}
+                      avgRating={avgRating}
+                      reviewCount={reviewCount}
+                      onSelect={(p) => handleOpenQuickView(p.id)}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {servicesBrowseMode === 'paged' && (
+                <PaginationBar
+                  currentPage={safeServicesPage}
+                  totalItems={browsableProviders.length}
+                  onPageChange={handleServicesPageChange}
+                  itemLabel="businesses"
+                />
+              )}
             </section>
 
             {/* BUY & SELL PREVIEW STRIP ON HOME PAGE */}
@@ -1183,6 +1822,38 @@ export default function App() {
           />
         )}
 
+        {/* IN-APP MESSENGER VIEW */}
+        {view === 'messages' && (
+          <MessengerCenter
+            conversations={conversations}
+            currentUserUid={firebaseUser?.uid || null}
+            currentUserName={customer.name}
+            isSignedIn={Boolean(firebaseUser)}
+            activeConversationId={activeConversationId}
+            onSelectConversation={setActiveConversationId}
+            onSignIn={handleSignIn}
+            conversationsError={conversationsError}
+            pendingDraftMessage={pendingChatDraft}
+            onConsumePendingDraft={() => setPendingChatDraft(null)}
+            onOpenListingContext={(conv) => {
+              if (conv.contextType === 'product') {
+                const prod = state.products.find((p) => p.id === conv.contextId);
+                setView('products');
+                if (prod) setSelectedProduct(prod);
+              } else if (conv.contextType === 'service') {
+                const prov = state.providers.find((p) => p.id === conv.contextId);
+                if (prov) {
+                  handleOpenFullProfile(prov.id);
+                } else {
+                  setView('home');
+                }
+              } else {
+                setView('home');
+              }
+            }}
+          />
+        )}
+
         {/* FULL COMPANY PROFILE & BOOKING VIEW */}
         {view === 'profile' && activeProfileProvider && (
           <ProviderProfilePage
@@ -1191,6 +1862,16 @@ export default function App() {
             requests={state.requests}
             customer={customer}
             onBack={() => setView('home')}
+            onContactInApp={(prov, initialDraftMessage) =>
+              handleStartConversation({
+                sellerUid: prov.ownerUid,
+                sellerName: prov.businessName,
+                contextType: 'service',
+                contextId: prov.id,
+                contextTitle: prov.businessName,
+                initialDraftMessage,
+              })
+            }
             onSendRequest={handleSendRequest}
             onReportReview={async (reviewId, reason) => {
               if (!firebaseUser) {
@@ -1209,6 +1890,14 @@ export default function App() {
               });
               await refreshCloud(firebaseUser.uid, isAdmin);
             }}
+            onFlagProvider={(prov) =>
+              setFlagTarget({
+                targetType: 'provider',
+                targetId: prov.id,
+                targetName: prov.businessName,
+                targetOwnerUid: prov.ownerUid,
+              })
+            }
           />
         )}
 
@@ -1255,6 +1944,8 @@ export default function App() {
             onOpenProvider={(id) => handleOpenFullProfile(id)}
             onSelectProduct={(p) => setSelectedProduct(p)}
             onOpenSellModal={() => setShowSellModal(true)}
+            unreadMessagesCount={unreadMessagesCount}
+            onOpenMessages={() => setView('messages')}
           />
         )}
 
@@ -1262,6 +1953,7 @@ export default function App() {
         {view === 'provider' && (
           <ProviderDashboard
             providers={state.providers}
+            products={state.products}
             currentUserUid={firebaseUser?.uid || null}
             isAdmin={isAdmin}
             isSignedIn={Boolean(firebaseUser)}
@@ -1275,6 +1967,10 @@ export default function App() {
             monthlyPriceZar={state.subscriptionMonthlyPriceZar}
             integrationStatus={integrationStatus}
             onStartNewProvider={() => setView('onboarding')}
+            onOpenSellModal={() => setShowSellModal(true)}
+            onSelectProduct={(p) => setSelectedProduct(p)}
+            onToggleProductSold={handleToggleProductSold}
+            onDeleteProduct={handleDeleteProduct}
             onUpdateRequestStatus={async (requestId, status) => {
               await updateRequestStatusInCloud(requestId, status);
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
@@ -1310,6 +2006,8 @@ export default function App() {
               });
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
             }}
+            unreadMessagesCount={unreadMessagesCount}
+            onOpenMessages={() => setView('messages')}
           />
         )}
 
@@ -1343,16 +2041,28 @@ export default function App() {
             isSignedIn={Boolean(firebaseUser)}
             cloudSeeded={cloudSeeded}
             integrationStatus={integrationStatus}
+            telemetry={telemetry}
+            telemetryLoading={telemetryLoading}
+            telemetryError={telemetryError}
+            onRefreshTelemetry={fetchOwnerTelemetry}
+            onResolveCrash={handleResolveCrash}
+            onClearCrashes={handleClearCrashes}
             onSignIn={handleSignIn}
             onSeedCloud={async () => {
               await seedSampleDirectoryToCloud(false);
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
             }}
             onApproveProvider={async (id, approvalStatus, rejectionReason) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
               await adminSetProviderApprovalInCloud(id, approvalStatus, rejectionReason);
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
             }}
             onToggleSubscription={async (id, action) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
               await updateProviderInCloud(id, {
                 subscriptionStatus: action === 'activate' ? 'active' : 'expired',
                 subscriptionEndsAt:
@@ -1362,24 +2072,91 @@ export default function App() {
               });
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
             }}
+            onRecordManualPayment={async (provider, amountZar) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
+              const subEnd = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+              await updateProviderInCloud(provider.id, {
+                subscriptionStatus: 'active',
+                subscriptionEndsAt: subEnd,
+              });
+              await createPaymentRecordInCloud({
+                providerId: provider.id,
+                businessName: provider.businessName,
+                providerOwnerUid: provider.ownerUid || firebaseUser?.uid || 'unknown',
+                gateway: 'manual',
+                amountZar,
+                status: 'completed',
+              });
+              if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
+            }}
+            onUpdateMonthlyPrice={async (newPriceZar) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
+              await adminUpdateSubscriptionPriceInCloud(newPriceZar);
+              if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
+            }}
             onAddCategory={async (name) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
               await adminAddCategoryInCloud(name);
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
             }}
+            onSyncDefaultCategories={async () => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
+              const count = await adminSyncDefaultCategoriesInCloud(
+                categoryDocs.map((c) => c.name)
+              );
+              if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
+              return count;
+            }}
             onRenameCategory={async (oldName, newName) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
               const docObj = categoryDocs.find((c) => c.name === oldName);
-              if (!docObj) throw new Error('Category not found.');
-              await adminRenameCategoryInCloud(docObj.id, oldName, newName, state.providers);
+              const fallbackId = oldName
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '')
+                .slice(0, 60);
+              const targetId = docObj?.id || fallbackId;
+              if (!targetId) throw new Error('Category not found.');
+              await adminRenameCategoryInCloud(targetId, oldName, newName, state.providers);
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
             }}
             onDeleteCategory={async (name) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
               const docObj = categoryDocs.find((c) => c.name === name);
-              if (!docObj) throw new Error('Category not found.');
-              await adminDeleteCategoryInCloud(docObj.id);
+              const fallbackId = name
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '')
+                .slice(0, 60);
+              const targetId = docObj?.id || fallbackId;
+              if (!targetId) throw new Error('Category not found.');
+              await adminDeleteCategoryInCloud(targetId);
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
             }}
             onHandleReport={async (reportId, reviewId, action) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
               await adminHandleReportInCloud(reportId, reviewId, action);
+              if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
+            }}
+            onHandleListingFlag={async (flag: ListingFlag, action, note) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
+              await adminResolveListingFlagInCloud(flag, action, note);
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
             }}
             onDeleteProduct={async (productId) => {
@@ -1417,7 +2194,9 @@ export default function App() {
 
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DC] grid grid-cols-5 h-16 pb-safe"
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DC] h-16 pb-safe grid ${
+          isAdmin ? 'grid-cols-6' : 'grid-cols-5'
+        }`}
       >
         <button
           type="button"
@@ -1441,6 +2220,23 @@ export default function App() {
         </button>
         <button
           type="button"
+          onClick={() => setView('messages')}
+          className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            view === 'messages' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
+          }`}
+        >
+          <div className="relative">
+            <MessageSquare size={19} />
+            {unreadMessagesCount > 0 && (
+              <span className="absolute -top-1 -right-2 px-1 rounded-full bg-[#1B5E3F] text-white text-[9px] font-bold leading-tight tabular-nums">
+                {unreadMessagesCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px]">Messages</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setView('customer')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
             view === 'customer' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
@@ -1461,16 +2257,18 @@ export default function App() {
           <Store size={19} />
           <span className="text-[11px]">Business</span>
         </button>
-        <button
-          type="button"
-          onClick={() => setView('admin')}
-          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            view === 'admin' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
-          }`}
-        >
-          <Shield size={19} />
-          <span className="text-[11px]">Owner</span>
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setView('admin')}
+            className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+              view === 'admin' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
+            }`}
+          >
+            <Shield size={19} />
+            <span className="text-[11px]">Owner</span>
+          </button>
+        )}
       </nav>
 
       {/* 3-PORTAL LOGIN CHOOSER MODAL */}
@@ -1602,6 +2400,23 @@ export default function App() {
           matchReason={quickViewItem?.matchReason}
           onClose={() => setQuickViewItem(null)}
           onOpenFullProfile={(p) => handleOpenFullProfile(p.id)}
+          onContactInApp={(p) =>
+            handleStartConversation({
+              sellerUid: p.ownerUid,
+              sellerName: p.businessName,
+              contextType: 'service',
+              contextId: p.id,
+              contextTitle: p.businessName,
+            })
+          }
+          onFlagProvider={(p) =>
+            setFlagTarget({
+              targetType: 'provider',
+              targetId: p.id,
+              targetName: p.businessName,
+              targetOwnerUid: p.ownerUid,
+            })
+          }
         />
       )}
 
@@ -1621,8 +2436,54 @@ export default function App() {
             isAdmin || (Boolean(firebaseUser?.uid) && selectedProduct.sellerUid === firebaseUser?.uid)
           }
           onClose={() => setSelectedProduct(null)}
+          onContactSellerInApp={(prod) =>
+            handleStartConversation({
+              sellerUid: prod.sellerUid,
+              sellerName: prod.sellerName,
+              contextType: 'product',
+              contextId: prod.id,
+              contextTitle: prod.title,
+            })
+          }
           onToggleSold={handleToggleProductSold}
           onDelete={(prod) => handleDeleteProduct(prod.id)}
+          onFlagProduct={(prod) =>
+            setFlagTarget({
+              targetType: 'product',
+              targetId: prod.id,
+              targetName: prod.title,
+              targetOwnerUid: prod.sellerUid,
+            })
+          }
+        />
+      )}
+
+      {flagTarget && (
+        <FlagListingModal
+          targetType={flagTarget.targetType}
+          targetName={flagTarget.targetName}
+          isSignedIn={Boolean(firebaseUser)}
+          onClose={() => setFlagTarget(null)}
+          onSignIn={handleSignIn}
+          onSubmit={async (reasonCategory: ListingFlagReason, details: string) => {
+            if (!firebaseUser) {
+              throw new Error('Please sign in first.');
+            }
+            const created = await createListingFlagInCloud({
+              targetType: flagTarget.targetType,
+              targetId: flagTarget.targetId,
+              targetName: flagTarget.targetName,
+              targetOwnerUid: flagTarget.targetOwnerUid,
+              reporterUid: firebaseUser.uid,
+              reporterName: customer.name,
+              reasonCategory,
+              details,
+            });
+            setState((prev) => ({
+              ...prev,
+              listingFlags: [created, ...prev.listingFlags],
+            }));
+          }}
         />
       )}
     </div>

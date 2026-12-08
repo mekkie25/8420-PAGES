@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Award,
   Clock,
+  Flag,
   MapPin,
   Phone,
   ShieldCheck,
@@ -11,6 +12,8 @@ import {
 } from 'lucide-react';
 import { ProviderProfile, Review } from '../types';
 import { ProviderAvatar, WorkPhotoTile } from './PortfolioVisual';
+import { ContactOptionsPanel } from './ContactOptionsPanel';
+import { formatServicePriceDisplay } from '../utils/categoryExperiences';
 
 interface ProviderQuickViewModalProps {
   provider: ProviderProfile;
@@ -18,6 +21,8 @@ interface ProviderQuickViewModalProps {
   matchReason?: string;
   onClose: () => void;
   onOpenFullProfile: (provider: ProviderProfile) => void;
+  onContactInApp: (provider: ProviderProfile) => void | Promise<void>;
+  onFlagProvider: (provider: ProviderProfile) => void;
 }
 
 export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
@@ -26,6 +31,8 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
   matchReason,
   onClose,
   onOpenFullProfile,
+  onContactInApp,
+  onFlagProvider,
 }) => {
   const visibleReviews = reviews.filter((r) => r.providerId === provider.id && !r.hiddenByAdmin);
   const avgRating =
@@ -146,7 +153,7 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
                 <div key={srv.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
                   <span className="text-[#181A1B] truncate">{srv.name}</span>
                   <span className="font-semibold text-[#181A1B] tabular-nums whitespace-nowrap shrink-0">
-                    {srv.priceRange}
+                    {formatServicePriceDisplay(srv)}
                   </span>
                 </div>
               ))}
@@ -157,6 +164,31 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
                 </p>
               )}
             </div>
+          </div>
+
+          {/* Direct Contact Options */}
+          <div className="p-4 rounded-xl bg-white border border-[#E5E3DC] space-y-2.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
+              Contact {provider.businessName}
+            </h3>
+            <ContactOptionsPanel
+              compact
+              target={{
+                displayName: provider.businessName,
+                phone: provider.phone,
+                email: provider.email,
+                websiteUrl: provider.websiteUrl,
+                workingHours: provider.workingHours,
+                contactStartTime: provider.contactStartTime,
+                contactEndTime: provider.contactEndTime,
+                allowInAppChat: provider.allowInAppChat,
+                allowCall: provider.allowCall,
+                allowWhatsApp: provider.allowWhatsApp,
+                allowEmail: provider.allowEmail,
+                contextLabel: provider.businessName,
+              }}
+              onContactInApp={() => onContactInApp(provider)}
+            />
           </div>
 
           {/* Mini work preview */}
@@ -176,13 +208,23 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
 
         {/* Footer Actions */}
         <div className="px-5 py-4 bg-[#FAF9F6] border-t border-[#E5E3DC] flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] bg-white text-sm font-medium text-[#42464A] cursor-pointer"
-          >
-            Close
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] bg-white text-sm font-medium text-[#42464A] cursor-pointer"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={() => onFlagProvider(provider)}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E5E3DC] bg-white hover:border-[#FECACA] hover:text-[#B91C1C] text-xs font-semibold text-[#5E6266] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Flag size={14} />
+              <span>Report</span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => onOpenFullProfile(provider)}

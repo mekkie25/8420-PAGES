@@ -77,6 +77,13 @@
         "profileViews": { "type": "integer" },
         "requestsReceived": { "type": "integer" },
         "joinedAt": { "type": "string", "maxLength": 32 },
+        "contactStartTime": { "type": "string", "maxLength": 10 },
+        "contactEndTime": { "type": "string", "maxLength": 10 },
+        "allowInAppChat": { "type": "boolean" },
+        "allowCall": { "type": "boolean" },
+        "allowWhatsApp": { "type": "boolean" },
+        "allowEmail": { "type": "boolean" },
+        "websiteUrl": { "type": "string", "maxLength": 240 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -268,6 +275,7 @@
         "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "sellerPhone": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "sellerEmail": { "type": "string", "minLength": 0, "maxLength": 160 },
         "title": { "type": "string", "minLength": 2, "maxLength": 120 },
         "priceZar": { "type": "integer" },
         "category": { "type": "string", "minLength": 2, "maxLength": 60 },
@@ -276,6 +284,12 @@
         "description": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "photos": { "type": "array" },
         "status": { "type": "string", "enum": ["available", "sold"] },
+        "contactStartTime": { "type": "string", "maxLength": 10 },
+        "contactEndTime": { "type": "string", "maxLength": 10 },
+        "allowInAppChat": { "type": "boolean" },
+        "allowCall": { "type": "boolean" },
+        "allowWhatsApp": { "type": "boolean" },
+        "allowEmail": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -291,6 +305,125 @@
         "area",
         "description",
         "photos",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "In-app messenger thread between a buyer/customer and a local seller or service provider.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantUids": { "type": "array" },
+        "buyerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "contextType": { "type": "string", "enum": ["service", "product", "general"] },
+        "contextId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contextTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "lastMessageText": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "lastSenderUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "buyerLastReadAt": { "type": "string", "format": "date-time" },
+        "sellerLastReadAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "participantUids",
+        "buyerUid",
+        "buyerName",
+        "sellerUid",
+        "sellerName",
+        "contextType",
+        "contextId",
+        "contextTitle",
+        "lastMessageText",
+        "lastSenderUid",
+        "lastMessageAt",
+        "buyerLastReadAt",
+        "sellerLastReadAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Single message inside an 8420 Pages in-app conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderUid", "senderName", "text", "createdAt"]
+    },
+    "ListingFlag": {
+      "title": "ListingFlag",
+      "description": "Community legitimacy flag submitted against a business or Buy & Sell product.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["provider", "product"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reasonCategory": {
+          "type": "string",
+          "enum": ["suspected_scam", "counterfeit_or_illegal", "fake_contact", "impersonation", "harassment_or_spam", "other"]
+        },
+        "details": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "status": { "type": "string", "enum": ["open", "dismissed", "action_taken"] },
+        "resolutionNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "targetType",
+        "targetId",
+        "targetName",
+        "targetOwnerUid",
+        "reporterUid",
+        "reporterName",
+        "reasonCategory",
+        "details",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Subscription payment ledger entry for a local business listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "providerOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gateway": { "type": "string", "enum": ["payfast", "yoco", "demo", "manual"] },
+        "amountZar": { "type": "integer" },
+        "status": { "type": "string", "enum": ["completed", "pending", "failed"] },
+        "checkoutId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "providerId",
+        "businessName",
+        "providerOwnerUid",
+        "gateway",
+        "amountZar",
         "status",
         "createdAt",
         "updatedAt"
@@ -341,6 +474,22 @@
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/MarketplaceProduct" },
       "description": "Free resident buy-and-sell product listings."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "In-app messenger threads between buyers/customers and sellers/providers."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to an in-app conversation."
+    },
+    "/listingFlags/{flagId}": {
+      "schema": { "$ref": "#/entities/ListingFlag" },
+      "description": "Flags submitted against suspicious businesses or Buy & Sell products."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Subscription payment records for business listings."
     }
   }
 }

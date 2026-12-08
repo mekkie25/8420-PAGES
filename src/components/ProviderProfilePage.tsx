@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -7,10 +7,13 @@ import {
   CheckCircle2,
   Clock,
   Flag,
+  Globe,
   History,
   Image as ImageIcon,
+  Layers,
   Mail,
   MapPin,
+  MessageSquare,
   Phone,
   ShieldCheck,
   Star,
@@ -24,8 +27,23 @@ import {
   ServiceRequest,
 } from '../types';
 import { ProviderAvatar, WorkPhotoTile } from './PortfolioVisual';
+import { ContactOptionsPanel } from './ContactOptionsPanel';
+import { evaluateContactChannels } from '../utils/contactAvailability';
+import { WhatWeDoShowcase } from './WhatWeDoShowcase';
+import {
+  formatServicePriceDisplay,
+  inferPhotoSubCategory,
+  inferServiceSubCategory,
+} from '../utils/categoryExperiences';
 
-type ProfileTab = 'book' | 'contact' | 'qualifications' | 'photos' | 'reviews' | 'history';
+type ProfileTab =
+  | 'what_we_do'
+  | 'book'
+  | 'contact'
+  | 'qualifications'
+  | 'photos'
+  | 'reviews'
+  | 'history';
 
 interface ProviderProfilePageProps {
   provider: ProviderProfile;
@@ -33,6 +51,7 @@ interface ProviderProfilePageProps {
   requests: ServiceRequest[];
   customer: CustomerAccount;
   onBack: () => void;
+  onContactInApp: (provider: ProviderProfile, initialDraftMessage?: string) => void | Promise<void>;
   onSendRequest: (payload: {
     providerId: string;
     serviceNeeded: string;
@@ -41,6 +60,7 @@ interface ProviderProfilePageProps {
     customerArea: string;
   }) => Promise<void>;
   onReportReview: (reviewId: string, reason: string) => Promise<void>;
+  onFlagProvider: (provider: ProviderProfile) => void;
 }
 
 export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
@@ -49,11 +69,31 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   requests,
   customer,
   onBack,
+  onContactInApp,
   onSendRequest,
   onReportReview,
+  onFlagProvider,
 }) => {
-  const [activeTab, setActiveTab] = useState<ProfileTab>('book');
+  const [activeTab, setActiveTab] = useState<ProfileTab>('what_we_do');
+  const [selectedPhotoCategory, setSelectedPhotoCategory] = useState<string>('ALL');
   const [coverFailed, setCoverFailed] = useState(false);
+  const [headerNotice, setHeaderNotice] = useState<string | null>(null);
+
+  const contactTarget = {
+    displayName: provider.businessName,
+    phone: provider.phone,
+    email: provider.email,
+    websiteUrl: provider.websiteUrl,
+    workingHours: provider.workingHours,
+    contactStartTime: provider.contactStartTime,
+    contactEndTime: provider.contactEndTime,
+    allowInAppChat: provider.allowInAppChat,
+    allowCall: provider.allowCall,
+    allowWhatsApp: provider.allowWhatsApp,
+    allowEmail: provider.allowEmail,
+    contextLabel: provider.businessName,
+  };
+  const contactEval = evaluateContactChannels(contactTarget, new Date());
 
   const visibleReviews = reviews.filter((r) => r.providerId === provider.id && !r.hiddenByAdmin);
   const avgRating =
@@ -82,6 +122,18 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   const [reportingReviewId, setReportingReviewId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [reportMessage, setReportMessage] = useState('');
+
+  useEffect(() => {
+    setActiveTab('what_we_do');
+    setSelectedPhotoCategory('ALL');
+    setCoverFailed(false);
+    setHeaderNotice(null);
+    setSelectedService(provider.services[0]?.name || 'General enquiry');
+    setDetails('');
+    setSentSuccess(false);
+    setErrorMsg('');
+    setLightboxPhoto(null);
+  }, [provider.id, provider.services]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,6 +165,11 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   };
 
   const tabs: Array<{ id: ProfileTab; label: string; icon: React.ReactNode }> = [
+    {
+      id: 'what_we_do',
+      label: `What We Do (${provider.services.length})`,
+      icon: <Layers size={18} />,
+    },
     { id: 'book', label: 'Book', icon: <CalendarCheck2 size={18} /> },
     { id: 'contact', label: 'Contact', icon: <Phone size={18} /> },
     { id: 'qualifications', label: 'Qualifications', icon: <Award size={18} /> },
@@ -129,12 +186,26 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
     { id: 'history', label: 'History', icon: <History size={18} /> },
   ];
 
+  const categorizedPhotos = provider.workPhotos.map((photo) => ({
+    ...photo,
+    resolvedCategory: inferPhotoSubCategory(photo, provider.category),
+  }));
+
+  const photoCategories = Array.from(
+    new Set(categorizedPhotos.map((p) => p.resolvedCategory))
+  );
+
+  const visiblePhotos =
+    selectedPhotoCategory === 'ALL'
+      ? categorizedPhotos
+      : categorizedPhotos.filter((p) => p.resolvedCategory === selectedPhotoCategory);
+
   const hasCoverImage = Boolean(provider.coverPhoto) && !coverFailed;
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Simple Top Back Button */}
-      <div>
+      {/* Simple Top Back Button & Trust Report Action */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBack}
@@ -142,6 +213,15 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
         >
           <ArrowLeft size={18} />
           <span>Back to businesses</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onFlagProvider(provider)}
+          className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#E5E3DC] bg-white hover:border-[#FECACA] hover:text-[#B91C1C] text-xs font-semibold text-[#5E6266] inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <Flag size={14} />
+          <span>Report / Flag Business</span>
         </button>
       </div>
 
@@ -210,24 +290,82 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
             </div>
 
             {/* Easy Direct Actions */}
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setActiveTab('book')}
+                onClick={() => {
+                  setHeaderNotice(null);
+                  setActiveTab('book');
+                }}
                 className="min-h-[48px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-base font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
               >
                 <CalendarCheck2 size={18} />
                 <span>Book Now</span>
               </button>
-              <a
-                href={`tel:${provider.phone.replace(/\s+/g, '')}`}
-                className="min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] bg-white text-[#181A1B] text-base font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              <button
+                type="button"
+                onClick={async () => {
+                  const fresh = evaluateContactChannels(contactTarget, new Date());
+                  if (!fresh.inApp.available) {
+                    setHeaderNotice(fresh.inApp.reason || 'Messaging not available.');
+                    return;
+                  }
+                  setHeaderNotice(null);
+                  await onContactInApp(provider);
+                }}
+                className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#181A1B] hover:bg-[#2D3134] text-white text-base font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
               >
-                <Phone size={17} className="text-[#1B5E3F]" />
-                <span>Call {provider.phone}</span>
-              </a>
+                <MessageSquare size={17} />
+                <span>Message in App</span>
+              </button>
+              {contactEval.call.availableNow && contactEval.call.href ? (
+                <a
+                  href={contactEval.call.href}
+                  onClick={(e) => {
+                    const fresh = evaluateContactChannels(contactTarget, new Date());
+                    if (!fresh.call.availableNow) {
+                      e.preventDefault();
+                      setHeaderNotice(fresh.call.reason || 'User is not available.');
+                    } else {
+                      setHeaderNotice(null);
+                    }
+                  }}
+                  className="min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] bg-white text-[#181A1B] text-base font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <Phone size={17} className="text-[#1B5E3F]" />
+                  <span>Call {provider.phone}</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fresh = evaluateContactChannels(contactTarget, new Date());
+                    setHeaderNotice(fresh.call.reason || 'User is not available.');
+                  }}
+                  className="min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#FAF9F6] text-[#5E6266] text-base font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                >
+                  <Phone size={17} />
+                  <span>Call</span>
+                </button>
+              )}
             </div>
           </div>
+
+          {headerNotice && (
+            <div className="mt-4 p-3.5 rounded-xl bg-[#FEF9EC] border border-[#F5E0A3] text-sm text-[#78350F] flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#181A1B]">{headerNotice}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setHeaderNotice(null);
+                  setActiveTab('contact');
+                }}
+                className="text-xs font-semibold text-[#1B5E3F] underline cursor-pointer"
+              >
+                See all contact options →
+              </button>
+            </div>
+          )}
         </div>
 
         {/* FACEBOOK-STYLE SECTION TABS UNDERNEATH THE NAME */}
@@ -258,6 +396,29 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
 
       {/* ACTIVE TAB CONTENT — ONE CLEAR, FOCUSED SECTION AT A TIME */}
 
+      {/* 0. WHAT WE DO TAB (CATEGORY-TAILORED STOREFRONT & QUOTE CALCULATOR) */}
+      {activeTab === 'what_we_do' && (
+        <WhatWeDoShowcase
+          provider={provider}
+          allowInAppChat={provider.allowInAppChat !== false}
+          onBookWithQuote={(serviceNeeded, quoteSummaryDetails) => {
+            setSelectedService(serviceNeeded);
+            setDetails(quoteSummaryDetails);
+            setSentSuccess(false);
+            setActiveTab('book');
+          }}
+          onAskInAppWithQuote={async (quoteMessage) => {
+            const fresh = evaluateContactChannels(contactTarget, new Date());
+            if (!fresh.inApp.available) {
+              setHeaderNotice(fresh.inApp.reason || 'Messaging not available.');
+              return;
+            }
+            setHeaderNotice(null);
+            await onContactInApp(provider, quoteMessage);
+          }}
+        />
+      )}
+
       {/* 1. BOOK TAB */}
       {activeTab === 'book' && (
         <section className="bg-white rounded-2xl border border-[#E5E3DC] p-6 sm:p-8 space-y-6">
@@ -281,14 +442,14 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                   </h3>
                   <p className="text-base text-[#2D3134] leading-relaxed">
                     {provider.businessName} will receive your request right away. You can check
-                    updates anytime under <strong>My Bookings</strong> at the top of the page, or
-                    phone them directly on{' '}
-                    <a
-                      href={`tel:${provider.phone.replace(/\s+/g, '')}`}
-                      className="font-mono font-bold text-[#1B5E3F] underline"
+                    updates anytime under <strong>My Bookings</strong> at the top of the page, or{' '}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('contact')}
+                      className="font-semibold text-[#1B5E3F] underline cursor-pointer"
                     >
-                      {provider.phone}
-                    </a>
+                      view all contact options
+                    </button>
                     .
                   </p>
                 </div>
@@ -332,10 +493,15 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                           >
                             {isSelected && <Check size={14} />}
                           </span>
-                          <span className="text-base font-medium">{srv.name}</span>
+                          <div className="min-w-0">
+                            <span className="text-base font-medium block">{srv.name}</span>
+                            <span className="text-xs text-[#5E6266]">
+                              {inferServiceSubCategory(srv, provider.category)}
+                            </span>
+                          </div>
                         </div>
                         <span className="text-base font-semibold tabular-nums whitespace-nowrap shrink-0">
-                          {srv.priceRange}
+                          {formatServicePriceDisplay(srv)}
                         </span>
                       </button>
                     );
@@ -428,13 +594,14 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                     : `Send Booking Request`}
                 </button>
                 <p className="text-sm text-[#5E6266]">
-                  Prefer to phone directly?{' '}
-                  <a
-                    href={`tel:${provider.phone.replace(/\s+/g, '')}`}
-                    className="font-semibold text-[#1B5E3F] underline"
+                  Want to message or check contact hours first?{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('contact')}
+                    className="font-semibold text-[#1B5E3F] underline cursor-pointer"
                   >
-                    Call {provider.phone}
-                  </a>
+                    Open Contact Options
+                  </button>
                 </p>
               </div>
             </form>
@@ -447,61 +614,75 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
         <section className="bg-white rounded-2xl border border-[#E5E3DC] p-6 sm:p-8 space-y-6">
           <div className="space-y-1 border-b border-[#F0EEE8] pb-5">
             <h2 className="font-display text-2xl font-bold text-[#181A1B]">
-              Contact Details &amp; Hours
+              Contact Options &amp; Available Hours
             </h2>
             <p className="text-base text-[#42464A]">
-              How to get hold of {provider.ownerName} at {provider.businessName}.
+              How to reach {provider.ownerName} at {provider.businessName}. Call &amp; WhatsApp
+              follow their listed contact hours; you can message through the app anytime it is enabled.
             </p>
           </div>
 
-          <div className="divide-y divide-[#F0EEE8]">
-            <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <Phone size={20} className="text-[#1B5E3F] shrink-0 mt-1" />
-                <div>
-                  <p className="text-sm text-[#5E6266]">Cellphone / WhatsApp number</p>
-                  <p className="text-xl font-mono font-bold text-[#181A1B] mt-0.5">
-                    {provider.phone}
-                  </p>
-                </div>
+          <ContactOptionsPanel
+            target={contactTarget}
+            onContactInApp={() => onContactInApp(provider)}
+          />
+
+          <div className="divide-y divide-[#F0EEE8] pt-2 border-t border-[#F0EEE8]">
+            <div className="py-4 flex items-start gap-3">
+              <Phone size={20} className="text-[#1B5E3F] shrink-0 mt-1" />
+              <div>
+                <p className="text-sm text-[#5E6266]">Cellphone / WhatsApp number</p>
+                <p className="text-xl font-mono font-bold text-[#181A1B] mt-0.5">
+                  {provider.allowCall === false && provider.allowWhatsApp === false
+                    ? 'Hidden by provider (use in-app chat or email)'
+                    : provider.phone || 'Not provided'}
+                </p>
               </div>
-              <a
-                href={`tel:${provider.phone.replace(/\s+/g, '')}`}
-                className="min-h-[48px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-base font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap self-start sm:self-auto"
-              >
-                <Phone size={18} />
-                <span>Call Now</span>
-              </a>
             </div>
 
-            <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <Mail size={20} className="text-[#1B5E3F] shrink-0 mt-1" />
-                <div>
-                  <p className="text-sm text-[#5E6266]">Email address</p>
-                  <p className="text-lg font-medium text-[#181A1B] mt-0.5 break-all">
-                    {provider.email}
-                  </p>
-                </div>
+            <div className="py-4 flex items-start gap-3">
+              <Mail size={20} className="text-[#1B5E3F] shrink-0 mt-1" />
+              <div>
+                <p className="text-sm text-[#5E6266]">Email address</p>
+                <p className="text-lg font-medium text-[#181A1B] mt-0.5 break-all">
+                  {provider.allowEmail === false
+                    ? 'Email contact disabled by provider'
+                    : provider.email || 'Not provided'}
+                </p>
               </div>
-              <a
-                href={`mailto:${provider.email}`}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-base font-medium text-[#181A1B] inline-flex items-center justify-center gap-2 whitespace-nowrap self-start sm:self-auto"
-              >
-                <Mail size={16} />
-                <span>Send Email</span>
-              </a>
             </div>
 
             <div className="py-4 flex items-start gap-3">
               <Clock size={20} className="text-[#1B5E3F] shrink-0 mt-1" />
               <div>
-                <p className="text-sm text-[#5E6266]">Working hours</p>
+                <p className="text-sm text-[#5E6266]">Working &amp; contact hours</p>
                 <p className="text-lg font-medium text-[#181A1B] mt-0.5">
                   {provider.workingHours}
                 </p>
+                {provider.contactStartTime && provider.contactEndTime && (
+                  <p className="text-sm text-[#1B5E3F] font-medium mt-0.5">
+                    Call / WhatsApp hours: {provider.contactStartTime} – {provider.contactEndTime}
+                  </p>
+                )}
               </div>
             </div>
+
+            {contactEval.website.available && contactEval.website.href && (
+              <div className="py-4 flex items-start gap-3">
+                <Globe size={20} className="text-[#1B5E3F] shrink-0 mt-1" />
+                <div>
+                  <p className="text-sm text-[#5E6266]">Business website</p>
+                  <a
+                    href={contactEval.website.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-lg font-medium text-[#1B5E3F] underline mt-0.5 inline-block break-all"
+                  >
+                    {contactEval.website.href}
+                  </a>
+                </div>
+              </div>
+            )}
 
             <div className="py-4 flex items-start gap-3">
               <MapPin size={20} className="text-[#1B5E3F] shrink-0 mt-1" />
@@ -593,25 +774,83 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
         </section>
       )}
 
-      {/* 4. PHOTOS TAB */}
+      {/* 4. PHOTOS TAB (CATEGORIZED BY WORK / ITEM CATEGORY) */}
       {activeTab === 'photos' && (
         <section className="bg-white rounded-2xl border border-[#E5E3DC] p-6 sm:p-8 space-y-6">
-          <div className="space-y-1 border-b border-[#F0EEE8] pb-5">
-            <h2 className="font-display text-2xl font-bold text-[#181A1B]">
-              Photos of Past Work ({provider.workPhotos.length})
-            </h2>
-            <p className="text-base text-[#42464A]">
-              Tap any picture below to make it larger on your screen.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#F0EEE8] pb-5">
+            <div className="space-y-1">
+              <h2 className="font-display text-2xl font-bold text-[#181A1B]">
+                Photos &amp; Work Gallery ({provider.workPhotos.length})
+              </h2>
+              <p className="text-base text-[#42464A]">
+                Pick a category below to filter photos (e.g. only Cakes or Cupcakes), or tap any
+                picture to inspect it larger.
+              </p>
+            </div>
+
+            {photoCategories.length > 1 && (
+              <div className="w-full sm:w-64 shrink-0">
+                <label htmlFor="photo-cat-select" className="block text-xs font-semibold text-[#5E6266] mb-1">
+                  Photo category
+                </label>
+                <select
+                  id="photo-cat-select"
+                  value={selectedPhotoCategory}
+                  onChange={(e) => setSelectedPhotoCategory(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm font-semibold text-[#181A1B]"
+                >
+                  <option value="ALL">All photos ({categorizedPhotos.length})</option>
+                  {photoCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat} ({categorizedPhotos.filter((p) => p.resolvedCategory === cat).length})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
-          {provider.workPhotos.length === 0 ? (
+          {photoCategories.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedPhotoCategory('ALL')}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                  selectedPhotoCategory === 'ALL'
+                    ? 'bg-[#181A1B] text-white border-[#181A1B]'
+                    : 'bg-white text-[#42464A] border-[#D4D0C5] hover:border-[#181A1B]'
+                }`}
+              >
+                All ({categorizedPhotos.length})
+              </button>
+              {photoCategories.map((cat) => {
+                const count = categorizedPhotos.filter((p) => p.resolvedCategory === cat).length;
+                const active = selectedPhotoCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedPhotoCategory(cat)}
+                    className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                      active
+                        ? 'bg-[#1B5E3F] text-white border-[#1B5E3F]'
+                        : 'bg-white text-[#181A1B] border-[#D4D0C5] hover:border-[#181A1B]'
+                    }`}
+                  >
+                    {cat} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {visiblePhotos.length === 0 ? (
             <p className="text-base text-[#5E6266] py-6">
-              No past work photos uploaded yet.
+              No photos found in this category yet.
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
-              {provider.workPhotos.map((photo) => (
+              {visiblePhotos.map((photo) => (
                 <button
                   key={photo.id}
                   type="button"
@@ -621,9 +860,14 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                   <div className="transition-transform duration-150 group-hover:scale-[1.01]">
                     <WorkPhotoTile url={photo.url} caption={photo.caption} />
                   </div>
-                  <p className="text-sm font-medium text-[#2D3134] leading-snug">
-                    {photo.caption}
-                  </p>
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-[#1B5E3F]">
+                      {photo.resolvedCategory}
+                    </p>
+                    <p className="text-sm font-medium text-[#2D3134] leading-snug">
+                      {photo.caption}
+                    </p>
+                  </div>
                 </button>
               ))}
             </div>
@@ -857,9 +1101,14 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-3.5 border-b border-[#E5E3DC] flex items-center justify-between gap-3">
-              <p className="text-base font-medium text-[#181A1B] truncate">
-                {lightboxPhoto.caption}
-              </p>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#1B5E3F]">
+                  {inferPhotoSubCategory(lightboxPhoto, provider.category)}
+                </p>
+                <p className="text-base font-medium text-[#181A1B] truncate">
+                  {lightboxPhoto.caption}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setLightboxPhoto(null)}

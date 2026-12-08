@@ -94,7 +94,10 @@ service cloud.firestore {
           'phone', 'phoneVerified', 'email', 'profilePhoto', 'coverPhoto', 'workPhotos',
           'yearsExperience', 'qualifications', 'approvalStatus', 'rejectionReason',
           'subscriptionStatus', 'subscriptionEndsAt', 'profileViews',
-          'requestsReceived', 'joinedAt', 'createdAt', 'updatedAt'
+          'requestsReceived', 'joinedAt',
+          'contactStartTime', 'contactEndTime', 'allowInAppChat',
+          'allowCall', 'allowWhatsApp', 'allowEmail', 'websiteUrl',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.id == providerId
@@ -103,7 +106,7 @@ service cloud.firestore {
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
         && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
         && data.description is string && data.description.size() <= 1000
-        && data.services is list && data.services.size() <= 20
+        && data.services is list && data.services.size() <= 40
         && (data.services.size() == 0 || data.services[0] is map)
         && data.serviceArea is string && data.serviceArea.size() <= 160
         && data.workingHours is string && data.workingHours.size() <= 160
@@ -112,7 +115,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() <= 160
         && data.profilePhoto is string && data.profilePhoto.size() <= 150000
         && (!('coverPhoto' in data) || (data.coverPhoto is string && data.coverPhoto.size() <= 150000))
-        && data.workPhotos is list && data.workPhotos.size() <= 10
+        && data.workPhotos is list && data.workPhotos.size() <= 24
         && (data.workPhotos.size() == 0 || data.workPhotos[0] is map)
         && data.yearsExperience is int && data.yearsExperience >= 0 && data.yearsExperience <= 80
         && data.qualifications is string && data.qualifications.size() <= 240
@@ -123,6 +126,13 @@ service cloud.firestore {
         && data.profileViews is int && data.profileViews >= 0
         && data.requestsReceived is int && data.requestsReceived >= 0
         && data.joinedAt is string && data.joinedAt.size() <= 32
+        && (!('contactStartTime' in data) || (data.contactStartTime is string && data.contactStartTime.size() <= 10))
+        && (!('contactEndTime' in data) || (data.contactEndTime is string && data.contactEndTime.size() <= 10))
+        && (!('allowInAppChat' in data) || data.allowInAppChat is bool)
+        && (!('allowCall' in data) || data.allowCall is bool)
+        && (!('allowWhatsApp' in data) || data.allowWhatsApp is bool)
+        && (!('allowEmail' in data) || data.allowEmail is bool)
+        && (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 240))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -258,15 +268,18 @@ service cloud.firestore {
           'photos', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'sellerUid', 'sellerName', 'sellerPhone', 'title',
+          'id', 'sellerUid', 'sellerName', 'sellerPhone', 'sellerEmail', 'title',
           'priceZar', 'category', 'condition', 'area', 'description',
-          'photos', 'status', 'createdAt', 'updatedAt'
+          'photos', 'status', 'contactStartTime', 'contactEndTime',
+          'allowInAppChat', 'allowCall', 'allowWhatsApp', 'allowEmail',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.id == productId
         && isValidId(data.sellerUid)
         && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80
         && data.sellerPhone is string && data.sellerPhone.size() <= 30
+        && (!('sellerEmail' in data) || (data.sellerEmail is string && data.sellerEmail.size() <= 160))
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
         && data.priceZar is int && data.priceZar >= 0 && data.priceZar <= 10000000
         && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
@@ -276,6 +289,110 @@ service cloud.firestore {
         && data.photos is list && data.photos.size() <= 4
         && (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 150000))
         && data.status in ['available', 'sold']
+        && (!('contactStartTime' in data) || (data.contactStartTime is string && data.contactStartTime.size() <= 10))
+        && (!('contactEndTime' in data) || (data.contactEndTime is string && data.contactEndTime.size() <= 10))
+        && (!('allowInAppChat' in data) || data.allowInAppChat is bool)
+        && (!('allowCall' in data) || data.allowCall is bool)
+        && (!('allowWhatsApp' in data) || data.allowWhatsApp is bool)
+        && (!('allowEmail' in data) || data.allowEmail is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data, conversationId) {
+      return data.keys().hasAll([
+          'id', 'participantUids', 'buyerUid', 'buyerName', 'sellerUid', 'sellerName',
+          'contextType', 'contextId', 'contextTitle', 'lastMessageText', 'lastSenderUid',
+          'lastMessageAt', 'buyerLastReadAt', 'sellerLastReadAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'participantUids', 'buyerUid', 'buyerName', 'sellerUid', 'sellerName',
+          'contextType', 'contextId', 'contextTitle', 'lastMessageText', 'lastSenderUid',
+          'lastMessageAt', 'buyerLastReadAt', 'sellerLastReadAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == conversationId
+        && data.participantUids is list && data.participantUids.size() == 2
+        && data.participantUids[0] is string && data.participantUids[1] is string
+        && isValidId(data.buyerUid)
+        && isValidId(data.sellerUid)
+        && data.buyerUid in data.participantUids
+        && data.sellerUid in data.participantUids
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 100
+        && data.contextType in ['service', 'product', 'general']
+        && isValidId(data.contextId)
+        && data.contextTitle is string && data.contextTitle.size() >= 1 && data.contextTitle.size() <= 140
+        && data.lastMessageText is string && data.lastMessageText.size() <= 200
+        && data.lastSenderUid is string && data.lastSenderUid.size() <= 128
+        && data.lastMessageAt is timestamp
+        && data.buyerLastReadAt is timestamp
+        && data.sellerLastReadAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, messageId) {
+      return data.keys().hasAll(['id', 'senderUid', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'senderUid', 'senderName', 'text', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == messageId
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isConversationParticipant(conversationId) {
+      return exists(/databases/$(database)/documents/conversations/$(conversationId))
+        && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids;
+    }
+
+    function isValidListingFlag(data, flagId) {
+      return data.keys().hasAll([
+          'id', 'targetType', 'targetId', 'targetName', 'targetOwnerUid',
+          'reporterUid', 'reporterName', 'reasonCategory', 'details',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'targetType', 'targetId', 'targetName', 'targetOwnerUid',
+          'reporterUid', 'reporterName', 'reasonCategory', 'details',
+          'status', 'resolutionNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == flagId
+        && data.targetType in ['provider', 'product']
+        && isValidId(data.targetId)
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 120
+        && data.targetOwnerUid is string && data.targetOwnerUid.size() >= 1 && data.targetOwnerUid.size() <= 128
+        && isValidId(data.reporterUid)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 80
+        && data.reasonCategory in ['suspected_scam', 'counterfeit_or_illegal', 'fake_contact', 'impersonation', 'harassment_or_spam', 'other']
+        && data.details is string && data.details.size() >= 3 && data.details.size() <= 600
+        && data.status in ['open', 'dismissed', 'action_taken']
+        && (!('resolutionNote' in data) || (data.resolutionNote is string && data.resolutionNote.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data, paymentId) {
+      return data.keys().hasAll([
+          'id', 'providerId', 'businessName', 'providerOwnerUid',
+          'gateway', 'amountZar', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'providerId', 'businessName', 'providerOwnerUid',
+          'gateway', 'amountZar', 'status', 'checkoutId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == paymentId
+        && isValidId(data.providerId)
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100
+        && isValidId(data.providerOwnerUid)
+        && data.gateway in ['payfast', 'yoco', 'demo', 'manual']
+        && data.amountZar is int && data.amountZar >= 0 && data.amountZar <= 10000
+        && data.status in ['completed', 'pending', 'failed']
+        && (!('checkoutId' in data) || (data.checkoutId is string && data.checkoutId.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -358,7 +475,10 @@ service cloud.firestore {
               'businessName', 'ownerName', 'category', 'description', 'services',
               'serviceArea', 'workingHours', 'phone', 'phoneVerified', 'email',
               'profilePhoto', 'coverPhoto', 'workPhotos', 'yearsExperience', 'qualifications',
-              'subscriptionStatus', 'subscriptionEndsAt', 'updatedAt'
+              'subscriptionStatus', 'subscriptionEndsAt',
+              'contactStartTime', 'contactEndTime', 'allowInAppChat',
+              'allowCall', 'allowWhatsApp', 'allowEmail', 'websiteUrl',
+              'updatedAt'
             ])) ||
           (existing().approvalStatus == 'approved'
             && existing().subscriptionStatus == 'active'
@@ -528,6 +648,109 @@ service cloud.firestore {
         && (isAdmin() || existing().sellerUid == request.auth.uid);
       allow delete: if isValidId(productId) && isVerifiedUser()
         && (existing().sellerUid == request.auth.uid || isAdmin());
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && isVerifiedUser()
+        && (request.auth.uid in existing().participantUids || isAdmin());
+      allow list: if isVerifiedUser()
+        && (request.auth.uid in existing().participantUids || isAdmin());
+      allow create: if isValidId(conversationId) && isVerifiedUser()
+        && isValidConversation(incoming(), conversationId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastMessageAt == request.time
+        && incoming().buyerLastReadAt == request.time
+        && incoming().sellerLastReadAt == request.time
+        && (isAdmin() || request.auth.uid in incoming().participantUids);
+      allow update: if isValidId(conversationId) && isVerifiedUser()
+        && isValidConversation(incoming(), conversationId)
+        && incoming().id == existing().id
+        && incoming().participantUids == existing().participantUids
+        && incoming().buyerUid == existing().buyerUid
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().contextType == existing().contextType
+        && incoming().contextId == existing().contextId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid in existing().participantUids && (
+            (request.auth.uid == existing().buyerUid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'lastMessageText', 'lastSenderUid', 'lastMessageAt', 'buyerLastReadAt', 'updatedAt'
+              ])
+              && incoming().lastSenderUid == request.auth.uid
+              && incoming().lastMessageAt == request.time
+              && incoming().buyerLastReadAt == request.time) ||
+            (request.auth.uid == existing().sellerUid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'lastMessageText', 'lastSenderUid', 'lastMessageAt', 'sellerLastReadAt', 'updatedAt'
+              ])
+              && incoming().lastSenderUid == request.auth.uid
+              && incoming().lastMessageAt == request.time
+              && incoming().sellerLastReadAt == request.time) ||
+            (request.auth.uid == existing().buyerUid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['buyerLastReadAt', 'updatedAt'])
+              && incoming().buyerLastReadAt == request.time) ||
+            (request.auth.uid == existing().sellerUid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['sellerLastReadAt', 'updatedAt'])
+              && incoming().sellerLastReadAt == request.time)
+          ))
+        );
+
+      match /messages/{messageId} {
+        allow get: if isValidId(conversationId) && isValidId(messageId) && isVerifiedUser()
+          && (isConversationParticipant(conversationId) || isAdmin());
+        allow list: if isVerifiedUser()
+          && (isConversationParticipant(conversationId) || isAdmin());
+        allow create: if isValidId(conversationId) && isValidId(messageId) && isVerifiedUser()
+          && isValidChatMessage(incoming(), messageId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isConversationParticipant(conversationId) || isAdmin());
+      }
+    }
+
+    match /listingFlags/{flagId} {
+      allow get: if isValidId(flagId) && isVerifiedUser()
+        && (existing().reporterUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser()
+        && (existing().reporterUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(flagId) && isVerifiedUser()
+        && isValidListingFlag(incoming(), flagId)
+        && (incoming().reporterUid == request.auth.uid || isAdmin())
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(flagId) && isAdmin()
+        && isValidListingFlag(incoming(), flagId)
+        && incoming().id == existing().id
+        && incoming().targetType == existing().targetType
+        && incoming().targetId == existing().targetId
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['dismissed', 'action_taken']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'updatedAt']);
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isVerifiedUser()
+        && (existing().providerOwnerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser()
+        && (existing().providerOwnerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(paymentId) && isVerifiedUser()
+        && isValidPaymentRecord(incoming(), paymentId)
+        && (isAdmin() || incoming().providerOwnerUid == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(paymentId) && isAdmin()
+        && isValidPaymentRecord(incoming(), paymentId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
     }
   }
 }

@@ -1,21 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-const firebaseConfig = {
-  apiKey: 'AIzaSyCbVJK5eUDUYMtTOkQXQftGXIj0jlBSPWk',
-  authDomain: 'pages-51077.firebaseapp.com',
-  projectId: 'pages-51077',
-  storageBucket: 'pages-51077.firebasestorage.app',
-  messagingSenderId: '758012741147',
-  appId: '1:758012741147:web:5b23963b95d36598fd1abe',
-  measurementId: 'G-6EGMK38DNC',
-};
+import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(
-  app,
-  'ai-studio-8420pages-2e60655a-267a-4453-a274-ea48fc39bfcc'
-);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

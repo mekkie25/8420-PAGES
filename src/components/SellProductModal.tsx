@@ -11,6 +11,7 @@ interface SellProductModalProps {
   onSubmitProduct: (payload: {
     sellerName: string;
     sellerPhone: string;
+    sellerEmail?: string;
     title: string;
     priceZar: number;
     category: string;
@@ -18,6 +19,12 @@ interface SellProductModalProps {
     area: string;
     description: string;
     photos: string[];
+    contactStartTime?: string;
+    contactEndTime?: string;
+    allowInAppChat?: boolean;
+    allowCall?: boolean;
+    allowWhatsApp?: boolean;
+    allowEmail?: boolean;
   }) => Promise<void>;
 }
 
@@ -44,12 +51,21 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
   const [priceInput, setPriceInput] = useState('');
   const [isFree, setIsFree] = useState(false);
   const [category, setCategory] = useState(PRODUCT_CATEGORIES[0] || 'Furniture');
+  const [customCategory, setCustomCategory] = useState('');
   const [condition, setCondition] = useState<ProductCondition>('Good Used');
   const [area, setArea] = useState(customer.area || 'Postmasburg Town Centre');
   const [sellerName, setSellerName] = useState(
     customer.name && customer.name !== 'Guest Resident' ? customer.name : ''
   );
   const [sellerPhone, setSellerPhone] = useState(customer.phone || '');
+  const [sellerEmail, setSellerEmail] = useState(customer.email || '');
+  const [restrictContactHours, setRestrictContactHours] = useState(false);
+  const [contactStartTime, setContactStartTime] = useState('08:00');
+  const [contactEndTime, setContactEndTime] = useState('17:00');
+  const [allowInAppChat, setAllowInAppChat] = useState(true);
+  const [allowCall, setAllowCall] = useState(true);
+  const [allowWhatsApp, setAllowWhatsApp] = useState(true);
+  const [allowEmail, setAllowEmail] = useState(Boolean(customer.email));
   const [description, setDescription] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
   const [compressing, setCompressing] = useState(false);
@@ -95,23 +111,35 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       return;
     }
 
-    if (sellerPhone.trim().length < 7) {
-      setErrorMsg('Please enter a cellphone number so buyers in town can call or WhatsApp you.');
+    if ((allowCall || allowWhatsApp) && sellerPhone.trim().length < 7) {
+      setErrorMsg('Please enter a cellphone number, or uncheck Call and WhatsApp below.');
       return;
     }
+
+    const finalCategory =
+      category === 'Other' && customCategory.trim().length >= 2
+        ? customCategory.trim().slice(0, 60)
+        : category;
 
     setSubmitting(true);
     try {
       await onSubmitProduct({
         sellerName: sellerName.trim() || 'Postmasburg Resident',
         sellerPhone: sellerPhone.trim(),
+        sellerEmail: sellerEmail.trim(),
         title: title.trim(),
         priceZar: parsedPrice,
-        category,
+        category: finalCategory,
         condition,
         area: area.trim() || 'Postmasburg Town Centre',
         description: description.trim() || `${condition} ${title.trim()} available in ${area}.`,
         photos,
+        contactStartTime: restrictContactHours ? contactStartTime : '',
+        contactEndTime: restrictContactHours ? contactEndTime : '',
+        allowInAppChat,
+        allowCall,
+        allowWhatsApp,
+        allowEmail: allowEmail && Boolean(sellerEmail.trim()),
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not post your item. Please try again.');
@@ -276,6 +304,16 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                   </option>
                 ))}
               </select>
+              {category === 'Other' && (
+                <input
+                  type="text"
+                  value={customCategory}
+                  onChange={(e) => setCustomCategory(e.target.value)}
+                  maxLength={60}
+                  placeholder="Optional: specify category (e.g. Solar Batteries)"
+                  className="mt-2 w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                />
+              )}
             </div>
 
             <div>
@@ -339,13 +377,120 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
               <input
                 id="sell-phone"
                 type="tel"
-                required
+                required={allowCall || allowWhatsApp}
                 maxLength={30}
                 value={sellerPhone}
                 onChange={(e) => setSellerPhone(e.target.value)}
                 placeholder="082 123 4567"
                 className="w-full min-h-[48px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm text-[#181A1B]"
               />
+            </div>
+          </div>
+
+          {/* Seller Email & Contact Preferences */}
+          <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+              <div>
+                <label htmlFor="sell-email" className="block text-sm font-semibold text-[#181A1B] mb-1">
+                  Email address (optional)
+                </label>
+                <input
+                  id="sell-email"
+                  type="email"
+                  maxLength={160}
+                  value={sellerEmail}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSellerEmail(val);
+                    if (val.trim() && !allowEmail) setAllowEmail(true);
+                  }}
+                  placeholder="you@example.com"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                />
+              </div>
+
+              <label className="min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white flex items-center gap-2.5 text-sm font-medium text-[#181A1B] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={restrictContactHours}
+                  onChange={(e) => setRestrictContactHours(e.target.checked)}
+                  className="w-4 h-4 accent-[#1B5E3F]"
+                />
+                <span>Only answer Calls &amp; WhatsApp between set hours</span>
+              </label>
+            </div>
+
+            {restrictContactHours && (
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label htmlFor="sell-start-time" className="block text-xs font-medium text-[#5E6266] mb-1">
+                    Available from
+                  </label>
+                  <input
+                    id="sell-start-time"
+                    type="time"
+                    value={contactStartTime}
+                    onChange={(e) => setContactStartTime(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="sell-end-time" className="block text-xs font-medium text-[#5E6266] mb-1">
+                    Available until
+                  </label>
+                  <input
+                    id="sell-end-time"
+                    type="time"
+                    value={contactEndTime}
+                    onChange={(e) => setContactEndTime(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2 pt-1 border-t border-[#ECEAE3]">
+              <p className="text-xs font-semibold text-[#181A1B]">
+                How buyers can contact you
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowInAppChat}
+                    onChange={(e) => setAllowInAppChat(e.target.checked)}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>In-App Chat</span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowCall}
+                    onChange={(e) => setAllowCall(e.target.checked)}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>Phone Call</span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowWhatsApp}
+                    onChange={(e) => setAllowWhatsApp(e.target.checked)}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>WhatsApp</span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowEmail}
+                    onChange={(e) => setAllowEmail(e.target.checked)}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>Email</span>
+                </label>
+              </div>
             </div>
           </div>
 

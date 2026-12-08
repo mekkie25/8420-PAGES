@@ -2,6 +2,7 @@ import React from 'react';
 import { Clock, MapPin, Star, ArrowRight } from 'lucide-react';
 import { ProviderProfile } from '../types';
 import { ProviderAvatar } from './PortfolioVisual';
+import { formatServicePriceDisplay } from '../utils/categoryExperiences';
 
 interface ProviderCardProps {
   provider: ProviderProfile;
@@ -18,7 +19,9 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
   matchReason,
   onSelect,
 }) => {
-  const firstPrice = provider.services[0]?.priceRange;
+  const firstPrice = provider.services[0]
+    ? formatServicePriceDisplay(provider.services[0])
+    : undefined;
 
   return (
     <article className="bg-white rounded-2xl border border-[#E5E3DC] p-5 flex flex-col justify-between transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#C9C5B9]">

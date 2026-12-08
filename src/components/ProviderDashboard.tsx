@@ -9,33 +9,41 @@ import {
   Inbox,
   Lock,
   LogIn,
+  MessageSquare,
   MessageSquareReply,
   Plus,
   ShieldCheck,
+  ShoppingBag,
   Star,
+  Tag,
   Trash2,
   Upload,
   UserPlus,
+  Wrench,
 } from 'lucide-react';
 import {
   IntegrationStatus,
+  MarketplaceProduct,
   OpenTownRequest,
   PortfolioPhoto,
   ProviderProfile,
   Review,
-  ServiceItem,
   ServiceRequest,
 } from '../types';
+import { mergeCategoryLists } from '../data/seedData';
 import {
   evaluateProfileCompleteness,
   getProviderRatingStats,
   isProviderLive,
 } from '../utils/profileCompleteness';
 import { compressImageFile } from '../utils/imageCompress';
-import { ProviderAvatar, WorkPhotoTile } from './PortfolioVisual';
+import { ProviderAvatar } from './PortfolioVisual';
+import { CategorizedPhotosEditor, ServiceCatalogEditor } from './ProviderCatalogEditor';
+import { formatZarPrice, ProductCard } from './ProductsMarketplace';
 
 interface ProviderDashboardProps {
   providers: ProviderProfile[];
+  products: MarketplaceProduct[];
   currentUserUid: string | null;
   isAdmin: boolean;
   isSignedIn: boolean;
@@ -49,6 +57,10 @@ interface ProviderDashboardProps {
   monthlyPriceZar: number;
   integrationStatus: IntegrationStatus;
   onStartNewProvider: () => void;
+  onOpenSellModal: () => void;
+  onSelectProduct: (product: MarketplaceProduct) => void;
+  onToggleProductSold: (product: MarketplaceProduct) => Promise<void>;
+  onDeleteProduct: (productId: string) => Promise<void>;
   onUpdateRequestStatus: (
     requestId: string,
     status: 'accepted' | 'declined' | 'provider_completed'
@@ -61,13 +73,20 @@ interface ProviderDashboardProps {
     gateway: 'payfast' | 'yoco' | 'auto'
   ) => Promise<void>;
   onExpireSubscription: (providerId: string) => Promise<void>;
+  unreadMessagesCount?: number;
+  onOpenMessages?: () => void;
 }
 
+type PortalCategory = 'service' | 'product';
 type ProviderTab = 'requests' | 'reviews' | 'profile' | 'subscription';
 
 const SAMPLE_WORK_PRESETS = [
   { url: '/src/assets/images/work_plumbing_geyser_1796719208608.jpg', label: 'Geyser & pipe photo' },
   { url: '/src/assets/images/work_bakery_cake_1796719208945.jpg', label: 'Celebration cake photo' },
+  { url: 'svg:bakery-cake', label: 'Red velvet / custom cake card' },
+  { url: 'svg:bakery-cupcakes', label: 'Fresh cupcakes card' },
+  { url: 'svg:bakery-muffins', label: 'Morning muffins card' },
+  { url: 'svg:bakery-bread', label: 'Freshly baked bread card' },
   { url: '/src/assets/images/work_electrical_panel_1796719210297.jpg', label: 'Electrical DB board photo' },
   { url: '/src/assets/images/work_mechanic_engine_1796719210295.jpg', label: 'Mechanic bay photo' },
   { url: '/src/assets/images/work_garden_lawn_1796719211290.jpg', label: 'Landscaped garden photo' },
@@ -76,6 +95,7 @@ const SAMPLE_WORK_PRESETS = [
 
 export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   providers,
+  products,
   currentUserUid,
   isAdmin,
   isSignedIn,
@@ -89,22 +109,34 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   monthlyPriceZar,
   integrationStatus,
   onStartNewProvider,
+  onOpenSellModal,
+  onSelectProduct,
+  onToggleProductSold,
+  onDeleteProduct,
   onUpdateRequestStatus,
   onReplyReview,
   onReportReview,
   onSaveProfile,
   onActivateCheckout,
   onExpireSubscription,
+  unreadMessagesCount = 0,
+  onOpenMessages,
 }) => {
   const manageableProviders = providers.filter(
     (p) => currentUserUid && p.ownerUid === currentUserUid
+  );
+  const myProducts = products.filter(
+    (p) => currentUserUid && p.sellerUid === currentUserUid
   );
 
   const provider =
     manageableProviders.find((p) => p.id === selectedProviderId) || manageableProviders[0] || null;
 
+  const [portalCategory, setPortalCategory] = useState<PortalCategory>('service');
   const [tab, setTab] = useState<ProviderTab>('requests');
   const [busy, setBusy] = useState(false);
+  const [productBusyId, setProductBusyId] = useState<string | null>(null);
+  const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -113,10 +145,6 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   const [reportReason, setReportReason] = useState('');
 
   const [draft, setDraft] = useState<ProviderProfile | null>(provider);
-  const [newServiceName, setNewServiceName] = useState('');
-  const [newServicePrice, setNewServicePrice] = useState('');
-  const [newPhotoCaption, setNewPhotoCaption] = useState('');
-  const [newPhotoUrl, setNewPhotoUrl] = useState(SAMPLE_WORK_PRESETS[0].url);
 
   const [smsSent, setSmsSent] = useState(false);
   const [smsCodeInput, setSmsCodeInput] = useState('');
@@ -141,9 +169,9 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
           8420 Pages Business Portal
         </h1>
         <p className="text-sm text-[#42464A] leading-relaxed">
-          Sign in with your business Google account to check how much traffic your listing is
-          getting, reply to customer job requests, respond to verified reviews, and manage your
-          profile.
+          Sign in with your Google account to <strong>sell a service</strong> (check listing traffic,
+          reply to customer job requests, and respond to verified reviews) or{' '}
+          <strong>sell a product</strong> in the Postmasburg Buy &amp; Sell marketplace.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
           <button
@@ -152,61 +180,51 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
           >
             <LogIn size={18} />
-            <span>Sign in as Business Owner</span>
+            <span>Sign in to Business Portal</span>
           </button>
           <button
             type="button"
             onClick={onStartNewProvider}
             className="min-h-[48px] px-5 py-3 rounded-xl border border-[#D4D0C5] text-sm font-semibold cursor-pointer"
           >
-            Register a New Business
+            Register a Service Business
           </button>
         </div>
       </div>
     );
   }
 
-  if (!provider || !draft) {
-    return (
-      <div className="bg-white rounded-2xl border border-[#E5E3DC] p-8 max-w-xl mx-auto text-center space-y-4">
-        <h1 className="font-display text-2xl font-bold text-[#181A1B]">
-          No business linked to your account yet
-        </h1>
-        <p className="text-sm text-[#42464A]">
-          Create your Postmasburg business profile to verify your phone number, upload 3 photos of
-          past work, and go live on 8420 Pages.
-        </p>
-        <button
-          type="button"
-          onClick={onStartNewProvider}
-          className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
-        >
-          <UserPlus size={18} />
-          <span>Add Your Business Now</span>
-        </button>
-      </div>
-    );
-  }
+  const availableMyProducts = myProducts.filter((p) => p.status === 'available').length;
+  const soldMyProducts = myProducts.filter((p) => p.status === 'sold').length;
 
-  const completeness = evaluateProfileCompleteness(draft);
-  const live = isProviderLive(provider);
-  const { avgRating, reviewCount } = getProviderRatingStats(provider.id, reviews);
+  const completeness = draft ? evaluateProfileCompleteness(draft) : null;
+  const live = provider ? isProviderLive(provider) : false;
+  const { avgRating, reviewCount } = provider
+    ? getProviderRatingStats(provider.id, reviews)
+    : { avgRating: 0, reviewCount: 0 };
 
-  const incomingRequests = requests.filter((r) => r.providerId === provider.id);
+  const incomingRequests = provider
+    ? requests.filter((r) => r.providerId === provider.id)
+    : [];
   const completedCount = incomingRequests.filter(
     (r) => r.status === 'provider_completed' || r.status === 'customer_confirmed'
   ).length;
-  const providerReviews = reviews.filter((r) => r.providerId === provider.id && !r.hiddenByAdmin);
-  const matchingTownLeads = openTownRequests.filter(
-    (tr) =>
-      tr.notifiedProviderIds.includes(provider.id) ||
-      tr.categoryHint.toLowerCase() === provider.category.toLowerCase()
-  );
+  const providerReviews = provider
+    ? reviews.filter((r) => r.providerId === provider.id && !r.hiddenByAdmin)
+    : [];
+  const matchingTownLeads = provider
+    ? openTownRequests.filter(
+        (tr) =>
+          tr.notifiedProviderIds.includes(provider.id) ||
+          tr.categoryHint.toLowerCase() === provider.category.toLowerCase()
+      )
+    : [];
 
   const handleRequestAction = async (
     requestId: string,
     nextStatus: 'accepted' | 'declined' | 'provider_completed'
   ) => {
+    if (!provider) return;
     setBusy(true);
     setErrorMsg('');
     try {
@@ -220,6 +238,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   };
 
   const handleReplySubmit = async (reviewId: string) => {
+    if (!provider) return;
     const text = (replyDrafts[reviewId] || '').trim();
     if (text.length < 2) {
       setErrorMsg('Please write at least 2 characters for your public reply.');
@@ -240,6 +259,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
 
   const handleSaveEditor = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!provider || !draft) return;
     setErrorMsg('');
     setFeedback('');
     if (draft.businessName.trim().length < 2) {
@@ -267,6 +287,13 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         workPhotos: draft.workPhotos,
         yearsExperience: Number(draft.yearsExperience) || 0,
         qualifications: draft.qualifications.trim(),
+        contactStartTime: (draft.contactStartTime || '').trim(),
+        contactEndTime: (draft.contactEndTime || '').trim(),
+        allowInAppChat: draft.allowInAppChat !== false,
+        allowCall: draft.allowCall !== false,
+        allowWhatsApp: draft.allowWhatsApp !== false,
+        allowEmail: draft.allowEmail !== false,
+        websiteUrl: (draft.websiteUrl || '').trim(),
       });
       setFeedback('Profile saved to cloud!');
     } catch (err) {
@@ -283,7 +310,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
 
   const handleImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    target: 'profile' | 'cover' | 'work'
+    target: 'profile' | 'cover'
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -291,19 +318,30 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
       const dataUrl = await compressImageFile(file, target === 'cover' ? 760 : 560, 0.62);
       if (target === 'profile') {
         setDraft((prev) => (prev ? { ...prev, profilePhoto: dataUrl } : prev));
-      } else if (target === 'cover') {
-        setDraft((prev) => (prev ? { ...prev, coverPhoto: dataUrl } : prev));
       } else {
-        const nextPhoto: PortfolioPhoto = {
-          id: `wp-${Date.now()}`,
-          url: dataUrl,
-          caption: newPhotoCaption.trim() || file.name.replace(/\.[^.]+$/, ''),
-        };
-        setDraft((prev) =>
-          prev ? { ...prev, workPhotos: [...prev.workPhotos, nextPhoto] } : prev
-        );
-        setNewPhotoCaption('');
+        setDraft((prev) => (prev ? { ...prev, coverPhoto: dataUrl } : prev));
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not read image.');
+    }
+  };
+
+  const handleWorkPhotoFileUpload = async (
+    file: File,
+    caption: string,
+    photoSubCategory: string
+  ) => {
+    try {
+      const dataUrl = await compressImageFile(file, 560, 0.62);
+      const nextPhoto: PortfolioPhoto = {
+        id: `wp-${Date.now()}`,
+        url: dataUrl,
+        caption: caption.trim() || file.name.replace(/\.[^.]+$/, ''),
+        subCategory: photoSubCategory,
+      };
+      setDraft((prev) =>
+        prev ? { ...prev, workPhotos: [...prev.workPhotos, nextPhoto] } : prev
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not read image.');
     }
@@ -311,8 +349,153 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Switcher Bar */}
-      <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
+      {/* BUSINESS PORTAL: TWO DISTINCT CATEGORIES (SELL A SERVICE / SELL A PRODUCT) */}
+      <section className="bg-white rounded-2xl border border-[#E5E3DC] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#1B5E3F]">
+              8420 Pages Business Portal
+            </p>
+            <h1 className="font-display text-xl sm:text-2xl font-bold text-[#181A1B]">
+              Choose what you want to manage
+            </h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onOpenMessages && (
+              <button
+                type="button"
+                onClick={onOpenMessages}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageSquare size={14} />
+                <span>
+                  Customer Messages{unreadMessagesCount > 0 ? ` (${unreadMessagesCount})` : ''}
+                </span>
+              </button>
+            )}
+            {isAdmin && (
+              <span className="text-xs font-medium text-[#5E6266]">
+                Signed in as Admin &amp; Seller
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setPortalCategory('service');
+              setFeedback('');
+              setErrorMsg('');
+            }}
+            className={`text-left p-4 rounded-xl border transition-colors flex items-start gap-3.5 cursor-pointer ${
+              portalCategory === 'service'
+                ? 'border-[#1B5E3F] bg-[#EEF5F0] shadow-xs'
+                : 'border-[#E5E3DC] bg-[#FAF9F6] hover:border-[#C9C5B9]'
+            }`}
+          >
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                portalCategory === 'service'
+                  ? 'bg-[#1B5E3F] text-white'
+                  : 'bg-white border border-[#E5E3DC] text-[#181A1B]'
+              }`}
+            >
+              <Wrench size={18} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display font-bold text-base text-[#181A1B]">
+                  Sell a Service
+                </span>
+                <span className="text-xs font-semibold text-[#1B5E3F] tabular-nums">
+                  {manageableProviders.length > 0
+                    ? `${manageableProviders.length} listing${manageableProviders.length === 1 ? '' : 's'}`
+                    : 'Not registered'}
+                </span>
+              </div>
+              <p className="text-xs text-[#5E6266] mt-0.5 leading-relaxed">
+                Manage your trade or business profile, incoming job requests, verified reviews, and
+                listing subscription.
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPortalCategory('product');
+              setFeedback('');
+              setErrorMsg('');
+            }}
+            className={`text-left p-4 rounded-xl border transition-colors flex items-start gap-3.5 cursor-pointer ${
+              portalCategory === 'product'
+                ? 'border-[#1B5E3F] bg-[#EEF5F0] shadow-xs'
+                : 'border-[#E5E3DC] bg-[#FAF9F6] hover:border-[#C9C5B9]'
+            }`}
+          >
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                portalCategory === 'product'
+                  ? 'bg-[#1B5E3F] text-white'
+                  : 'bg-white border border-[#E5E3DC] text-[#181A1B]'
+              }`}
+            >
+              <ShoppingBag size={18} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display font-bold text-base text-[#181A1B]">
+                  Sell a Product
+                </span>
+                <span className="text-xs font-semibold text-[#1B5E3F] tabular-nums">
+                  {myProducts.length} item{myProducts.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <p className="text-xs text-[#5E6266] mt-0.5 leading-relaxed">
+                Post goods for free to Postmasburg Buy &amp; Sell, mark items as sold, or remove
+                listings anytime.
+              </p>
+            </div>
+          </button>
+        </div>
+      </section>
+
+      {portalCategory === 'service' && (!provider || !draft || !completeness) && (
+        <div className="bg-white rounded-2xl border border-[#E5E3DC] p-8 max-w-xl mx-auto text-center space-y-4">
+          <h2 className="font-display text-2xl font-bold text-[#181A1B]">
+            No service business linked to your account yet
+          </h2>
+          <p className="text-sm text-[#42464A]">
+            Create your Postmasburg service profile to verify your phone number, upload 3 photos of
+            past work, and receive local job requests on 8420 Pages.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              onClick={onStartNewProvider}
+              className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
+            >
+              <UserPlus size={18} />
+              <span>Add Your Service Business</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortalCategory('product')}
+              className="min-h-[48px] px-5 py-3 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <ShoppingBag size={16} />
+              <span>Sell a Product Instead</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {portalCategory === 'service' && provider && draft && completeness && (
+        <div className="space-y-6">
+          {/* Top Switcher Bar */}
+          <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <ProviderAvatar src={provider.profilePhoto} name={provider.businessName} />
@@ -808,7 +991,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                   onChange={(e) => setDraft({ ...draft, category: e.target.value })}
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm"
                 >
-                  {categories.map((c) => (
+                  {mergeCategoryLists(categories, [draft.category]).map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
@@ -877,6 +1060,112 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4D0C5] text-sm"
               />
+            </div>
+
+            {/* Contact Channels, Available Hours & Website */}
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-4">
+              <div>
+                <h4 className="text-sm font-semibold text-[#181A1B]">
+                  Contact channels &amp; available hours
+                </h4>
+                <p className="text-xs text-[#5E6266] mt-0.5">
+                  Calls and WhatsApp will automatically tell customers your available hours when
+                  contacted outside this time window.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#5E6266] mb-1">
+                    Calls &amp; WhatsApp available from
+                  </label>
+                  <input
+                    type="time"
+                    value={draft.contactStartTime || ''}
+                    onChange={(e) => setDraft({ ...draft, contactStartTime: e.target.value })}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#5E6266] mb-1">
+                    Available until
+                  </label>
+                  <input
+                    type="time"
+                    value={draft.contactEndTime || ''}
+                    onChange={(e) => setDraft({ ...draft, contactEndTime: e.target.value })}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#5E6266] mb-1">
+                    Business website / page (optional)
+                  </label>
+                  <input
+                    type="url"
+                    maxLength={240}
+                    value={draft.websiteUrl || ''}
+                    onChange={(e) => setDraft({ ...draft, websiteUrl: e.target.value })}
+                    placeholder="https://yourbusiness.co.za"
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                  />
+                </div>
+              </div>
+
+              {(draft.contactStartTime || draft.contactEndTime) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft({ ...draft, contactStartTime: '', contactEndTime: '' })
+                  }
+                  className="text-xs font-medium text-[#1B5E3F] underline cursor-pointer"
+                >
+                  Clear custom time window (use Working Hours / Anytime instead)
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs pt-1">
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.allowInAppChat !== false}
+                    onChange={(e) =>
+                      setDraft({ ...draft, allowInAppChat: e.target.checked })
+                    }
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>In-App Chat</span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.allowCall !== false}
+                    onChange={(e) => setDraft({ ...draft, allowCall: e.target.checked })}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>Phone Call</span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.allowWhatsApp !== false}
+                    onChange={(e) =>
+                      setDraft({ ...draft, allowWhatsApp: e.target.checked })
+                    }
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>WhatsApp</span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.allowEmail !== false}
+                    onChange={(e) => setDraft({ ...draft, allowEmail: e.target.checked })}
+                    className="accent-[#1B5E3F]"
+                  />
+                  <span>Email</span>
+                </label>
+              </div>
             </div>
 
             {/* Real SMS OTP Verification */}
@@ -977,79 +1266,22 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
           </div>
 
           <div className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
-            <h3 className="font-display font-semibold text-lg text-[#181A1B]">
-              Services offered &amp; price ranges
-            </h3>
-            <div className="space-y-2">
-              {draft.services.map((srv) => (
-                <div
-                  key={srv.id}
-                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3]"
-                >
-                  <div className="text-sm">
-                    <span className="font-medium text-[#181A1B]">{srv.name}</span>
-                    <span className="text-[#5E6266] ml-2 tabular-nums">({srv.priceRange})</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft({
-                        ...draft,
-                        services: draft.services.filter((s) => s.id !== srv.id),
-                      })
-                    }
-                    className="min-h-[36px] min-w-[36px] text-[#6B7075] hover:text-[#B91C1C] flex items-center justify-center cursor-pointer"
-                    aria-label="Remove service"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-              <input
-                type="text"
-                value={newServiceName}
-                onChange={(e) => setNewServiceName(e.target.value)}
-                placeholder="Service name (e.g. Tap repair)"
-                className="sm:col-span-6 min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
-              />
-              <input
-                type="text"
-                value={newServicePrice}
-                onChange={(e) => setNewServicePrice(e.target.value)}
-                placeholder="Price range (e.g. R300 – R500)"
-                className="sm:col-span-4 min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newServiceName.trim() || !newServicePrice.trim()) return;
-                  const item: ServiceItem = {
-                    id: `srv-${Date.now()}`,
-                    name: newServiceName.trim(),
-                    priceRange: newServicePrice.trim(),
-                  };
-                  setDraft({ ...draft, services: [...draft.services, item] });
-                  setNewServiceName('');
-                  setNewServicePrice('');
-                }}
-                className="sm:col-span-2 min-h-[44px] px-3 rounded-xl border border-[#181A1B] text-sm font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <Plus size={16} />
-                <span>Add</span>
-              </button>
-            </div>
+            <ServiceCatalogEditor
+              category={draft.category}
+              services={draft.services}
+              onChange={(nextServices) => setDraft({ ...draft, services: nextServices })}
+            />
           </div>
 
           <div className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-display font-semibold text-lg text-[#181A1B]">
-                  Profile photo &amp; past work ({draft.workPhotos.length} / 3 minimum)
+                  Profile photo &amp; categorized work gallery ({draft.workPhotos.length} / 3 minimum)
                 </h3>
                 <p className="text-xs text-[#5E6266]">
-                  Upload real photos from your phone or add a trade sample below.
+                  Upload real photos or add trade samples and assign each photo to a category so
+                  customers can filter your Photos tab.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1099,74 +1331,13 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              {draft.workPhotos.map((wp) => (
-                <div key={wp.id} className="space-y-1.5 relative group">
-                  <WorkPhotoTile url={wp.url} caption={wp.caption} />
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="text-xs text-[#5E6266] leading-snug">{wp.caption}</p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          workPhotos: draft.workPhotos.filter((x) => x.id !== wp.id),
-                        })
-                      }
-                      className="text-xs text-[#B91C1C] shrink-0 cursor-pointer"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-              <select
-                value={newPhotoUrl}
-                onChange={(e) => setNewPhotoUrl(e.target.value)}
-                className="sm:col-span-4 min-h-[44px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
-              >
-                {SAMPLE_WORK_PRESETS.map((p) => (
-                  <option key={p.url} value={p.url}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={newPhotoCaption}
-                onChange={(e) => setNewPhotoCaption(e.target.value)}
-                placeholder="Caption (e.g. New sink tap in Postdene)"
-                className="sm:col-span-4 min-h-[44px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const wp: PortfolioPhoto = {
-                    id: `wp-${Date.now()}`,
-                    url: newPhotoUrl,
-                    caption: newPhotoCaption.trim() || 'Completed job in Postmasburg',
-                  };
-                  setDraft({ ...draft, workPhotos: [...draft.workPhotos, wp] });
-                  setNewPhotoCaption('');
-                }}
-                className="sm:col-span-2 min-h-[44px] px-3 rounded-xl bg-[#181A1B] text-white text-xs font-semibold cursor-pointer"
-              >
-                Add sample
-              </button>
-              <label className="sm:col-span-2 min-h-[44px] px-3 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer">
-                <Upload size={14} />
-                <span>Upload</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleImageUpload(e, 'work')}
-                  className="hidden"
-                />
-              </label>
-            </div>
+            <CategorizedPhotosEditor
+              category={draft.category}
+              workPhotos={draft.workPhotos}
+              samplePresets={SAMPLE_WORK_PRESETS}
+              onUpdatePhotos={(nextPhotos) => setDraft({ ...draft, workPhotos: nextPhotos })}
+              onUploadWorkFile={handleWorkPhotoFileUpload}
+            />
           </div>
 
           <button
@@ -1260,6 +1431,200 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               </button>
             )}
           </div>
+        </div>
+      )}
+        </div>
+      )}
+
+      {/* CATEGORY 2: SELL A PRODUCT */}
+      {portalCategory === 'product' && (
+        <div className="space-y-6">
+          <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-[#1B5E3F]">
+                  Free Postmasburg Buy &amp; Sell
+                </p>
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#181A1B]">
+                  Sell a Product in 8420
+                </h2>
+                <p className="text-sm text-[#5E6266] mt-0.5">
+                  List new or secondhand tools, appliances, furniture, baked goods, or solar gear
+                  with zero listing fees.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenSellModal}
+                className="min-h-[48px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus size={18} />
+                <span>Post a Product for Free</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-[#F0EEE8]">
+              <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3]">
+                <span className="text-xs text-[#5E6266] block">Your products</span>
+                <span className="font-display text-2xl font-bold text-[#181A1B] tabular-nums">
+                  {myProducts.length}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3]">
+                <span className="text-xs text-[#5E6266] block">Currently available</span>
+                <span className="font-display text-2xl font-bold text-[#1B5E3F] tabular-nums">
+                  {availableMyProducts}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3]">
+                <span className="text-xs text-[#5E6266] block">Marked sold</span>
+                <span className="font-display text-2xl font-bold text-[#181A1B] tabular-nums">
+                  {soldMyProducts}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3]">
+                <span className="text-xs text-[#5E6266] block">Listing cost</span>
+                <span className="font-display text-2xl font-bold text-[#1B5E3F]">R0</span>
+              </div>
+            </div>
+          </section>
+
+          {feedback && (
+            <div className="p-3.5 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] text-sm font-medium text-[#1B5E3F]">
+              {feedback}
+            </div>
+          )}
+          {errorMsg && (
+            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C]">
+              {errorMsg}
+            </div>
+          )}
+
+          {myProducts.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-[#E5E3DC] p-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-[#EEF5F0] text-[#1B5E3F] flex items-center justify-center mx-auto">
+                <Tag size={22} />
+              </div>
+              <h3 className="font-display text-lg font-bold text-[#181A1B]">
+                You haven’t listed any products yet
+              </h3>
+              <p className="text-sm text-[#5E6266] max-w-md mx-auto">
+                Post items directly from here and they appear immediately in the Buy &amp; Sell
+                marketplace for everyone in Postmasburg.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenSellModal}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#181A1B] hover:bg-[#1B5E3F] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Plus size={16} />
+                <span>Post Your First Product</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {myProducts.map((prod) => {
+                const isBusy = productBusyId === prod.id;
+                const confirmingDelete = confirmDeleteProductId === prod.id;
+                return (
+                  <div
+                    key={prod.id}
+                    className="flex flex-col gap-2.5 bg-[#FAF9F6] p-2.5 rounded-2xl border border-[#E5E3DC]"
+                  >
+                    <ProductCard product={prod} onSelect={onSelectProduct} />
+
+                    <div className="px-1.5 pb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span
+                        className={`font-semibold ${
+                          prod.status === 'sold' ? 'text-[#5E6266]' : 'text-[#1B5E3F]'
+                        }`}
+                      >
+                        {prod.status === 'sold' ? 'Sold' : 'Live'} · {formatZarPrice(prod.priceZar)}
+                      </span>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setProductBusyId(prod.id);
+                            setErrorMsg('');
+                            try {
+                              await onToggleProductSold(prod);
+                              setFeedback(
+                                prod.status === 'sold'
+                                  ? `"${prod.title}" marked as available.`
+                                  : `"${prod.title}" marked as sold.`
+                              );
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Could not update product status.'
+                              );
+                            } finally {
+                              setProductBusyId(null);
+                            }
+                          }}
+                          className="min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#181A1B] font-semibold text-[#181A1B] cursor-pointer"
+                        >
+                          {prod.status === 'sold' ? 'Mark Available' : 'Mark Sold'}
+                        </button>
+
+                        {!confirmingDelete ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteProductId(prod.id)}
+                            aria-label={`Delete ${prod.title}`}
+                            className="min-h-[36px] px-2.5 rounded-lg border border-[#E5E3DC] bg-white hover:border-[#B91C1C] text-[#B91C1C] font-medium inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                            <span>Delete</span>
+                          </button>
+                        ) : (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setProductBusyId(prod.id);
+                                setErrorMsg('');
+                                try {
+                                  await onDeleteProduct(prod.id);
+                                  setConfirmDeleteProductId(null);
+                                  setFeedback(`"${prod.title}" removed.`);
+                                } catch (err) {
+                                  setErrorMsg(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Could not delete product.'
+                                  );
+                                } finally {
+                                  setProductBusyId(null);
+                                }
+                              }}
+                              className="min-h-[36px] px-2.5 rounded-lg bg-[#B91C1C] text-white font-semibold cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmDeleteProductId(null)}
+                              className="min-h-[36px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-[#5E6266] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>
