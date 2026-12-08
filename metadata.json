@@ -1,0 +1,6 @@
+{
+  "name": "8420 Pages",
+  "description": "Local digital marketplace for Postmasburg (8420) connecting residents with trusted plumbers, electricians, bakers, mechanics, tutors, and small businesses.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

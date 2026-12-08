@@ -1,0 +1,95 @@
+/**
+ * Verification payload suite corresponding to security_spec.md ("Dirty Dozen").
+ * Designed for @firebase/rules-unit-testing against Firestore Emulator.
+ */
+export interface SecurityTestCase {
+  name: string;
+  collection: string;
+  operation: 'get' | 'list' | 'create' | 'update' | 'delete';
+  expected: 'PERMISSION_DENIED';
+  payload?: Record<string, unknown>;
+}
+
+export const DIRTY_DOZEN_TESTS: SecurityTestCase[] = [
+  {
+    name: '01. Reject shadow isAdmin field on user creation',
+    collection: 'users/userA',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { uid: 'userA', displayName: 'User A', area: 'Newton', isAdmin: true },
+  },
+  {
+    name: '02. Reject self-approved provider creation',
+    collection: 'providers/provNew',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { ownerUid: 'userA', approvalStatus: 'approved' },
+  },
+  {
+    name: '03. Reject provider creation with spoofed ownerUid',
+    collection: 'providers/provSpoof',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { ownerUid: 'userB', approvalStatus: 'pending' },
+  },
+  {
+    name: '04. Reject cross-user private PII read',
+    collection: 'users/userB/private/info',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '05. Reject unscoped list query on requests',
+    collection: 'requests',
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '06. Reject review creation when request status is not customer_confirmed',
+    collection: 'reviews/revForge',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { requestId: 'reqSent', rating: 5, comment: 'Fake review' },
+  },
+  {
+    name: '07. Reject duplicate review on already-reviewed request',
+    collection: 'reviews/revDup',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { requestId: 'reqAlreadyReviewed', rating: 5, comment: 'Second review' },
+  },
+  {
+    name: '08. Reject review deletion by provider',
+    collection: 'reviews/rev1',
+    operation: 'delete',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '09. Reject review rating/comment edit by provider',
+    collection: 'reviews/rev1',
+    operation: 'update',
+    expected: 'PERMISSION_DENIED',
+    payload: { rating: 5, comment: 'Edited by provider' },
+  },
+  {
+    name: '10. Reject skipping request state from sent to customer_confirmed',
+    collection: 'requests/reqSent',
+    operation: 'update',
+    expected: 'PERMISSION_DENIED',
+    payload: { status: 'customer_confirmed' },
+  },
+  {
+    name: '11. Reject oversized description / invalid ID poisoning',
+    collection: 'providers/invalid$id',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { description: 'x'.repeat(5000) },
+  },
+  {
+    name: '12. Reject unverified email admin spoof',
+    collection: 'categories/newCat',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { id: 'newCat', name: 'Hacked' },
+  },
+];

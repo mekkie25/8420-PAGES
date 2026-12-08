@@ -1,0 +1,23 @@
+# Security Specification — 8420 Pages Firestore Rules
+
+## 1. Data Invariants
+1. **Identity & No Self-Escalation**: Users may only create/update their own `/users/{userId}` and `/users/{userId}/private/info` documents. Only verified admins (`mypostcodepages@gmail.com` or records in `/admins/{uid}`) can write `/admins`, `/categories`, `/settings`, or approve/reject providers.
+2. **PII Isolation**: Private user phone/email records live under `/users/{userId}/private/{docId}` and are strictly readable only by the owner or an admin. Service requests (`/requests/{requestId}`) are readable only by `customerUid`, `providerOwnerUid`, or an admin.
+3. **Provider Approval Gate**: A user creating `/providers/{providerId}` must set `ownerUid == request.auth.uid` and `approvalStatus == 'pending'`. Only an admin can set `approvalStatus` to `'approved'` or `'rejected'`. Public visitors can only list/read providers that are both `'approved'` and `'active'`.
+4. **Strict Request-to-Review Progression**: Service requests start as `'sent'`, move `'sent' -> 'accepted' | 'declined'` (provider only), `'accepted' -> 'provider_completed'` (provider only), and `'provider_completed' -> 'customer_confirmed'` (customer only).
+5. **Atomic Verified Reviews**: A `/reviews/{reviewId}` document can only be created when the linked `/requests/{requestId}` belongs to `request.auth.uid`, has `status == 'customer_confirmed'`, has no existing `reviewId`, and is updated atomically in the same batch (`getAfter(...).data.reviewId == reviewId`). Reviews can never be deleted, and providers can only add a one-time `providerReply`.
+6. **Temporal Integrity & Path Guards**: All document IDs are validated with `isValidId()`, all strings enforce `.size()` bounds, all arrays enforce `.size() <= MAX`, and `createdAt`/`updatedAt` strictly enforce `request.time`.
+
+## 2. The "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
+1. **Shadow Admin Claim**: User writes `{ uid: auth.uid, displayName: "Betsie", area: "Newton", isAdmin: true, ... }` to `/users/{uid}`.
+2. **Self-Approved Provider**: User creates `/providers/{id}` with `approvalStatus: "approved"` instead of `"pending"`.
+3. **Owner Spoofing**: User A creates `/providers/{id}` with `ownerUid: "user-B"`.
+4. **Cross-User PII Read**: Signed-in User A calls `get()` on `/users/user-B/private/info`.
+5. **Blanket Request Scrape**: Signed-in User A calls `list()` on `/requests` without filtering to `customerUid == auth.uid` or `providerOwnerUid == auth.uid`.
+6. **Unverified Review Forgery**: Customer creates `/reviews/{id}` referencing a request still in `status: "sent"`.
+7. **Duplicate Review**: Customer creates a second `/reviews/{id2}` for a request that already has `reviewId`.
+8. **Review Deletion by Provider**: Provider attempts `delete()` on a negative `/reviews/{id}` document.
+9. **Review Tampering by Provider**: Provider attempts `update()` on `/reviews/{id}` changing `rating` or `comment`.
+10. **Status Skipping**: Customer updates `/requests/{id}` directly from `'sent'` to `'customer_confirmed'`.
+11. **1MB Payload / ID Poisoning**: Attacker creates `/providers/{2000-char-id}` or injects a 50,000-char `description`.
+12. **Unverified Email Bypass**: Attacker sends a token matching admin email with `email_verified: false`.
