@@ -3,11 +3,12 @@ import { Flag, LogIn, ShieldAlert, X } from 'lucide-react';
 import { ListingFlagReason, ListingFlagTargetType } from '../types';
 
 export const FLAG_REASON_LABELS: Record<ListingFlagReason, string> = {
-  suspected_scam: 'Suspected scam or advance-fee fraud',
-  counterfeit_or_illegal: 'Illegitimate, stolen, or prohibited goods/service',
-  fake_contact: 'Fake phone number, address, or business claims',
-  impersonation: 'Pretending to be another local business or person',
-  harassment_or_spam: 'Abusive conduct, spam, or misleading pricing',
+  suspected_scam: 'Scam / Deposit Fraud',
+  fake_contact: 'Fake Info (Wrong phone, address, or registration claims)',
+  unresponsive: 'Unresponsive (No reply or failed to pitch)',
+  counterfeit_or_illegal: 'Counterfeit, stolen, or prohibited goods/service',
+  impersonation: 'Impersonating another Postmasburg business',
+  harassment_or_spam: 'Harassment, spam, or misleading pricing',
   other: 'Other safety or trust concern',
 };
 
@@ -38,7 +39,7 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
     if (details.trim().length < 5) {
-      setErrorMsg('Please briefly describe what looks suspicious or wrong (at least 5 characters).');
+      setErrorMsg('Please briefly describe what happened or why this looks suspicious (at least 5 characters).');
       return;
     }
     setSubmitting(true);
@@ -57,7 +58,7 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={`Flag ${targetName}`}
+      aria-label={`Report ${targetName}`}
     >
       <div className="bg-white w-full max-w-lg rounded-2xl border border-[#E5E3DC] shadow-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-[#E5E3DC] flex items-center justify-between gap-4">
@@ -65,7 +66,7 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
             <ShieldAlert size={19} className="text-[#B91C1C] shrink-0" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-[#5E6266]">
-                Report {targetType === 'provider' ? 'Business' : 'Buy & Sell Item'}
+                Report {targetType === 'provider' ? 'Business Listing' : 'Buy & Sell Item'} / Suspicious Activity
               </p>
               <h2 className="font-display text-lg font-bold text-[#181A1B] truncate">
                 {targetName}
@@ -75,7 +76,7 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[38px] min-w-[38px] rounded-xl border border-[#E5E3DC] flex items-center justify-center cursor-pointer"
+            className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E5E3DC] flex items-center justify-center cursor-pointer"
             aria-label="Close report dialog"
           >
             <X size={18} />
@@ -86,10 +87,10 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
           {submitted ? (
             <div className="space-y-4">
               <div className="p-4 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] text-sm text-[#1B5E3F]">
-                <p className="font-semibold">Flag submitted to the 8420 Pages Website Owner</p>
+                <p className="font-semibold">Report received for investigation</p>
                 <p className="mt-1 text-[#2D3134]">
-                  Thank you for helping keep Postmasburg safe. The website owner can review this
-                  flag and suspend or remove illegitimate listings right away.
+                  Thank you for helping keep Postmasburg safe. This listing has been flagged for
+                  moderator review and possible suspension under our Notice &amp; Takedown Policy.
                 </p>
               </div>
               <button
@@ -103,14 +104,14 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
           ) : !isSignedIn ? (
             <div className="space-y-4">
               <p className="text-sm text-[#42464A] leading-relaxed">
-                Please sign in with Google first so our website owner can verify reports and
-                prevent spam complaints against honest local businesses.
+                Please sign in with Google first so our team can verify scam reports and prevent
+                malicious complaints against honest local businesses.
               </p>
-              <div className="flex flex-wrap gap-2.5">
+              <div className="flex flex-col md:flex-row gap-2.5">
                 <button
                   type="button"
                   onClick={onSignIn}
-                  className="min-h-[44px] px-5 rounded-xl bg-[#1B5E3F] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  className="w-full md:w-auto min-h-[44px] px-5 rounded-xl bg-[#1B5E3F] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <LogIn size={16} />
                   <span>Sign in with Google</span>
@@ -118,7 +119,7 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="min-h-[44px] px-4 rounded-xl border border-[#D4D0C5] text-sm font-medium cursor-pointer"
+                  className="w-full md:w-auto min-h-[44px] px-4 rounded-xl border border-[#D4D0C5] text-sm font-medium cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -128,7 +129,7 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
                 <label className="block text-sm font-semibold text-[#181A1B]">
-                  What is the issue?
+                  Reason for complaint
                 </label>
                 <select
                   value={reasonCategory}
@@ -145,14 +146,14 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
 
               <div className="space-y-1.5">
                 <label className="block text-sm font-semibold text-[#181A1B]">
-                  Explain what happened or why this looks suspicious
+                  Explain what happened
                 </label>
                 <textarea
                   rows={4}
                   value={details}
                   onChange={(e) => setDetails(e.target.value)}
                   maxLength={600}
-                  placeholder="Share specific details for the website owner (e.g. asked for an upfront deposit without meeting, counterfeit item, fake number)..."
+                  placeholder="Share details (e.g. asked for an upfront deposit before arriving, fake number, no show)..."
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
                 />
               </div>
@@ -163,21 +164,21 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
                 </p>
               )}
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+              <div className="flex flex-col-reverse md:flex-row justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="min-h-[44px] px-4 rounded-xl border border-[#D4D0C5] text-sm font-medium cursor-pointer"
+                  className="w-full md:w-auto min-h-[44px] px-4 rounded-xl border border-[#D4D0C5] text-sm font-medium cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="min-h-[44px] px-5 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  className="w-full md:w-auto min-h-[44px] px-5 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Flag size={15} />
-                  <span>{submitting ? 'Submitting...' : 'Submit Flag to Owner'}</span>
+                  <span>{submitting ? 'Submitting...' : 'Submit Scam / Listing Report'}</span>
                 </button>
               </div>
             </form>

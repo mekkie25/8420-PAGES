@@ -1,7 +1,7 @@
 import React from 'react';
 import { AlertTriangle, FileText, Lock, ShieldCheck, X } from 'lucide-react';
 
-export type LegalTab = 'terms' | 'privacy' | 'prohibited';
+export type LegalTab = 'terms' | 'privacy' | 'takedown';
 
 interface LegalModalProps {
   activeTab: LegalTab;
@@ -19,22 +19,22 @@ export const LegalModal: React.FC<LegalModalProps> = ({
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
-      aria-label="8420 Pages Legal, Terms, Privacy & Safety Policy"
+      aria-label="8420 PAGES Legal Terms, POPIA Privacy Policy & Notice and Takedown Policy"
     >
       <div className="bg-white w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-[#E5E3DC] shadow-2xl overflow-hidden">
         <div className="px-5 sm:px-6 py-4 border-b border-[#E5E3DC] flex items-start justify-between gap-4 bg-white">
           <div>
             <p className="text-xs font-semibold text-[#1B5E3F]">
-              8420 Pages · Postmasburg Local Directory &amp; Marketplace
+              8420 PAGES · Postmasburg Local Trade Directory &amp; Marketplace
             </p>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#181A1B]">
-              Legal Terms, Liability Disclaimer &amp; Safety Policy
+              Terms of Use, POPIA Privacy &amp; Notice and Takedown
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] min-w-[40px] rounded-xl border border-[#E5E3DC] flex items-center justify-center text-[#42464A] hover:text-[#181A1B] cursor-pointer shrink-0"
+            className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E5E3DC] flex items-center justify-center text-[#42464A] hover:text-[#181A1B] cursor-pointer shrink-0"
             aria-label="Close legal information"
           >
             <X size={18} />
@@ -45,38 +45,38 @@ export const LegalModal: React.FC<LegalModalProps> = ({
           <button
             type="button"
             onClick={() => onChangeTab('terms')}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
               activeTab === 'terms'
                 ? 'bg-[#181A1B] text-white'
                 : 'bg-white border border-[#E5E3DC] text-[#42464A] hover:border-[#181A1B]'
             }`}
           >
             <FileText size={15} />
-            <span>Terms &amp; Disclaimer</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeTab('prohibited')}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              activeTab === 'prohibited'
-                ? 'bg-[#B91C1C] text-white'
-                : 'bg-white border border-[#E5E3DC] text-[#42464A] hover:border-[#B91C1C]'
-            }`}
-          >
-            <AlertTriangle size={15} />
-            <span>Prohibited Items &amp; Safety</span>
+            <span>Terms of Use</span>
           </button>
           <button
             type="button"
             onClick={() => onChangeTab('privacy')}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
               activeTab === 'privacy'
                 ? 'bg-[#1B5E3F] text-white'
                 : 'bg-white border border-[#E5E3DC] text-[#42464A] hover:border-[#1B5E3F]'
             }`}
           >
             <Lock size={15} />
-            <span>Privacy &amp; POPIA</span>
+            <span>POPIA Privacy Policy</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTab('takedown')}
+            className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+              activeTab === 'takedown'
+                ? 'bg-[#B91C1C] text-white'
+                : 'bg-white border border-[#E5E3DC] text-[#42464A] hover:border-[#B91C1C]'
+            }`}
+          >
+            <AlertTriangle size={15} />
+            <span>Notice &amp; Takedown Policy</span>
           </button>
         </div>
 
@@ -86,141 +86,85 @@ export const LegalModal: React.FC<LegalModalProps> = ({
               <div className="p-4 rounded-xl bg-[#FEF9EC] border border-[#FDE68A] text-[#92400E] space-y-1.5">
                 <p className="font-semibold text-[#181A1B] flex items-center gap-2">
                   <ShieldCheck size={17} className="text-[#D97706] shrink-0" />
-                  <span>Important: Directory &amp; Advertising Intermediary Only</span>
+                  <span>ECTA Intermediary Noticeboard — R0 Platform Liability</span>
                 </p>
                 <p className="text-xs sm:text-sm">
-                  8420 Pages is solely an online local directory and community noticeboard for
-                  Postmasburg (8420). We are <strong>not</strong> a party to, broker for, or
-                  guarantor of any transaction, quote, job, delivery, or payment between buyers,
-                  sellers, customers, or service advertisers.
+                  8420 PAGES operates strictly as an online advertising directory and intermediary
+                  noticeboard under the South African Electronic Communications and Transactions
+                  Act (ECTA, Act 25 of 2002) for Postmasburg (8420), Northern Cape. We do not
+                  employ, supervise, endorse, or guarantee any tradesperson, seller, or business
+                  listed on the platform.
                 </p>
               </div>
 
               <section className="space-y-2">
                 <h3 className="font-display font-bold text-base text-[#181A1B]">
-                  1. No Responsibility for Buyer, Seller &amp; Advertiser Transactions
+                  1. Direct Contracts &amp; R0 Platform Liability
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    All agreements, pricing, workmanship, warranties, item conditions, refunds, and
-                    deliveries are strictly between the customer/buyer and the independent service
-                    provider, advertiser, or private seller.
+                    All quotes, written agreements, material deposits, workmanship warranties,
+                    pricing, and timelines are strictly between you (the customer) and the
+                    independent service provider or seller.
                   </li>
                   <li>
-                    8420 Pages does not inspect goods, supervise work on site, hold escrow funds,
-                    or verify trade licences/qualifications beyond basic listing checks.
+                    To the maximum extent permitted by South African law, 8420 PAGES has{' '}
+                    <strong>R0 liability</strong> for any poor workmanship, unpaid deposits, missed
+                    appointments, property damage, personal injury, or financial dispute between
+                    residents and advertisers.
                   </li>
                   <li>
-                    To the fullest extent permitted by South African law, 8420 Pages and its
-                    operators accept zero liability for any direct, indirect, incidental, or
-                    consequential loss, financial damage, non-payment, defective work, property
-                    damage, personal injury, or dispute arising out of any interaction or
-                    transaction arranged through or outside this site.
+                    Listings on 8420 PAGES are informational directory entries only and never
+                    constitute a warranty or endorsement of workmanship.
                   </li>
                 </ul>
               </section>
 
               <section className="space-y-2">
                 <h3 className="font-display font-bold text-base text-[#181A1B]">
-                  2. User &amp; Advertiser Obligations
+                  2. Paid Business Directory Subscriptions (R149/month)
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Advertisers &amp; Sellers:</strong> You warrant that your listings,
-                    prices, qualifications, photos, and contact details are truthful, accurate, and
-                    owned by you, and that you hold any legally required trade registrations or
-                    certificates (such as PIRB, COC, or business licences) for the work you offer.
+                    <strong>Business Directory Listing (R149/month):</strong> Displays your
+                    business profile, work photo gallery, service price list, verified customer
+                    reviews, and contact options in Postmasburg searches.
                   </li>
                   <li>
-                    <strong>Buyers &amp; Customers:</strong> Always confirm written quotes upfront,
-                    verify proof of identity or trade credentials where needed, inspect second-hand
-                    goods in person in a safe public place, and avoid paying deposits to strangers
-                    you have not verified.
-                  </li>
-                  <li>
-                    <strong>Indemnity:</strong> By using 8420 Pages, you agree to indemnify and
-                    hold harmless 8420 Pages and its owners against any claims, losses, or legal
-                    costs arising from your listings, transactions, or violation of these terms.
+                    <strong>Subscription &amp; No-Refund Rule:</strong> Business subscriptions are
+                    billed monthly (R149/month) or upfront for multi-month plans and are
+                    non-refundable once active. Expired listings are hidden from public search until
+                    renewed without erasing historical reviews.
                   </li>
                 </ul>
               </section>
 
               <section className="space-y-2">
                 <h3 className="font-display font-bold text-base text-[#181A1B]">
-                  3. Listing Fees, Moderation &amp; Governing Law
+                  3. Account Rules, Reviews &amp; Fraud Ban Rights
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    Posting second-hand goods in Buy &amp; Sell is free. Paid business directory
-                    subscriptions cover listing visibility only and do not guarantee leads or sales.
+                    Every business registration requires a unique cellphone number and a 13-digit
+                    South African ID number (stored as a one-way SHA-256 hash) to stop duplicate or
+                    banned accounts from re-listing.
                   </li>
                   <li>
-                    We reserve the right to edit, reject, suspend, or remove any listing, review,
-                    or account that breaches our rules or receives verified safety flags.
+                    Customer reviews are linked to completed jobs and remain tied to the business
+                    profile.
                   </li>
                   <li>
-                    These terms are governed by the laws of the Republic of South Africa.
+                    8420 PAGES reserves the right to suspend or permanently ban any fraudulent,
+                    impersonating, abusive, or prohibited account under South African law. For
+                    assistance, contact{' '}
+                    <a
+                      href="mailto:support@8420pages.co.za"
+                      className="font-semibold text-[#1B5E3F] underline"
+                    >
+                      support@8420pages.co.za
+                    </a>
+                    .
                   </li>
-                </ul>
-              </section>
-            </>
-          )}
-
-          {activeTab === 'prohibited' && (
-            <>
-              <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] space-y-1.5">
-                <p className="font-semibold flex items-center gap-2">
-                  <AlertTriangle size={17} className="shrink-0" />
-                  <span>Restriction Mode Active · Zero Tolerance for Illegal Content</span>
-                </p>
-                <p className="text-xs sm:text-sm">
-                  8420 Pages runs an automated Restriction Mode alongside manual moderation and
-                  community reporting. Any attempt to advertise or sell prohibited items or illegal
-                  services is automatically blocked and may result in permanent account removal and
-                  reporting to the South African Police Service (SAPS).
-                </p>
-              </div>
-
-              <section className="space-y-2">
-                <h3 className="font-display font-bold text-base text-[#181A1B]">
-                  Strictly Prohibited Goods &amp; Services
-                </h3>
-                <ul className="list-disc pl-5 space-y-1.5">
-                  <li>
-                    <strong>Illegal Drugs &amp; Controlled Substances:</strong> Dagga/cannabis sales,
-                    edibles, tik, nyaope, mandrax, cocaine, heroin, ecstasy, prescription-only
-                    medicines, steroids, and drug paraphernalia.
-                  </li>
-                  <li>
-                    <strong>Prostitution &amp; Adult Services:</strong> Escorting, prostitution,
-                    sex work, erotic/sensual massages, sexually explicit content, or paid
-                    companionship.
-                  </li>
-                  <li>
-                    <strong>Weapons &amp; Explosives:</strong> Firearms, handguns, rifles,
-                    ammunition, unlicensed weapons, tasers, fireworks, or explosives.
-                  </li>
-                  <li>
-                    <strong>Stolen, Counterfeit &amp; Fraudulent Activity:</strong> Stolen goods,
-                    fake IDs, passports, driver&apos;s licences, forged certificates, pirated
-                    goods, card-skimming devices, pyramid/Ponzi schemes, and protected wildlife
-                    products.
-                  </li>
-                  <li>
-                    <strong>Harassment &amp; Scams:</strong> Fake listings, impersonation of local
-                    businesses, advance-fee fraud, or abusive messages.
-                  </li>
-                </ul>
-              </section>
-
-              <section className="space-y-2">
-                <h3 className="font-display font-bold text-base text-[#181A1B]">
-                  Safe Trading in Postmasburg (8420)
-                </h3>
-                <ul className="list-disc pl-5 space-y-1.5">
-                  <li>Meet buyers or sellers in well-lit, busy public areas during daylight hours.</li>
-                  <li>Inspect items and test electronics before handing over cash or EFT proof.</li>
-                  <li>Use the &ldquo;Report / Flag&rdquo; button on any suspicious listing immediately.</li>
                 </ul>
               </section>
             </>
@@ -228,66 +172,151 @@ export const LegalModal: React.FC<LegalModalProps> = ({
 
           {activeTab === 'privacy' && (
             <>
-              <section className="space-y-2">
-                <h3 className="font-display font-bold text-base text-[#181A1B]">
-                  POPIA Privacy Notice (South Africa)
-                </h3>
-                <p>
-                  8420 Pages respects your privacy in line with the Protection of Personal
-                  Information Act (POPIA) of South Africa.
+              <div className="p-4 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] text-[#1B5E3F] space-y-1.5">
+                <p className="font-semibold flex items-center gap-2">
+                  <Lock size={17} className="shrink-0" />
+                  <span>POPIA Compliance — Protection of Personal Information Act (Act 4 of 2013)</span>
                 </p>
-              </section>
+                <p className="text-xs sm:text-sm text-[#2D3134]">
+                  8420 PAGES protects the privacy of Postmasburg residents and tradespeople in
+                  compliance with South Africa&apos;s POPIA legislation.
+                </p>
+              </div>
 
               <section className="space-y-2">
                 <h3 className="font-display font-bold text-base text-[#181A1B]">
-                  What Information We Collect &amp; Why
+                  1. What Personal Information We Collect &amp; Why
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Account Information:</strong> When you sign in with Google, we store
-                    your display name, email address, and optional cellphone number and neighbourhood
-                    area so you can post listings, request quotes, leave verified reviews, and chat.
+                    <strong>Account &amp; Contact Details:</strong> Full name, business name,
+                    cellphone number (for OTP verification), Google email address, and neighbourhood
+                    area so residents can verify accounts, request quotes, and leave genuine reviews.
                   </li>
                   <li>
-                    <strong>Public Listing Details:</strong> Business profiles, service prices, work
-                    photos, Buy &amp; Sell listings, and approved customer reviews are publicly
-                    visible to Postmasburg visitors so customers can contact you.
+                    <strong>Hashed Identity Records:</strong> When registering a business, your
+                    13-digit South African ID is hashed directly on your device using SHA-256
+                    encryption before it leaves your browser. Plaintext ID numbers are never stored
+                    in our directory database.
                   </li>
                   <li>
-                    <strong>Messages &amp; Requests:</strong> In-app chat messages and service
-                    requests are stored securely and visible only to the two participants and
-                    authorized site administrators for moderation.
-                  </li>
-                  <li>
-                    <strong>No Sale of Personal Data:</strong> We never sell or rent your personal
-                    contact details to third-party marketers or data brokers.
+                    <strong>Security &amp; Fraud Prevention Purpose:</strong> Contact and hashed ID
+                    locks are used strictly for account verification, stopping duplicate profiles, and
+                    keeping banned scam accounts off the platform.
                   </li>
                 </ul>
               </section>
 
               <section className="space-y-2">
                 <h3 className="font-display font-bold text-base text-[#181A1B]">
-                  Your Rights &amp; Contact
+                  2. Retention, Law Enforcement &amp; Third-Party Non-Disclosure
+                </h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    <strong>12-Month Encrypted Fraud Logs:</strong> Security logs, flagged scam
+                    reports, and ban locks are kept encrypted for up to <strong>12 months</strong>{' '}
+                    to prevent repeat fraud in Postmasburg.
+                  </li>
+                  <li>
+                    <strong>Strict Non-Disclosure:</strong> We never sell, rent, or share personal
+                    details with marketers or third-party data brokers. Information is disclosed
+                    only to payment processors (such as PayFast/Yoco when paying R149/month) or to
+                    the <strong>South African Police Service (SAPS) / law enforcement</strong> upon
+                    presentation of an official subpoena or valid criminal <strong>CAS number</strong>.
+                  </li>
+                </ul>
+              </section>
+
+              <section className="space-y-2">
+                <h3 className="font-display font-bold text-base text-[#181A1B]">
+                  3. Your POPIA Access &amp; Deletion Rights
                 </h3>
                 <p>
-                  You can update your name, area, phone number, or delete your Buy &amp; Sell items
-                  at any time from your dashboard. To request removal of your account or listings,
-                  email the site administrator at{' '}
-                  <span className="font-semibold text-[#181A1B]">mypostcodepages@gmail.com</span>.
+                  You can update or correct your profile in your dashboard at any time. To request
+                  copies of your personal data or request permanent POPIA account deletion (subject
+                  to active fraud/ban retention rules), email{' '}
+                  <a
+                    href="mailto:support@8420pages.co.za"
+                    className="font-semibold text-[#1B5E3F] underline"
+                  >
+                    support@8420pages.co.za
+                  </a>
+                  .
                 </p>
+              </section>
+            </>
+          )}
+
+          {activeTab === 'takedown' && (
+            <>
+              <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] space-y-1.5">
+                <p className="font-semibold flex items-center gap-2">
+                  <AlertTriangle size={17} className="shrink-0" />
+                  <span>Notice &amp; Takedown Procedure (ECTA Section 77)</span>
+                </p>
+                <p className="text-xs sm:text-sm">
+                  8420 PAGES removes scam listings, deposit fraudsters, counterfeit goods, and
+                  unlawful services quickly through community reporting and owner review.
+                </p>
+              </div>
+
+              <section className="space-y-2">
+                <h3 className="font-display font-bold text-base text-[#181A1B]">
+                  1. How Postmasburg Residents Can Report Scams or Suspicious Activity
+                </h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    Tap the <strong>&ldquo;Report&rdquo;</strong> button on any business profile or
+                    Buy &amp; Sell listing.
+                  </li>
+                  <li>
+                    Select the issue — such as <strong>Scam / Deposit Fraud</strong>,{' '}
+                    <strong>Fake Info</strong>, <strong>Unresponsive</strong>, or{' '}
+                    <strong>Prohibited Goods</strong> — and briefly describe what happened.
+                  </li>
+                  <li>
+                    You can also submit formal written ECTA takedown notices with supporting
+                    screenshots or SAPS CAS details to{' '}
+                    <a
+                      href="mailto:support@8420pages.co.za"
+                      className="font-semibold text-[#B91C1C] underline"
+                    >
+                      support@8420pages.co.za
+                    </a>
+                    .
+                  </li>
+                </ul>
+              </section>
+
+              <section className="space-y-2">
+                <h3 className="font-display font-bold text-base text-[#181A1B]">
+                  2. Immediate Suspension Pending Investigation
+                </h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    When a listing receives a credible fraud report, our administrator may immediately
+                    suspend public visibility pending verification of trade documents, phone
+                    ownership, or customer resolution.
+                  </li>
+                  <li>
+                    Confirmed fraud, illegal items (drugs, weapons, stolen goods, adult services), or
+                    impersonation results in permanent listing removal, hashed ID/phone blocking,
+                    and cooperation with SAPS upon request.
+                  </li>
+                </ul>
               </section>
             </>
           )}
         </div>
 
-        <div className="px-5 sm:px-6 py-3.5 border-t border-[#E5E3DC] bg-[#FAF9F6] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-5 sm:px-6 py-3.5 border-t border-[#E5E3DC] bg-[#FAF9F6] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-xs text-[#5E6266]">
-            8420 Pages · Built for Postmasburg (8420), Northern Cape
+            8420 PAGES · Postmasburg (8420), Northern Cape · support@8420pages.co.za
           </p>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] px-5 rounded-xl bg-[#181A1B] text-white text-xs sm:text-sm font-semibold cursor-pointer"
+            className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-[#181A1B] text-white text-xs sm:text-sm font-semibold cursor-pointer"
           >
             Close
           </button>

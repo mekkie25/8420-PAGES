@@ -452,75 +452,75 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                     )}
 
                     {req.status === 'customer_confirmed' && !req.reviewId && (
-                      <form
-                        onSubmit={(e) => handleReviewSubmit(e, req.id)}
-                        className="p-4 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] space-y-3"
-                      >
-                        <div className="flex items-center gap-2 text-sm font-semibold text-[#1B5E3F]">
-                          <ShieldCheck size={18} />
-                          <span>Your verified review is unlocked (1 review for this job)</span>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-[#181A1B] mb-1.5">
-                            How many stars would you give?
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            {[1, 2, 3, 4, 5].map((star) => (
-                              <button
-                                key={star}
-                                type="button"
-                                onClick={() =>
-                                  setReviewDrafts((prev) => ({
-                                    ...prev,
-                                    [req.id]: { ...draft, rating: star },
-                                  }))
-                                }
-                                className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-[#D4D0C5] flex items-center justify-center cursor-pointer"
-                                aria-label={`${star} stars`}
-                              >
-                                <Star
-                                  size={22}
-                                  className={
-                                    star <= draft.rating
-                                      ? 'fill-[#D97706] text-[#D97706]'
-                                      : 'text-[#C9C5B9]'
-                                  }
-                                />
-                              </button>
-                            ))}
-                            <span className="ml-2 text-sm font-semibold text-[#181A1B] tabular-nums">
-                              {draft.rating} / 5
-                            </span>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-[#181A1B] mb-1.5">
-                            Share your honest experience with other Postmasburg neighbours
-                          </label>
-                          <textarea
-                            rows={3}
-                            value={draft.comment}
-                            onChange={(e) =>
-                              setReviewDrafts((prev) => ({
-                                ...prev,
-                                [req.id]: { ...draft, comment: e.target.value },
-                              }))
-                            }
-                            placeholder="Was the work neat, on time, and fairly priced?"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#C6DFCD] bg-white text-sm text-[#181A1B]"
-                          />
-                        </div>
-
-                        <button
-                          type="submit"
-                          disabled={busyId === req.id}
-                          className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold cursor-pointer"
+                        <form
+                          onSubmit={(e) => handleReviewSubmit(e, req.id)}
+                          className="p-4 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] space-y-3"
                         >
-                          {busyId === req.id ? 'Saving review...' : 'Post verified review'}
-                        </button>
-                      </form>
+                          <div className="flex items-center gap-2 text-sm font-semibold text-[#1B5E3F]">
+                            <ShieldCheck size={18} />
+                            <span>Your verified review is unlocked</span>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-medium text-[#181A1B] mb-1.5">
+                              How many stars would you give?
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <button
+                                  key={star}
+                                  type="button"
+                                  onClick={() =>
+                                    setReviewDrafts((prev) => ({
+                                      ...prev,
+                                      [req.id]: { ...draft, rating: star },
+                                    }))
+                                  }
+                                  className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-[#D4D0C5] flex items-center justify-center cursor-pointer"
+                                  aria-label={`${star} stars`}
+                                >
+                                  <Star
+                                    size={22}
+                                    className={
+                                      star <= draft.rating
+                                        ? 'fill-[#D97706] text-[#D97706]'
+                                        : 'text-[#C9C5B9]'
+                                    }
+                                  />
+                                </button>
+                              ))}
+                              <span className="ml-2 text-sm font-semibold text-[#181A1B] tabular-nums">
+                                {draft.rating} / 5
+                              </span>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-medium text-[#181A1B] mb-1.5">
+                              Share your honest experience with other Postmasburg neighbours
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={draft.comment}
+                              onChange={(e) =>
+                                setReviewDrafts((prev) => ({
+                                  ...prev,
+                                  [req.id]: { ...draft, comment: e.target.value },
+                                }))
+                              }
+                              placeholder="Was the work neat, on time, and fairly priced?"
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-[#C6DFCD] bg-white text-sm text-[#181A1B]"
+                            />
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={busyId === req.id}
+                            className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+                          >
+                            {busyId === req.id ? 'Saving review...' : 'Post verified review'}
+                          </button>
+                        </form>
                     )}
 
                     {req.reviewId && (

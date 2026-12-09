@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   ArrowLeft,
+  Bookmark,
   ChevronDown,
   ClipboardList,
   Home,
   LogIn,
   LogOut,
+  Menu,
   MessageSquare,
   Plus,
   QrCode,
@@ -34,12 +36,16 @@ import {
   MarketplaceState,
   ProductCondition,
   ProviderProfile,
+  SavedNumberEntry,
+  SavedProfileEntry,
   SearchHistoryEntry,
   SearchResponse,
   SubscriptionBillingPlan,
   TermsConsentRecord,
+  UserSavedLibrary,
 } from './types';
-import { INITIAL_MARKETPLACE_STATE } from './data/seedData';
+import { INITIAL_CATEGORIES, INITIAL_MARKETPLACE_STATE, mergeCategoryLists } from './data/seedData';
+import { getCategoryIcon } from './components/PortfolioVisual';
 import { ADMIN_BOOTSTRAP_EMAIL, auth, FIREBASE_PROJECT_ID, googleProvider } from './firebase';
 import {
   adminAddCategoryInCloud,
@@ -68,10 +74,13 @@ import {
   incrementProviderViewInCloud,
   loadMarketplaceFromCloud,
   loadProviderPriceListFilesInCloud,
+  loadUserSavedLibraryInCloud,
+  readLocalSavedLibrary,
   replyToReviewInCloud,
   replyToSellerReviewInCloud,
   reportReviewInCloud,
   saveUserProfileDetails,
+  saveUserSavedLibraryInCloud,
   seedSampleDirectoryToCloud,
   submitBanAppealInCloud,
   submitVerifiedReviewAtomicInCloud,
@@ -80,6 +89,7 @@ import {
   updateProductStatusInCloud,
   updateProviderInCloud,
   updateRequestStatusInCloud,
+  writeLocalSavedLibrary,
 } from './services/firestoreService';
 import {
   getProviderMinPrice,
@@ -104,6 +114,8 @@ import { LegalModal, LegalTab } from './components/LegalModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ShareAppModal } from './components/ShareAppModal';
 import { WaveLoader } from './components/WaveLoader';
+import { SitePopupAdModal } from './components/SitePopupAdModal';
+import { SavedSection } from './components/SavedSection';
 import { runSmartLocalSearch } from './utils/smartSearch';
 import { checkProhibitedContent } from './utils/contentModeration';
 import {
@@ -117,6 +129,7 @@ type AppView =
   | 'home'
   | 'products'
   | 'product_profile'
+  | 'saved'
   | 'messages'
   | 'profile'
   | 'customer'
@@ -137,6 +150,30 @@ const QUICK_SEARCH_EXAMPLES = [
   'Bakkie service',
   'Tax return help',
 ];
+
+function resolveLegalTabFromLocation(): LegalTab | null {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname.toLowerCase();
+  const param = new URLSearchParams(window.location.search).get('legal')?.toLowerCase();
+  if (path === '/terms' || param === 'terms') return 'terms';
+  if (path === '/privacy' || param === 'privacy') return 'privacy';
+  if (
+    path === '/notice-and-takedown' ||
+    path === '/takedown' ||
+    param === 'takedown'
+  ) {
+    return 'takedown';
+  }
+  return null;
+}
+
+function normalizeSavedPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.startsWith('27') && digits.length >= 11) {
+    return `0${digits.slice(2)}`;
+  }
+  return digits;
+}
 
 const DEFAULT_INTEGRATION_STATUS: IntegrationStatus = {
   payments: { payfastConfigured: false, yocoConfigured: false, activeGateway: 'demo' },
@@ -161,6 +198,14 @@ function addMonthsIsoDate(currentEndsAt: string | undefined, months: number): st
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
+  const [bootProgress, setBootProgress] = useState(14);
+  const [transitionState, setTransitionState] = useState<{
+    active: boolean;
+    progress: number;
+    label: string;
+  }>({ active: false, progress: 0, label: 'Loading 8420 PAGES...' });
+  const transitionTimersRef = useRef<number[]>([]);
+
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [customer, setCustomer] = useState<CustomerAccount>({
     id: 'guest',
@@ -179,6 +224,12 @@ export default function App() {
   const [statusBanner, setStatusBanner] = useState('');
 
   const [view, setView] = useState<AppView>('home');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showPopupAd, setShowPopupAd] = useState(true);
+  const [savedLibrary, setSavedLibrary] = useState<UserSavedLibrary>(() =>
+    readLocalSavedLibrary('guest')
+  );
+
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginModalError, setLoginModalError] = useState('');
   const [postLoginView, setPostLoginView] = useState<AppView | 'sell' | null>(null);
@@ -194,7 +245,7 @@ export default function App() {
   const [activeProductProfileId, setActiveProductProfileId] = useState<string | null>(null);
   const [productSwipeCategory, setProductSwipeCategory] = useState<string>('All');
   const [productOrderIds, setProductOrderIds] = useState<string[]>([]);
-  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(() => resolveLegalTabFromLocation());
   const [showShareModal, setShowShareModal] = useState(false);
   const [activeBan, setActiveBan] = useState<BanRecord | null>(null);
   const [showBanModal, setShowBanModal] = useState(false);
@@ -219,6 +270,7 @@ export default function App() {
   // Search state
   const [searchInput, setSearchInput] = useState('');
   const [searching, setSearching] = useState(false);
+  const [searchProgress, setSearchProgress] = useState(0);
   const [searchError, setSearchError] = useState('');
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
@@ -226,7 +278,6 @@ export default function App() {
   const serviceCatDropdownRef = useRef<HTMLDivElement | null>(null);
   const [ratingFilter, setRatingFilter] = useState<'all' | '4_plus' | 'weekends'>('all');
   const [serviceSort, setServiceSort] = useState<ServiceSortOption>('highest_rated');
-  const [categoryFilterMode, setCategoryFilterMode] = useState<'all' | 'category'>('all');
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([]);
   const [servicesBrowseMode, setServicesBrowseMode] = useState<BrowseMode>(() => {
     try {
@@ -307,6 +358,196 @@ export default function App() {
     []
   );
 
+  // Boot percentage ramp while auth & cloud directory load
+  useEffect(() => {
+    if (authReady) {
+      setBootProgress(100);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setBootProgress((prev) => (prev < 92 ? Math.min(92, prev + 11) : prev));
+    }, 160);
+    return () => window.clearInterval(timer);
+  }, [authReady]);
+
+  // URL route sync for legal pages (/terms, /privacy, /notice-and-takedown)
+  useEffect(() => {
+    const handlePop = () => {
+      setLegalTab(resolveLegalTabFromLocation());
+    };
+    window.addEventListener('popstate', handlePop);
+    return () => window.removeEventListener('popstate', handlePop);
+  }, []);
+
+  const openLegalPage = useCallback((tab: LegalTab) => {
+    setLegalTab(tab);
+    setMobileMenuOpen(false);
+    try {
+      const nextPath =
+        tab === 'terms'
+          ? '/terms'
+          : tab === 'privacy'
+          ? '/privacy'
+          : '/notice-and-takedown';
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+      }
+    } catch {
+      // Ignore history errors
+    }
+  }, []);
+
+  const closeLegalPage = useCallback(() => {
+    setLegalTab(null);
+    try {
+      const p = window.location.pathname.toLowerCase();
+      if (
+        p === '/terms' ||
+        p === '/privacy' ||
+        p === '/notice-and-takedown' ||
+        p === '/takedown'
+      ) {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // Ignore history errors
+    }
+  }, []);
+
+  // Universal blank-screen percentage transition between views / pages
+  const navigateWithLoader = useCallback(
+    (nextView: AppView, label = 'Loading page...', beforeSwitch?: () => void) => {
+      transitionTimersRef.current.forEach((id) => window.clearTimeout(id));
+      transitionTimersRef.current = [];
+      setMobileMenuOpen(false);
+      setTransitionState({ active: true, progress: 22, label });
+
+      const t1 = window.setTimeout(() => {
+        setTransitionState((prev) => ({ ...prev, progress: 64 }));
+        if (beforeSwitch) beforeSwitch();
+        setView(nextView);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 140);
+
+      const t2 = window.setTimeout(() => {
+        setTransitionState((prev) => ({ ...prev, progress: 100 }));
+      }, 260);
+
+      const t3 = window.setTimeout(() => {
+        setTransitionState({ active: false, progress: 0, label: 'Loading 8420 PAGES...' });
+      }, 380);
+
+      transitionTimersRef.current.push(t1, t2, t3);
+    },
+    []
+  );
+
+  // Saved Library helpers (Saved Profiles + Saved Numbers + Previous Engagements)
+  const updateSavedLibrary = useCallback(
+    (updater: (prev: UserSavedLibrary) => UserSavedLibrary) => {
+      const uid = firebaseUser?.uid || 'guest';
+      setSavedLibrary((prev) => {
+        const next: UserSavedLibrary = {
+          ...updater(prev),
+          updatedAt: new Date().toISOString(),
+        };
+        writeLocalSavedLibrary(uid, next);
+        if (firebaseUser?.uid) {
+          saveUserSavedLibraryInCloud(firebaseUser.uid, next).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [firebaseUser]
+  );
+
+  const isProfileSaved = useCallback(
+    (targetType: 'provider' | 'product', targetId: string) =>
+      savedLibrary.savedProfiles.some(
+        (p) => p.targetType === targetType && p.targetId === targetId
+      ),
+    [savedLibrary.savedProfiles]
+  );
+
+  const isNumberSaved = useCallback(
+    (phone?: string) => {
+      if (!phone) return false;
+      const norm = normalizeSavedPhone(phone);
+      if (!norm) return false;
+      return savedLibrary.savedNumbers.some((n) => normalizeSavedPhone(n.phone) === norm);
+    },
+    [savedLibrary.savedNumbers]
+  );
+
+  const handleToggleSaveProfile = useCallback(
+    (entry: Omit<SavedProfileEntry, 'savedAt'>) => {
+      const exists = savedLibrary.savedProfiles.some(
+        (p) => p.targetType === entry.targetType && p.targetId === entry.targetId
+      );
+      updateSavedLibrary((prev) => ({
+        ...prev,
+        savedProfiles: exists
+          ? prev.savedProfiles.filter(
+              (p) => !(p.targetType === entry.targetType && p.targetId === entry.targetId)
+            )
+          : [
+              { ...entry, savedAt: new Date().toISOString() },
+              ...prev.savedProfiles,
+            ],
+      }));
+      setStatusBanner(
+        exists
+          ? `Removed "${entry.title}" from Saved.`
+          : `Saved "${entry.title}" to your Saved section.`
+      );
+    },
+    [savedLibrary.savedProfiles, updateSavedLibrary]
+  );
+
+  const handleSaveNumber = useCallback(
+    (payload: { label: string; phone: string; note?: string; providerId?: string }) => {
+      const cleanPhone = payload.phone.trim();
+      if (!cleanPhone) return;
+      const norm = normalizeSavedPhone(cleanPhone);
+      updateSavedLibrary((prev) => {
+        const existingIdx = prev.savedNumbers.findIndex(
+          (n) => normalizeSavedPhone(n.phone) === norm
+        );
+        if (existingIdx >= 0) {
+          const next = [...prev.savedNumbers];
+          next[existingIdx] = {
+            ...next[existingIdx],
+            label: payload.label.trim() || next[existingIdx].label,
+            note: payload.note || next[existingIdx].note,
+            providerId: payload.providerId || next[existingIdx].providerId,
+          };
+          return { ...prev, savedNumbers: next };
+        }
+        const newEntry: SavedNumberEntry = {
+          id: `num-${Date.now()}`,
+          label: payload.label.trim() || 'Local Contact',
+          phone: cleanPhone,
+          note: payload.note,
+          providerId: payload.providerId,
+          savedAt: new Date().toISOString(),
+        };
+        return { ...prev, savedNumbers: [newEntry, ...prev.savedNumbers] };
+      });
+      setStatusBanner(`Saved contact number for ${payload.label} to Saved Numbers.`);
+    },
+    [updateSavedLibrary]
+  );
+
+  const handleRemoveSavedNumber = useCallback(
+    (id: string) => {
+      updateSavedLibrary((prev) => ({
+        ...prev,
+        savedNumbers: prev.savedNumbers.filter((n) => n.id !== id),
+      }));
+    },
+    [updateSavedLibrary]
+  );
+
   // Subscribe to Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -333,6 +574,9 @@ export default function App() {
               area: 'Postmasburg Town Centre',
             });
           }
+          loadUserSavedLibraryInCloud(user.uid)
+            .then((lib) => setSavedLibrary(lib))
+            .catch(() => {});
           const adminFlag =
             Boolean(user.emailVerified) &&
             user.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
@@ -355,6 +599,7 @@ export default function App() {
             phone: '',
             area: 'Postmasburg Town Centre',
           });
+          setSavedLibrary(readLocalSavedLibrary('guest'));
           setActiveBan(null);
           await refreshCloud(undefined, false);
         }
@@ -632,16 +877,17 @@ export default function App() {
       setPostLoginView(null);
       setShowLoginModal(false);
       if (pendingAction === 'sell' && targetView !== 'admin') {
-        setView('products');
-        setEditingProduct(null);
-        setShowSellModal(true);
+        navigateWithLoader('products', 'Opening Buy & Sell...', () => {
+          setEditingProduct(null);
+          setShowSellModal(true);
+        });
         return;
       }
       const nextView: AppView =
         pendingAction && pendingAction !== 'sell' && targetView !== 'admin'
           ? pendingAction
           : targetView;
-      setView(nextView);
+      navigateWithLoader(nextView, 'Opening your portal...');
     } catch (err) {
       const msg = err instanceof Error ? err.message : formatSignInError(err);
       setLoginModalError(msg);
@@ -655,8 +901,7 @@ export default function App() {
         setShowBanModal(true);
         return;
       }
-      setView('onboarding');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      navigateWithLoader('onboarding', 'Opening business registration...');
       return;
     }
     setLoginModalError('');
@@ -803,6 +1048,16 @@ export default function App() {
     return state.providers.filter((p) => isProviderLive(p));
   }, [state.providers]);
 
+  const allServiceCategories = useMemo(
+    () =>
+      mergeCategoryLists(
+        INITIAL_CATEGORIES,
+        state.categories,
+        liveProviders.map((p) => p.category)
+      ),
+    [state.categories, liveProviders]
+  );
+
   const browsableProviders = useMemo(() => {
     const filtered = liveProviders.filter((p) => {
       if (selectedCategories.length > 0 && !selectedCategories.includes(p.category)) return false;
@@ -825,7 +1080,11 @@ export default function App() {
       .map((p) => {
         const stats = getProviderRatingStats(p.id, state.reviews);
         const minPrice = getProviderMinPrice(p);
-        return { provider: p, ...stats, minPrice };
+        return {
+          provider: p,
+          ...stats,
+          minPrice,
+        };
       })
       .filter((entry) => {
         if (ratingFilter === '4_plus') {
@@ -943,6 +1202,10 @@ export default function App() {
     }
 
     setSearching(true);
+    setSearchProgress(20);
+    const searchTicker = window.setInterval(() => {
+      setSearchProgress((prev) => (prev < 90 ? Math.min(90, prev + 14) : prev));
+    }, 150);
     try {
       let typed: SearchResponse;
       try {
@@ -962,7 +1225,6 @@ export default function App() {
         }
         typed = data as SearchResponse;
       } catch {
-        // Guaranteed deterministic client-side fallback (zero external API keys)
         typed = runSmartLocalSearch({
           query: trimmed,
           providers: state.providers,
@@ -971,6 +1233,7 @@ export default function App() {
         });
       }
 
+      setSearchProgress(100);
       setSearchResult(typed);
       setTownRequestCategory(typed.suggestedCategory || state.categories[0] || 'Plumbing');
       setTownRequestDetails(trimmed);
@@ -986,6 +1249,7 @@ export default function App() {
     } catch (err) {
       setSearchError(err instanceof Error ? err.message : 'Smart search failed.');
     } finally {
+      window.clearInterval(searchTicker);
       setSearching(false);
     }
   };
@@ -995,10 +1259,15 @@ export default function App() {
   };
 
   const handleOpenFullProfile = async (providerId: string) => {
-    setQuickViewItem(null);
-    setActiveProfileProviderId(providerId);
-    setView('profile');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const prov = state.providers.find((p) => p.id === providerId);
+    navigateWithLoader(
+      'profile',
+      `Opening ${prov?.businessName || 'business profile'}...`,
+      () => {
+        setQuickViewItem(null);
+        setActiveProfileProviderId(providerId);
+      }
+    );
     if (firebaseUser && cloudSeeded) {
       await incrementProviderViewInCloud(providerId);
       setState((prev) => ({
@@ -1231,6 +1500,7 @@ export default function App() {
     allowCall?: boolean;
     allowWhatsApp?: boolean;
     allowEmail?: boolean;
+    contactInstructions?: string;
   }) => {
     let activeUser = firebaseUser;
     if (!activeUser) {
@@ -1317,10 +1587,10 @@ export default function App() {
   };
 
   const handleOpenProductProfile = (product: MarketplaceProduct) => {
-    setSelectedProduct(null);
-    setActiveProductProfileId(product.id);
-    setView('product_profile');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateWithLoader('product_profile', `Loading ${product.title}...`, () => {
+      setSelectedProduct(null);
+      setActiveProductProfileId(product.id);
+    });
   };
 
   const handleNavigateProduct = (nextProduct: MarketplaceProduct) => {
@@ -1445,11 +1715,24 @@ export default function App() {
   const isOwnerPortal = view === 'admin';
 
   if (!authReady) {
-    return <WaveLoader fullScreen label="Loading 8420 Pages directory..." />;
+    return (
+      <WaveLoader
+        fullScreen
+        progress={bootProgress}
+        label="Loading 8420 PAGES directory..."
+      />
+    );
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F9F9F7] text-[#181A1B] pb-16 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-[#F9F9F7] text-[#181A1B] pb-16 md:pb-0 overflow-x-hidden">
+      {transitionState.active && (
+        <WaveLoader
+          fullScreen
+          progress={transitionState.progress}
+          label={transitionState.label}
+        />
+      )}
       {/* SEPARATE PORTAL TOP HEADERS */}
       {isOwnerPortal ? (
         <header className="bg-[#181A1B] text-white border-b border-[#2D3134]">
@@ -1546,20 +1829,31 @@ export default function App() {
         </header>
       ) : (
         <header className="bg-white border-b border-[#E5E3DC]">
-          <div className="max-w-6xl mx-auto px-3 md:px-6 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-6">
-            <button
-              type="button"
-              onClick={() => setView('home')}
-              className="font-display text-lg md:text-xl font-bold tracking-tight text-[#181A1B] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              8420 Pages
-            </button>
-
-            <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium text-[#5E6266]">
+          <div className="w-full max-w-6xl mx-auto px-4 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={() => setView('home')}
-                className={`min-h-[40px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                className="md:hidden min-h-[44px] min-w-[44px] rounded-xl border border-[#E5E3DC] bg-white flex items-center justify-center text-[#181A1B] cursor-pointer shrink-0"
+                aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+                aria-expanded={mobileMenuOpen}
+              >
+                {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
+                className="font-display text-lg md:text-xl font-bold tracking-tight text-[#181A1B] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                8420 PAGES
+              </button>
+            </div>
+
+            <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium text-[#5E6266]">
+              <button
+                type="button"
+                onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
+                className={`min-h-[44px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   view === 'home' || view === 'profile'
                     ? 'text-[#1B5E3F] underline underline-offset-8'
                     : ''
@@ -1569,8 +1863,8 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setView('products')}
-                className={`min-h-[40px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                onClick={() => navigateWithLoader('products', 'Opening Buy & Sell...')}
+                className={`min-h-[44px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   view === 'products' || view === 'product_profile'
                     ? 'text-[#1B5E3F] underline underline-offset-8'
                     : ''
@@ -1580,8 +1874,23 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setView('messages')}
-                className={`min-h-[40px] hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
+                onClick={() => navigateWithLoader('saved', 'Opening your Saved items...')}
+                className={`min-h-[44px] hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
+                  view === 'saved' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
+                }`}
+              >
+                <Bookmark size={14} />
+                <span>Saved</span>
+                {(savedLibrary.savedProfiles.length > 0 || savedLibrary.savedNumbers.length > 0) && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#EEF5F0] text-[#1B5E3F] text-[10px] font-bold leading-none tabular-nums">
+                    {savedLibrary.savedProfiles.length + savedLibrary.savedNumbers.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateWithLoader('messages', 'Opening Messages...')}
+                className={`min-h-[44px] hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
                   view === 'messages' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
                 }`}
               >
@@ -1594,8 +1903,8 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setView('customer')}
-                className={`min-h-[40px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                onClick={() => navigateWithLoader('customer', 'Opening My Bookings...')}
+                className={`min-h-[44px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   view === 'customer' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
                 }`}
               >
@@ -1603,16 +1912,16 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setView('provider')}
-                className="min-h-[40px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => navigateWithLoader('provider', 'Opening Business Portal...')}
+                className="min-h-[44px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Business Portal
               </button>
               {isAdmin && (
                 <button
                   type="button"
-                  onClick={() => setView('admin')}
-                  className="min-h-[40px] inline-flex items-center text-[#1B5E3F] font-semibold hover:text-[#154A31] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() => navigateWithLoader('admin', 'Opening Owner Admin...')}
+                  className="min-h-[44px] inline-flex items-center text-[#1B5E3F] font-semibold hover:text-[#154A31] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Owner Admin
                 </button>
@@ -1624,10 +1933,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowShareModal(true)}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] md:min-h-[40px] px-2.5 md:px-3 py-1.5 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2.5 md:px-3 py-1.5 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 title="Share link, download printable QR poster, or save to home screen"
               >
-                <QrCode className="w-3.5 h-3.5 md:w-[15px] md:h-[15px] text-[#1B5E3F]" />
+                <QrCode className="w-4 h-4 text-[#1B5E3F]" />
                 <span className="hidden sm:inline">Share / QR</span>
               </button>
               {firebaseUser ? (
@@ -1635,14 +1944,14 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleAddMyServicesClick}
-                    className="hidden lg:inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="hidden lg:inline-flex items-center justify-center min-h-[44px] px-3.5 py-1.5 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     List Your Business
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowLoginModal(true)}
-                    className="inline-flex items-center justify-center min-h-[38px] md:min-h-[40px] px-2.5 md:px-3.5 py-1.5 rounded-lg md:rounded-xl bg-[#181A1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center min-h-[44px] px-3 md:px-3.5 py-1.5 rounded-lg md:rounded-xl bg-[#181A1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {customer.name.split(' ')[0]} · Portals
                   </button>
@@ -1652,26 +1961,105 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleAddMyServicesClick}
-                    className="hidden lg:inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="hidden lg:inline-flex items-center justify-center min-h-[44px] px-3.5 py-1.5 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     List Your Business
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowLoginModal(true)}
-                    className="min-h-[38px] md:min-h-[40px] px-3 md:px-4 py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[44px] px-3 md:px-4 py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <LogIn className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                    <LogIn className="w-4 h-4" />
                     <span>Sign In</span>
                   </button>
                 </>
               )}
             </div>
           </div>
+
+          {/* Clean Mobile Navigation Drawer */}
+          {mobileMenuOpen && (
+            <div className="md:hidden border-t border-[#E5E3DC] bg-white px-4 py-3 space-y-2">
+              <div className="grid grid-cols-1 gap-1.5 text-sm font-semibold">
+                <button
+                  type="button"
+                  onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                >
+                  <span>Services Directory</span>
+                  <Home size={16} className="text-[#1B5E3F]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateWithLoader('products', 'Opening Buy & Sell...')}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                >
+                  <span>Buy &amp; Sell</span>
+                  <ShoppingBag size={16} className="text-[#1B5E3F]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateWithLoader('saved', 'Opening Saved items...')}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                >
+                  <span>Saved Profiles &amp; Numbers</span>
+                  <Bookmark size={16} className="text-[#1B5E3F]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateWithLoader('messages', 'Opening Messages...')}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                >
+                  <span>
+                    Messages {unreadMessagesCount > 0 ? `(${unreadMessagesCount})` : ''}
+                  </span>
+                  <MessageSquare size={16} className="text-[#1B5E3F]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateWithLoader('customer', 'Opening My Bookings...')}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                >
+                  <span>My Bookings</span>
+                  <ClipboardList size={16} className="text-[#1B5E3F]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateWithLoader('provider', 'Opening Business Portal...')}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                >
+                  <span>Business Portal</span>
+                  <Store size={16} className="text-[#1B5E3F]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleAddMyServicesClick();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#1B5E3F] text-white cursor-pointer"
+                >
+                  <span>List Your Business</span>
+                  <Plus size={16} />
+                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => navigateWithLoader('admin', 'Opening Owner Admin...')}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#181A1B] text-white cursor-pointer"
+                  >
+                    <span>Owner Admin</span>
+                    <Shield size={16} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </header>
       )}
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3 md:px-6 py-3 md:py-8 space-y-4 md:space-y-6">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 py-6 space-y-5 md:space-y-6">
         {/* Account & Cloud Status Toolbar (shown when signed in or inside private portals) */}
         {authReady && (firebaseUser || isBusinessPortal || isOwnerPortal) && (
           <div className="bg-white rounded-2xl border border-[#E5E3DC] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1765,7 +2153,7 @@ export default function App() {
 
         {/* HOME VIEW (SERVICES SECTION) */}
         {view === 'home' && (
-          <div className="space-y-4 md:space-y-10">
+          <div className="space-y-4 md:space-y-7">
             <section className="rounded-2xl md:rounded-3xl overflow-hidden border border-[#E5E3DC] bg-[#0B2239] relative shadow-sm">
               <img
                 src="/assets/aistudio/Postmasburg_Sunset_Welcome_Banner__1__cabd057a.png"
@@ -1773,52 +2161,50 @@ export default function App() {
                 className="absolute inset-0 w-full h-full object-cover object-[78%_center] md:object-[82%_center]"
               />
               <div
-                className="absolute inset-0 bg-gradient-to-r from-[#071B30]/90 via-[#071B30]/62 md:via-[#071B30]/45 to-[#071B30]/20 md:to-transparent"
+                className="absolute inset-0 bg-gradient-to-r from-[#071B30]/92 via-[#071B30]/65 to-[#071B30]/25"
                 aria-hidden="true"
               />
 
-              <div className="relative z-10 p-3.5 sm:p-5 md:px-8 md:py-7 space-y-2.5 md:space-y-3.5">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-[11px] sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
-                    Postmasburg (8420) Directory
+              <div className="relative z-10 p-4 sm:p-6 md:px-8 md:py-7 space-y-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <p className="text-xs sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
+                    Postmasburg (8420) Trade Directory · Northern Cape
                   </p>
                   <button
                     type="button"
                     onClick={handleAddMyServicesClick}
-                    className="min-h-[32px] md:min-h-[38px] px-2.5 md:px-3.5 py-1 md:py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-[11px] md:text-xs inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
+                    className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
                   >
-                    <Plus className="w-3.5 h-3.5 md:w-[15px] md:h-[15px]" />
+                    <Plus className="w-4 h-4" />
                     <span>Add My Services</span>
                   </button>
                 </div>
 
-                <div className="w-full md:max-w-[60%] lg:max-w-[57%] space-y-2.5 md:space-y-3.5">
-                  <div className="space-y-1">
-                    <h1 className="font-display text-xl sm:text-3xl md:text-[2.15rem] font-bold text-white leading-[1.13] [text-wrap:balance] drop-shadow-sm">
-                      Find local help fast
-                    </h1>
-                    <p className="hidden sm:block text-xs md:text-sm text-white/90 leading-snug max-w-xl drop-shadow-xs">
-                      Type what you need to match with trusted local plumbers, bakers, mechanics,
-                      electricians, and tutors.
-                    </p>
-                  </div>
+                <div className="w-full md:max-w-[65%] space-y-2.5">
+                  <h1 className="font-display text-xl sm:text-3xl md:text-[2.15rem] font-bold text-white leading-[1.13] [text-wrap:balance] drop-shadow-sm">
+                    Find trusted local help in Postmasburg
+                  </h1>
+                  <p className="text-xs sm:text-sm text-white/90 leading-snug max-w-xl drop-shadow-xs">
+                    Describe what you need in plain words — we check local services, price lists,
+                    and verified customer reviews.
+                  </p>
 
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
                       runSearch(searchInput);
                     }}
-                    className="bg-white/95 backdrop-blur-xs rounded-xl md:rounded-2xl p-1 md:p-1.5 flex flex-row items-center gap-1 md:gap-1.5 shadow-xl border border-white/40"
+                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1"
                   >
-                    <div className="flex-1 flex items-center gap-2 px-2.5 md:px-3 min-w-0">
-                      <Search className="w-4 h-4 md:w-[18px] md:h-[18px] text-[#5E6266] shrink-0" />
+                    <div className="flex-1 flex items-center gap-2 px-3 rounded-xl bg-white border border-white/30 shadow-sm min-w-0">
+                      <Search className="w-4 h-4 text-[#5E6266] shrink-0" />
                       <input
                         type="text"
                         value={searchInput}
                         onChange={(e) => setSearchInput(e.target.value)}
-                        placeholder="e.g. leaking geyser, birthday cake, mechanic"
-                        aria-label="Describe what service you need"
-                        className="w-full min-h-[36px] md:min-h-[42px] text-xs sm:text-sm md:text-base text-[#181A1B] placeholder:text-[#6E7378] focus:outline-none bg-transparent min-w-0"
+                        placeholder="e.g. my geyser is leaking, birthday cake, electrician..."
+                        aria-label="Search local services"
+                        className="w-full min-h-[44px] text-sm text-[#181A1B] placeholder:text-[#6E7378] focus:outline-none bg-transparent min-w-0"
                       />
                       {searchInput && (
                         <button
@@ -1828,7 +2214,7 @@ export default function App() {
                             setSearchResult(null);
                             setSearchError('');
                           }}
-                          className="min-h-[30px] min-w-[30px] md:min-h-[34px] md:min-w-[34px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
+                          className="min-h-[34px] min-w-[34px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
                           aria-label="Clear search"
                         >
                           <X className="w-4 h-4" />
@@ -1838,39 +2224,35 @@ export default function App() {
                     <button
                       type="submit"
                       disabled={searching}
-                      className="min-h-[36px] md:min-h-[42px] px-3 md:px-5 py-1.5 md:py-2 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm md:text-base inline-flex items-center justify-center gap-1.5 md:gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="w-full sm:w-auto min-h-[44px] px-5 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
                     >
-                      <Sparkles className="w-3.5 h-3.5 md:w-[17px] md:h-[17px]" />
-                      <span className="hidden sm:inline">{searching ? 'Searching...' : 'Find Help'}</span>
-                      <span className="sm:hidden">{searching ? '...' : 'Find'}</span>
+                      <Sparkles className="w-4 h-4" />
+                      <span>{searching ? `Searching (${searchProgress}%)...` : 'Find Help'}</span>
                     </button>
                   </form>
 
-                  <div className="space-y-1 md:space-y-1.5">
-                    <p className="hidden sm:block text-xs font-medium text-white/85 drop-shadow-xs">
-                      Try a common search:
-                    </p>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {QUICK_SEARCH_EXAMPLES.map((example) => (
-                        <button
-                          key={example}
-                          type="button"
-                          onClick={() => runSearch(example)}
-                          className="min-h-[28px] md:min-h-[32px] px-2.5 py-1 rounded-lg bg-[#071B30]/55 hover:bg-[#1B5E3F] text-white text-[11px] md:text-xs font-medium border border-white/25 backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer"
-                        >
-                          {example}
-                        </button>
-                      ))}
-                    </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {QUICK_SEARCH_EXAMPLES.map((example) => (
+                      <button
+                        key={example}
+                        type="button"
+                        onClick={() => runSearch(example)}
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#071B30]/60 hover:bg-[#1B5E3F] text-white text-xs font-medium border border-white/25 backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        {example}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
             </section>
 
             {searching && (
-              <div className="bg-white rounded-2xl border border-[#E5E3DC] p-3">
-                <WaveLoader size="sm" label="Searching 8420 directory..." />
-              </div>
+              <WaveLoader
+                fullScreen
+                progress={searchProgress}
+                label="Searching 8420 PAGES directory..."
+              />
             )}
 
             {searchError && (
@@ -1990,6 +2372,16 @@ export default function App() {
                         reviewCount={m.reviewCount}
                         matchReason={m.reason}
                         isRecommended={idx === 0 && m.relevanceTier >= 2}
+                        isSaved={isProfileSaved('provider', m.provider.id)}
+                        onToggleSave={(p) =>
+                          handleToggleSaveProfile({
+                            targetType: 'provider',
+                            targetId: p.id,
+                            title: p.businessName,
+                            subtitle: `${p.category} · ${p.ownerName}`,
+                            phone: p.phone,
+                          })
+                        }
                         onSelect={(p) => handleOpenQuickView(p.id, m.reason)}
                       />
                     ))}
@@ -1998,15 +2390,15 @@ export default function App() {
               </section>
             )}
 
-            <section ref={servicesSectionRef} className="space-y-3 md:space-y-5 scroll-mt-4">
-              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-2 md:gap-3">
+            <section ref={servicesSectionRef} className="space-y-4 md:space-y-5 scroll-mt-4">
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-2 md:gap-3">
                 <div>
                   <h2 className="font-display text-lg sm:text-xl md:text-2xl font-bold text-[#181A1B]">
-                    Browse trusted Postmasburg businesses
+                    Postmasburg Trades &amp; Local Businesses
                   </h2>
-                  <p className="hidden sm:block text-sm text-[#5E6266] mt-0.5">
-                    Only 100% complete, phone-verified, admin-approved businesses with active
-                    listings appear here.
+                  <p className="text-xs sm:text-sm text-[#5E6266] mt-0.5">
+                    Browse approved local businesses, price lists, and verified customer reviews in
+                    8420.
                   </p>
                 </div>
                 <div className="flex items-center justify-between sm:justify-start gap-2 md:gap-3">
@@ -2029,104 +2421,96 @@ export default function App() {
 
               {/* CLEAN DROPDOWN FILTER & SORT BAR */}
               <div className="bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] p-3 md:p-4">
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-end gap-2.5 md:gap-3">
-                  <div className="lg:min-w-[140px]">
-                    <label
-                      htmlFor="service-scope-select"
-                      className="block text-[11px] font-semibold text-[#5E6266] mb-1"
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-end gap-2.5 md:gap-3">
+                  <div className="relative lg:min-w-[230px]" ref={serviceCatDropdownRef}>
+                    <span className="block text-[11px] font-semibold text-[#5E6266] mb-1">
+                      Category
+                    </span>
+                    <button
+                      type="button"
+                      id="service-cat-select"
+                      onClick={() => setServiceCatMenuOpen((prev) => !prev)}
+                      className={`w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border text-xs md:text-sm font-medium text-[#181A1B] flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        selectedCategories.length > 0
+                          ? 'border-[#1B5E3F] bg-[#EEF5F0]/50'
+                          : 'border-[#D4D0C5] bg-white hover:border-[#1B5E3F]'
+                      }`}
                     >
-                      Show
-                    </label>
-                    <select
-                      id="service-scope-select"
-                      value={categoryFilterMode}
-                      onChange={(e) => {
-                        const mode = e.target.value as 'all' | 'category';
-                        setCategoryFilterMode(mode);
-                        if (mode === 'all') {
-                          setSelectedCategories([]);
-                          setServiceCatMenuOpen(false);
-                        } else {
-                          setServiceCatMenuOpen(true);
-                        }
-                      }}
-                      className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
-                    >
-                      <option value="all">All ({liveProviders.length})</option>
-                      <option value="category">Categories</option>
-                    </select>
-                  </div>
-
-                  {categoryFilterMode === 'category' && (
-                    <div className="relative col-span-1 lg:min-w-[220px]" ref={serviceCatDropdownRef}>
-                      <span className="block text-[11px] font-semibold text-[#1B5E3F] mb-1">
-                        Choose categories
+                      <span className="truncate">
+                        {selectedCategories.length === 0
+                          ? `All categories (${liveProviders.length})`
+                          : selectedCategories.length === 1
+                          ? selectedCategories[0]
+                          : `${selectedCategories.length} categories`}
                       </span>
-                      <button
-                        type="button"
-                        id="service-cat-select"
-                        onClick={() => setServiceCatMenuOpen((prev) => !prev)}
-                        className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#1B5E3F] bg-[#EEF5F0]/40 text-xs md:text-sm font-medium text-[#181A1B] flex items-center justify-between gap-2 cursor-pointer"
-                      >
-                        <span className="truncate">
-                          {selectedCategories.length === 0
-                            ? 'All categories'
-                            : selectedCategories.length === 1
-                            ? selectedCategories[0]
-                            : `${selectedCategories.length} categories`}
-                        </span>
-                        <ChevronDown size={15} className="shrink-0 text-[#1B5E3F]" />
-                      </button>
+                      <ChevronDown size={15} className="shrink-0 text-[#1B5E3F]" />
+                    </button>
 
-                      {serviceCatMenuOpen && (
-                        <div className="absolute left-0 right-0 sm:right-auto sm:w-72 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-2 space-y-1 max-h-64 overflow-y-auto">
-                          <div className="flex items-center justify-between px-2 py-1 border-b border-[#F0EEE8] text-[11px]">
-                            <span className="font-semibold text-[#5E6266]">
-                              Select 1 or more
-                            </span>
-                            {selectedCategories.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setSelectedCategories([])}
-                                className="font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
-                              >
-                                Clear all
-                              </button>
-                            )}
-                          </div>
-                          {state.categories.map((cat) => {
-                            const count = liveProviders.filter((p) => p.category === cat).length;
-                            const checked = selectedCategories.includes(cat);
-                            return (
-                              <label
-                                key={cat}
-                                className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F6] text-xs cursor-pointer"
-                              >
-                                <span className="flex items-center gap-2 text-[#181A1B] min-w-0">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() =>
-                                      setSelectedCategories((prev) =>
-                                        prev.includes(cat)
-                                          ? prev.filter((c) => c !== cat)
-                                          : [...prev, cat]
-                                      )
-                                    }
-                                    className="accent-[#1B5E3F] w-4 h-4 shrink-0"
-                                  />
-                                  <span className="truncate">{cat}</span>
-                                </span>
-                                <span className="text-[#5E6266] tabular-nums shrink-0">
-                                  {count}
-                                </span>
-                              </label>
-                            );
-                          })}
+                    {serviceCatMenuOpen && (
+                      <div className="absolute left-0 right-0 sm:right-auto sm:w-80 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-2 space-y-1 max-h-72 overflow-y-auto">
+                        <div className="flex items-center justify-between px-2 py-1 border-b border-[#F0EEE8] text-[11px]">
+                          <span className="font-semibold text-[#5E6266]">
+                            All service categories ({allServiceCategories.length})
+                          </span>
+                          {selectedCategories.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCategories([])}
+                              className="font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+                            >
+                              Clear all
+                            </button>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategories([]);
+                            setServiceCatMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
+                            selectedCategories.length === 0
+                              ? 'bg-[#EEF5F0] text-[#1B5E3F] font-semibold'
+                              : 'hover:bg-[#FAF9F6] text-[#181A1B]'
+                          }`}
+                        >
+                          <span>All categories</span>
+                          <span className="tabular-nums">{liveProviders.length}</span>
+                        </button>
+                        {allServiceCategories.map((cat) => {
+                          const count = liveProviders.filter((p) => p.category === cat).length;
+                          const checked = selectedCategories.includes(cat);
+                          const CatIcon = getCategoryIcon(cat);
+                          return (
+                            <label
+                              key={cat}
+                              className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F6] text-xs cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2 text-[#181A1B] min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedCategories((prev) =>
+                                      prev.includes(cat)
+                                        ? prev.filter((c) => c !== cat)
+                                        : [...prev, cat]
+                                    )
+                                  }
+                                  className="accent-[#1B5E3F] w-4 h-4 shrink-0"
+                                />
+                                <CatIcon className="w-3.5 h-3.5 text-[#1B5E3F] shrink-0" />
+                                <span className="truncate">{cat}</span>
+                              </span>
+                              <span className="text-[#5E6266] tabular-nums shrink-0">
+                                {count}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
 
                   <div className="lg:min-w-[165px]">
                     <label
@@ -2170,21 +2554,19 @@ export default function App() {
                     </select>
                   </div>
 
-                  {(categoryFilterMode !== 'all' ||
-                    selectedCategories.length > 0 ||
+                  {(selectedCategories.length > 0 ||
                     ratingFilter !== 'all' ||
                     serviceSort !== 'highest_rated') && (
-                    <div className="col-span-2 sm:col-span-1 flex items-end">
+                    <div className="flex items-end">
                       <button
                         type="button"
                         onClick={() => {
-                          setCategoryFilterMode('all');
                           setSelectedCategories([]);
                           setServiceCatMenuOpen(false);
                           setRatingFilter('all');
                           setServiceSort('highest_rated');
                         }}
-                        className="w-full sm:w-auto min-h-[38px] md:min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
+                        className="w-full sm:w-auto min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
                       >
                         Reset
                       </button>
@@ -2199,30 +2581,39 @@ export default function App() {
                     No listed businesses match those filters yet
                   </p>
                   <p className="text-xs md:text-sm text-[#5E6266] max-w-md mx-auto">
-                    Try resetting your category or rating filter, or search above to notify
+                    Try resetting your trade category or rating filter, or search above to notify
                     local providers.
                   </p>
                   <button
                     type="button"
                     onClick={() => {
-                      setCategoryFilterMode('all');
                       setSelectedCategories([]);
                       setServiceCatMenuOpen(false);
                       setRatingFilter('all');
                     }}
-                    className="min-h-[38px] md:min-h-[42px] px-4 md:px-5 py-2 rounded-xl bg-[#181A1B] text-white text-xs md:text-sm font-semibold cursor-pointer"
+                    className="w-full md:w-auto min-h-[44px] px-5 py-2 rounded-xl bg-[#181A1B] text-white text-xs md:text-sm font-semibold cursor-pointer"
                   >
                     Show all live businesses
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 md:gap-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
                   {visibleServices.map(({ provider, avgRating, reviewCount }) => (
                     <ProviderCard
                       key={provider.id}
                       provider={provider}
                       avgRating={avgRating}
                       reviewCount={reviewCount}
+                      isSaved={isProfileSaved('provider', provider.id)}
+                      onToggleSave={(p) =>
+                        handleToggleSaveProfile({
+                          targetType: 'provider',
+                          targetId: p.id,
+                          title: p.businessName,
+                          subtitle: `${p.category} · ${p.ownerName}`,
+                          phone: p.phone,
+                        })
+                      }
                       onSelect={(p) => handleOpenQuickView(p.id)}
                     />
                   ))}
@@ -2240,7 +2631,7 @@ export default function App() {
             </section>
 
             {/* INVITING LOCAL BUSINESS OWNER CALLOUT */}
-            <section className="rounded-2xl md:rounded-3xl bg-[#14281D] text-white p-5 md:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-[#214230]">
+            <section className="rounded-2xl md:rounded-3xl bg-[#14281D] text-white p-5 md:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4 border border-[#214230]">
               <div className="space-y-1 max-w-xl">
                 <p className="text-xs font-semibold text-[#A7D7BA]">
                   For Postmasburg Trades &amp; Small Businesses
@@ -2249,14 +2640,14 @@ export default function App() {
                   Own a local skill or business in 8420?
                 </h3>
                 <p className="text-xs md:text-sm text-[#D7E6DD] leading-relaxed">
-                  Show off your work photos, display transparent service prices, and build verified
-                  word-of-mouth reviews from real Postmasburg jobs.
+                  Create your business profile, showcase prices and photos, and appear in
+                  Postmasburg searches for R{state.subscriptionMonthlyPriceZar}/month.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleAddMyServicesClick}
-                className="min-h-[42px] md:min-h-[46px] px-5 py-2.5 rounded-xl bg-white hover:bg-[#EEF5F0] text-[#14281D] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+                className="w-full md:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-white hover:bg-[#EEF5F0] text-[#14281D] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>List Your Business</span>
@@ -2271,10 +2662,69 @@ export default function App() {
             products={state.products}
             sellerReviews={state.sellerReviews}
             currentUserUid={firebaseUser?.uid || null}
+            savedProductIds={
+              new Set(
+                savedLibrary.savedProfiles
+                  .filter((s) => s.targetType === 'product')
+                  .map((s) => s.targetId)
+              )
+            }
+            onToggleSaveProduct={(prod) =>
+              handleToggleSaveProfile({
+                targetType: 'product',
+                targetId: prod.id,
+                title: prod.title,
+                subtitle: `Buy & Sell · ${prod.category} · R${prod.priceZar}`,
+                phone: prod.sellerPhone,
+              })
+            }
             onOpenSellModal={handleSellProductClick}
             onSelectProduct={(p, scope, orderedList) =>
               handleOpenProductQuickLook(p, scope, orderedList)
             }
+          />
+        )}
+
+        {/* SAVED PROFILES, SAVED NUMBERS & PREVIOUS ENGAGEMENTS */}
+        {view === 'saved' && (
+          <SavedSection
+            savedProfiles={savedLibrary.savedProfiles}
+            savedNumbers={savedLibrary.savedNumbers}
+            providers={state.providers}
+            products={state.products}
+            requests={
+              firebaseUser?.uid
+                ? state.requests.filter((r) => r.customerUid === firebaseUser.uid)
+                : []
+            }
+            reviews={
+              firebaseUser?.uid
+                ? state.reviews.filter((r) => r.customerUid === firebaseUser.uid)
+                : []
+            }
+            conversations={conversations}
+            searchHistory={searchHistory}
+            onBack={() => navigateWithLoader('home', 'Returning to directory...')}
+            onOpenProvider={(prov) => handleOpenFullProfile(prov.id)}
+            onOpenProduct={(prod) => handleOpenProductProfile(prod)}
+            onOpenMessenger={() => navigateWithLoader('messages', 'Opening Messenger...')}
+            onRunSearchQuery={(query) => {
+              navigateWithLoader('home', 'Running saved search...');
+              void runSearch(query);
+            }}
+            onRemoveSavedProfile={(targetType, targetId) =>
+              updateSavedLibrary((prev) => ({
+                ...prev,
+                savedProfiles: prev.savedProfiles.filter(
+                  (p) => !(p.targetType === targetType && p.targetId === targetId)
+                ),
+              }))
+            }
+            onAddSavedNumber={(label, phone, note) =>
+              handleSaveNumber({ label, phone, note })
+            }
+            onRemoveSavedNumber={handleRemoveSavedNumber}
+            onNavigateTrades={() => navigateWithLoader('home', 'Opening Services directory...')}
           />
         )}
 
@@ -2289,11 +2739,21 @@ export default function App() {
             currentUserUid={firebaseUser?.uid || null}
             currentUserName={customer.name}
             isSignedIn={Boolean(firebaseUser)}
+            isSaved={isProfileSaved('product', activeProductProfile.id)}
+            onToggleSave={(prod) =>
+              handleToggleSaveProfile({
+                targetType: 'product',
+                targetId: prod.id,
+                title: prod.title,
+                subtitle: `Buy & Sell · ${prod.category} · R${prod.priceZar}`,
+                phone: prod.sellerPhone,
+              })
+            }
             canManage={
               isAdmin ||
               (Boolean(firebaseUser?.uid) && activeProductProfile.sellerUid === firebaseUser?.uid)
             }
-            onBack={() => setView('products')}
+            onBack={() => navigateWithLoader('products', 'Returning to Buy & Sell...')}
             onChangeSwipeCategory={setProductSwipeCategory}
             onNavigateProduct={handleNavigateProduct}
             onContactSellerInApp={(prod, initialDraftMessage) =>
@@ -2340,17 +2800,18 @@ export default function App() {
             onOpenListingContext={(conv) => {
               if (conv.contextType === 'product') {
                 const prod = state.products.find((p) => p.id === conv.contextId);
-                setView('products');
-                if (prod) setSelectedProduct(prod);
+                navigateWithLoader('products', 'Opening product...', () => {
+                  if (prod) setSelectedProduct(prod);
+                });
               } else if (conv.contextType === 'service') {
                 const prov = state.providers.find((p) => p.id === conv.contextId);
                 if (prov) {
                   handleOpenFullProfile(prov.id);
                 } else {
-                  setView('home');
+                  navigateWithLoader('home', 'Opening Services...');
                 }
               } else {
-                setView('home');
+                navigateWithLoader('home', 'Opening Services...');
               }
             }}
           />
@@ -2363,8 +2824,27 @@ export default function App() {
             reviews={state.reviews}
             requests={state.requests}
             customer={customer}
+            isSaved={isProfileSaved('provider', activeProfileProvider.id)}
+            savedNumberAlready={isNumberSaved(activeProfileProvider.phone)}
+            onToggleSave={(p) =>
+              handleToggleSaveProfile({
+                targetType: 'provider',
+                targetId: p.id,
+                title: p.businessName,
+                subtitle: `${p.category} · ${p.ownerName}`,
+                phone: p.phone,
+              })
+            }
+            onSaveNumber={(p) =>
+              handleSaveNumber({
+                label: p.businessName,
+                phone: p.phone,
+                note: p.category,
+                providerId: p.id,
+              })
+            }
             onLoadExtraPriceFiles={loadProviderPriceListFilesInCloud}
-            onBack={() => setView('home')}
+            onBack={() => navigateWithLoader('home', 'Returning to directory...')}
             onContactInApp={(prov, initialDraftMessage) =>
               handleStartConversation({
                 sellerUid: prov.ownerUid,
@@ -2449,7 +2929,7 @@ export default function App() {
             onEditProduct={handleOpenEditProduct}
             onOpenSellModal={handleSellProductClick}
             unreadMessagesCount={unreadMessagesCount}
-            onOpenMessages={() => setView('messages')}
+            onOpenMessages={() => navigateWithLoader('messages', 'Opening Messages...')}
           />
         )}
 
@@ -2529,6 +3009,7 @@ export default function App() {
           <ProviderOnboardingWizard
             categories={state.categories}
             monthlyPriceZar={state.subscriptionMonthlyPriceZar}
+            existingProviders={state.providers}
             isSignedIn={Boolean(firebaseUser)}
             userUid={firebaseUser?.uid || null}
             userEmail={firebaseUser?.email || ''}
@@ -2539,8 +3020,8 @@ export default function App() {
             onSubmitBanAppeal={handleSubmitBanAppeal}
             onCheckBanForSignup={handleCheckBanForSignup}
             onSignIn={handleSignIn}
-            onCancel={() => setView('provider')}
-            onBackToHome={() => setView('home')}
+            onCancel={() => navigateWithLoader('provider', 'Opening Business Portal...')}
+            onBackToHome={() => navigateWithLoader('home', 'Opening Services directory...')}
             onCompleteSignup={async (providerData: Partial<ProviderProfile>) => {
               if (!firebaseUser) throw new Error('Please sign in with Google first.');
               const created = await createProviderInCloud(firebaseUser.uid, providerData, {
@@ -2710,63 +3191,68 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-[#E5E3DC] bg-white py-6 px-4 md:px-6 text-xs text-[#5E6266]">
-        <div className="max-w-6xl mx-auto space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <footer className="border-t border-[#E5E3DC] bg-white py-6 px-4 text-xs text-[#5E6266]">
+        <div className="w-full max-w-6xl mx-auto space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <p className="font-medium text-[#181A1B]">
-              8420 Pages · Built for Postmasburg residents and local small businesses.
+              8420 PAGES · Local Trade Directory &amp; Noticeboard for Postmasburg, Northern Cape ·{' '}
+              <a
+                href="mailto:support@8420pages.co.za"
+                className="text-[#1B5E3F] underline underline-offset-4"
+              >
+                support@8420pages.co.za
+              </a>
             </p>
             <div className="flex flex-wrap items-center gap-4">
               <button
                 type="button"
-                onClick={() => setLegalTab('terms')}
-                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+                onClick={() => openLegalPage('terms')}
+                className="min-h-[36px] hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
               >
-                Terms &amp; Disclaimer
+                Terms of Use
               </button>
               <button
                 type="button"
-                onClick={() => setLegalTab('prohibited')}
-                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+                onClick={() => openLegalPage('privacy')}
+                className="min-h-[36px] hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
               >
-                Prohibited Items &amp; Safety
+                POPIA Privacy Policy
               </button>
               <button
                 type="button"
-                onClick={() => setLegalTab('privacy')}
-                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+                onClick={() => openLegalPage('takedown')}
+                className="min-h-[36px] hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
               >
-                Privacy &amp; POPIA
+                Notice &amp; Takedown Policy
               </button>
               <button
                 type="button"
                 onClick={() => setShowShareModal(true)}
-                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+                className="min-h-[36px] hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
               >
                 Share &amp; QR Poster
               </button>
               <button
                 type="button"
-                onClick={() => setView('provider')}
-                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+                onClick={() => navigateWithLoader('provider', 'Opening Business Portal...')}
+                className="min-h-[36px] hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
               >
                 Business Owner Login
               </button>
               <button
                 type="button"
-                onClick={() => setView('admin')}
-                className="hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
+                onClick={() => navigateWithLoader('admin', 'Opening Owner Admin...')}
+                className="min-h-[36px] hover:text-[#181A1B] underline underline-offset-4 cursor-pointer"
               >
                 Website Owner Login
               </button>
             </div>
           </div>
-          <p className="text-[11px] text-[#6B7075] leading-relaxed border-t border-[#F0EEE8] pt-3">
-            Legal Disclaimer: 8420 Pages is a local directory and community noticeboard only. We are
-            not responsible or liable for any transactions, payments, quotes, workmanship, item
-            conditions, or agreements between buyers, sellers, customers, and advertisers.
-            Restriction Mode actively blocks illegal drugs, prostitution/adult services, weapons,
-            stolen goods, and scams.
+          <p className="text-[11px] sm:text-xs text-[#42464A] leading-relaxed border-t border-[#F0EEE8] pt-3">
+            8420 PAGES is an online advertising directory operating in Postmasburg, Northern Cape. We
+            act strictly as an intermediary noticeboard and do not employ, endorse, or guarantee any
+            listed tradesperson or service provider. All quotes, payments, and workmanship
+            agreements are strictly between the customer and the service provider.
           </p>
         </div>
       </footer>
@@ -2779,7 +3265,7 @@ export default function App() {
       >
         <button
           type="button"
-          onClick={() => setView('home')}
+          onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
             view === 'home' || view === 'profile' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
           }`}
@@ -2789,7 +3275,7 @@ export default function App() {
         </button>
         <button
           type="button"
-          onClick={() => setView('products')}
+          onClick={() => navigateWithLoader('products', 'Opening Buy & Sell...')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
             view === 'products' || view === 'product_profile'
               ? 'text-[#1B5E3F] font-semibold'
@@ -2801,7 +3287,17 @@ export default function App() {
         </button>
         <button
           type="button"
-          onClick={() => setView('messages')}
+          onClick={() => navigateWithLoader('saved', 'Opening Saved items...')}
+          className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            view === 'saved' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
+          }`}
+        >
+          <Bookmark size={17} />
+          <span className="text-[10px]">Saved</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigateWithLoader('messages', 'Opening Messages...')}
           className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
             view === 'messages' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
           }`}
@@ -2818,17 +3314,7 @@ export default function App() {
         </button>
         <button
           type="button"
-          onClick={() => setView('customer')}
-          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            view === 'customer' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
-          }`}
-        >
-          <ClipboardList size={17} />
-          <span className="text-[10px]">Bookings</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setView('provider')}
+          onClick={() => navigateWithLoader('provider', 'Opening Business Portal...')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
             view === 'provider' || view === 'onboarding'
               ? 'text-[#1B5E3F] font-semibold'
@@ -2841,7 +3327,7 @@ export default function App() {
         {isAdmin && (
           <button
             type="button"
-            onClick={() => setView('admin')}
+            onClick={() => navigateWithLoader('admin', 'Opening Owner Admin...')}
             className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
               view === 'admin' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
             }`}
@@ -3017,6 +3503,24 @@ export default function App() {
           provider={quickViewProvider}
           reviews={state.reviews}
           matchReason={quickViewItem?.matchReason}
+          isSaved={isProfileSaved('provider', quickViewProvider.id)}
+          onToggleSave={(p) =>
+            handleToggleSaveProfile({
+              targetType: 'provider',
+              targetId: p.id,
+              title: p.businessName,
+              subtitle: `${p.category} · ${p.ownerName}`,
+              phone: p.phone,
+            })
+          }
+          onSaveNumber={(p) =>
+            handleSaveNumber({
+              label: p.businessName,
+              phone: p.phone,
+              note: p.category,
+              providerId: p.id,
+            })
+          }
           onClose={() => setQuickViewItem(null)}
           onOpenFullProfile={(p) => handleOpenFullProfile(p.id)}
           onContactInApp={(p) =>
@@ -3103,11 +3607,30 @@ export default function App() {
           }}
         />
       )}
+
+      <SitePopupAdModal
+        open={showPopupAd}
+        monthlyPriceZar={state.subscriptionMonthlyPriceZar}
+        onClose={() => setShowPopupAd(false)}
+        onNavigateTrades={() => {
+          setShowPopupAd(false);
+          navigateWithLoader('home', 'Opening Services directory...');
+        }}
+        onOpenSaved={() => {
+          setShowPopupAd(false);
+          navigateWithLoader('saved', 'Opening your Saved items...');
+        }}
+        onListBusiness={() => {
+          setShowPopupAd(false);
+          handleAddMyServicesClick();
+        }}
+      />
+
       {legalTab && (
         <LegalModal
           activeTab={legalTab}
-          onChangeTab={setLegalTab}
-          onClose={() => setLegalTab(null)}
+          onChangeTab={(nextTab) => openLegalPage(nextTab)}
+          onClose={closeLegalPage}
         />
       )}
       {showShareModal && (

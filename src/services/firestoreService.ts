@@ -24,7 +24,7 @@ import {
   mergeCategoryLists,
 } from '../data/seedData';
 import { checkProhibitedContent } from '../utils/contentModeration';
-import { computeBanLockId, sha256Hex } from '../utils/saIdValidator';
+import { computeBanLockId, normalizePhoneDigits, sha256Hex } from '../utils/saIdValidator';
 import type {
   AdminUserSummary,
   AttachmentDoc,
@@ -43,6 +43,7 @@ import type {
   ListingFlag,
   ListingFlagReason,
   ListingFlagTargetType,
+  ListingTier,
   MarketplaceProduct,
   OpenTownRequest,
   PaymentRecord,
@@ -51,15 +52,19 @@ import type {
   ProviderProfile,
   PublicHolidayPolicy,
   QualificationItem,
+  RegistrationIdType,
   RequestStatus,
   Review,
   ReviewReport,
+  SavedNumberEntry,
+  SavedProfileEntry,
   SellerReview,
   ServiceItem,
   ServiceRequest,
   SpecialOccasionItem,
   SubscriptionBillingPlan,
   TermsConsentRecord,
+  UserSavedLibrary,
   WorkingSchedule,
 } from '../types';
 
@@ -155,7 +160,13 @@ const STRUCTURED_V2_PROVIDER_KEYS = [
   'customLinks',
   'idNumberHash',
   'idNumberMasked',
+  'registrationIdType',
+  'listingTier',
+  'cipcRegistered',
+  'tradeCertified',
+  'consentAcceptedAt',
   'publishedAt',
+  'contactInstructions',
 ] as const;
 
 interface MirroredProviderExtras {
@@ -179,10 +190,16 @@ interface MirroredProviderExtras {
   allowCall?: boolean;
   allowWhatsApp?: boolean;
   allowEmail?: boolean;
+  contactInstructions?: string;
   websiteUrl?: string;
   customLinks?: ExternalLinkItem[];
   idNumberHash?: string;
   idNumberMasked?: string;
+  registrationIdType?: RegistrationIdType;
+  listingTier?: ListingTier;
+  cipcRegistered?: boolean;
+  tradeCertified?: boolean;
+  consentAcceptedAt?: string;
   publishedAt?: string;
 }
 
@@ -780,6 +797,12 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     typeof raw.contactEndTime === 'string' && raw.contactEndTime.length > 0
       ? raw.contactEndTime
       : extras.contactEndTime;
+  const contactInstructions =
+    typeof raw.contactInstructions === 'string'
+      ? raw.contactInstructions.trim().slice(0, 500)
+      : typeof extras.contactInstructions === 'string'
+      ? extras.contactInstructions.trim().slice(0, 500)
+      : undefined;
   const websiteUrl =
     typeof raw.websiteUrl === 'string' && raw.websiteUrl.length > 0
       ? raw.websiteUrl
@@ -798,6 +821,34 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     typeof raw.publishedAt === 'string' && raw.publishedAt.length > 0
       ? raw.publishedAt
       : extras.publishedAt;
+
+  const registrationIdType =
+    raw.registrationIdType === 'cipc' || raw.registrationIdType === 'sa_id'
+      ? (raw.registrationIdType as RegistrationIdType)
+      : extras.registrationIdType;
+  const rawTier =
+    raw.listingTier === 'basic' || raw.listingTier === 'featured'
+      ? (raw.listingTier as ListingTier)
+      : extras.listingTier;
+  const subStatus = (raw.subscriptionStatus as ProviderProfile['subscriptionStatus']) || 'expired';
+  const listingTier: ListingTier =
+    rawTier ?? (subStatus === 'active' ? 'featured' : 'basic');
+  const cipcRegistered =
+    raw.cipcRegistered !== undefined
+      ? Boolean(raw.cipcRegistered)
+      : extras.cipcRegistered !== undefined
+      ? Boolean(extras.cipcRegistered)
+      : registrationIdType === 'cipc';
+  const tradeCertified =
+    raw.tradeCertified !== undefined
+      ? Boolean(raw.tradeCertified)
+      : extras.tradeCertified !== undefined
+      ? Boolean(extras.tradeCertified)
+      : false;
+  const consentAcceptedAt =
+    typeof raw.consentAcceptedAt === 'string' && raw.consentAcceptedAt.length > 0
+      ? raw.consentAcceptedAt
+      : extras.consentAcceptedAt;
 
   return {
     id,
@@ -835,8 +886,7 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     approvalStatus: (raw.approvalStatus as ProviderProfile['approvalStatus']) || 'pending',
     ...(typeof raw.rejectionReason === 'string' ? { rejectionReason: raw.rejectionReason } : {}),
     ...(publishedAt ? { publishedAt } : {}),
-    subscriptionStatus:
-      (raw.subscriptionStatus as ProviderProfile['subscriptionStatus']) || 'expired',
+    subscriptionStatus: subStatus,
     subscriptionEndsAt: String(raw.subscriptionEndsAt || ''),
     ...(subscriptionPlan ? { subscriptionPlan } : {}),
     ...(termsConsent ? { termsConsent } : {}),
@@ -852,10 +902,16 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
       raw.allowWhatsApp !== undefined ? raw.allowWhatsApp !== false : extras.allowWhatsApp !== false,
     allowEmail:
       raw.allowEmail !== undefined ? raw.allowEmail !== false : extras.allowEmail !== false,
+    ...(contactInstructions ? { contactInstructions } : {}),
     ...(websiteUrl ? { websiteUrl } : {}),
     ...(customLinks && customLinks.length > 0 ? { customLinks } : {}),
     ...(idNumberHash ? { idNumberHash } : {}),
     ...(idNumberMasked ? { idNumberMasked } : {}),
+    ...(registrationIdType ? { registrationIdType } : {}),
+    listingTier,
+    ...(cipcRegistered ? { cipcRegistered } : {}),
+    ...(tradeCertified ? { tradeCertified } : {}),
+    ...(consentAcceptedAt ? { consentAcceptedAt } : {}),
   };
 }
 
@@ -918,10 +974,16 @@ function buildProviderSeedPayload(p: ProviderProfile): Record<string, unknown> {
     ...(p.allowCall !== undefined ? { allowCall: Boolean(p.allowCall) } : {}),
     ...(p.allowWhatsApp !== undefined ? { allowWhatsApp: Boolean(p.allowWhatsApp) } : {}),
     ...(p.allowEmail !== undefined ? { allowEmail: Boolean(p.allowEmail) } : {}),
+    ...(p.contactInstructions ? { contactInstructions: p.contactInstructions.trim().slice(0, 500) } : {}),
     ...(p.websiteUrl ? { websiteUrl: p.websiteUrl.trim().slice(0, 240) } : {}),
     ...(cleanCustomLinks && cleanCustomLinks.length > 0 ? { customLinks: cleanCustomLinks } : {}),
     ...(p.idNumberHash ? { idNumberHash: p.idNumberHash.slice(0, 64) } : {}),
     ...(p.idNumberMasked ? { idNumberMasked: p.idNumberMasked.slice(0, 24) } : {}),
+    ...(p.registrationIdType ? { registrationIdType: p.registrationIdType } : {}),
+    listingTier: p.listingTier ?? (p.subscriptionStatus === 'active' ? 'featured' : 'basic'),
+    ...(p.cipcRegistered !== undefined ? { cipcRegistered: Boolean(p.cipcRegistered) } : {}),
+    ...(p.tradeCertified !== undefined ? { tradeCertified: Boolean(p.tradeCertified) } : {}),
+    ...(p.consentAcceptedAt ? { consentAcceptedAt: p.consentAcceptedAt.slice(0, 40) } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -1085,6 +1147,9 @@ function mapProductDoc(raw: Record<string, unknown>, id: string): MarketplacePro
     allowCall: raw.allowCall !== false,
     allowWhatsApp: raw.allowWhatsApp !== false,
     allowEmail: raw.allowEmail !== false,
+    ...(typeof raw.contactInstructions === 'string' && raw.contactInstructions.trim().length > 0
+      ? { contactInstructions: raw.contactInstructions.trim().slice(0, 500) }
+      : {}),
   };
 }
 
@@ -1565,7 +1630,7 @@ export async function loadMarketplaceFromCloud(options: {
         const snap = await getDocs(query(collection(db, 'providers'), limit(250)));
         snap.forEach((d) => preSeedProviderMap.set(d.id, mapProviderDoc(d.data(), d.id)));
       } else {
-        const liveSnap = await getDocs(
+        const featuredSnap = await getDocs(
           query(
             collection(db, 'providers'),
             where('approvalStatus', '==', 'approved'),
@@ -1573,7 +1638,7 @@ export async function loadMarketplaceFromCloud(options: {
             limit(80)
           )
         );
-        liveSnap.forEach((d) => preSeedProviderMap.set(d.id, mapProviderDoc(d.data(), d.id)));
+        featuredSnap.forEach((d) => preSeedProviderMap.set(d.id, mapProviderDoc(d.data(), d.id)));
         if (uid) {
           const ownSnap = await getDocs(
             query(collection(db, 'providers'), where('ownerUid', '==', uid), limit(30))
@@ -1724,7 +1789,7 @@ export async function loadMarketplaceFromCloud(options: {
       const snap = await getDocs(query(collection(db, 'providers'), limit(100)));
       snap.forEach((d) => providerMap.set(d.id, mapProviderDoc(d.data(), d.id)));
     } else {
-      const liveSnap = await getDocs(
+      const featuredSnap = await getDocs(
         query(
           collection(db, 'providers'),
           where('approvalStatus', '==', 'approved'),
@@ -1732,7 +1797,7 @@ export async function loadMarketplaceFromCloud(options: {
           limit(60)
         )
       );
-      liveSnap.forEach((d) => providerMap.set(d.id, mapProviderDoc(d.data(), d.id)));
+      featuredSnap.forEach((d) => providerMap.set(d.id, mapProviderDoc(d.data(), d.id)));
 
       if (uid) {
         const ownSnap = await getDocs(
@@ -1989,6 +2054,7 @@ export async function createProviderInCloud(
     { label: 'specialOccasions', text: `${occasionsText} ${holidayText}` },
     { label: 'workPhotos', text: photosText },
     { label: 'profileSections', text: sectionText },
+    { label: 'contactInstructions', text: data.contactInstructions || '' },
     {
       label: 'websiteUrl',
       text: `${data.websiteUrl || ''} ${(data.customLinks || [])
@@ -2047,6 +2113,10 @@ export async function createProviderInCloud(
   const cleanCover = data.coverPhoto ? data.coverPhoto.slice(0, 145000) : undefined;
   const cleanContactStart = data.contactStartTime ? data.contactStartTime.slice(0, 10) : undefined;
   const cleanContactEnd = data.contactEndTime ? data.contactEndTime.slice(0, 10) : undefined;
+  const cleanContactInstructions =
+    typeof data.contactInstructions === 'string' && data.contactInstructions.trim().length > 0
+      ? data.contactInstructions.trim().slice(0, 500)
+      : undefined;
   const cleanCustomLinks = sanitizeExternalLinks(data.customLinks);
   const cleanWebsite =
     cleanCustomLinks && cleanCustomLinks[0]?.url
@@ -2061,6 +2131,56 @@ export async function createProviderInCloud(
   const cleanIdMasked =
     typeof data.idNumberMasked === 'string' && data.idNumberMasked.trim()
       ? data.idNumberMasked.trim().slice(0, 24)
+      : undefined;
+  const cleanPhone = (data.phone || '').trim().slice(0, 30);
+  const phoneDigits = normalizePhoneDigits(cleanPhone);
+  const phoneLockId =
+    phoneDigits.length >= 7 ? `idlock_p_${(await sha256Hex(`phone:${phoneDigits}`)).slice(0, 48)}` : null;
+  const idLockId = cleanIdHash
+    ? `idlock_i_${(await sha256Hex(`idhash:${cleanIdHash}`)).slice(0, 48)}`
+    : null;
+
+  // Enforce duplicate prevention across phone and SHA-256 ID/CIPC hash
+  try {
+    if (phoneLockId) {
+      const pLock = await getDoc(doc(db, 'identityLocks', phoneLockId));
+      if (pLock.exists()) {
+        throw new Error(
+          'An account with this cellphone number is already registered on 8420 PAGES. Please sign in with that account or contact support@8420pages.co.za.'
+        );
+      }
+    }
+    if (idLockId) {
+      const iLock = await getDoc(doc(db, 'identityLocks', idLockId));
+      if (iLock.exists()) {
+        throw new Error(
+          'A business listing with this South African ID or CIPC registration number already exists on 8420 PAGES. Duplicate accounts are blocked.'
+        );
+      }
+    }
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('already registered') || err.message.includes('already exists'))
+    ) {
+      throw err;
+    }
+    // Non-fatal if identityLocks rules are not yet deployed
+  }
+
+  const registrationIdType: RegistrationIdType | undefined =
+    data.registrationIdType === 'cipc' || data.registrationIdType === 'sa_id'
+      ? data.registrationIdType
+      : undefined;
+  const listingTier: ListingTier =
+    data.listingTier === 'basic' || data.subscriptionStatus !== 'active' ? 'basic' : 'featured';
+  const cipcRegistered = Boolean(data.cipcRegistered || registrationIdType === 'cipc');
+  const tradeCertified = Boolean(data.tradeCertified);
+  const consentAcceptedAt =
+    typeof data.consentAcceptedAt === 'string' && data.consentAcceptedAt.trim()
+      ? data.consentAcceptedAt.trim().slice(0, 40)
+      : data.termsConsent?.acceptedAt
+      ? String(data.termsConsent.acceptedAt).slice(0, 40)
       : undefined;
   const publishedAt = shouldAutoApprove ? today : undefined;
 
@@ -2077,7 +2197,7 @@ export async function createProviderInCloud(
     ...(cleanSchedule ? { workingSchedule: cleanSchedule } : {}),
     ...(cleanOccasions ? { specialOccasions: cleanOccasions } : {}),
     ...(cleanHoliday ? { publicHolidayPolicy: cleanHoliday } : {}),
-    phone: (data.phone || '').trim().slice(0, 30),
+    phone: cleanPhone,
     phoneVerified: Boolean(data.phoneVerified),
     email: (data.email || '').trim().slice(0, 160),
     profilePhoto: (data.profilePhoto || 'avatar:84:#1B5E3F').slice(0, 145000),
@@ -2110,10 +2230,16 @@ export async function createProviderInCloud(
     allowCall: data.allowCall !== false,
     allowWhatsApp: data.allowWhatsApp !== false,
     allowEmail: data.allowEmail !== false,
+    ...(cleanContactInstructions ? { contactInstructions: cleanContactInstructions } : {}),
     ...(cleanWebsite ? { websiteUrl: cleanWebsite } : {}),
     ...(cleanCustomLinks && cleanCustomLinks.length > 0 ? { customLinks: cleanCustomLinks } : {}),
     ...(cleanIdHash ? { idNumberHash: cleanIdHash } : {}),
     ...(cleanIdMasked ? { idNumberMasked: cleanIdMasked } : {}),
+    ...(registrationIdType ? { registrationIdType } : {}),
+    listingTier,
+    cipcRegistered,
+    tradeCertified,
+    ...(consentAcceptedAt ? { consentAcceptedAt } : {}),
   });
   docData.createdAt = serverTimestamp();
   docData.updatedAt = serverTimestamp();
@@ -2142,15 +2268,31 @@ export async function createProviderInCloud(
     allowCall: data.allowCall !== false,
     allowWhatsApp: data.allowWhatsApp !== false,
     allowEmail: data.allowEmail !== false,
+    ...(cleanContactInstructions ? { contactInstructions: cleanContactInstructions } : {}),
     ...(cleanWebsite ? { websiteUrl: cleanWebsite } : {}),
     ...(cleanCustomLinks && cleanCustomLinks.length > 0 ? { customLinks: cleanCustomLinks } : {}),
     ...(cleanIdHash ? { idNumberHash: cleanIdHash } : {}),
     ...(cleanIdMasked ? { idNumberMasked: cleanIdMasked } : {}),
+    ...(registrationIdType ? { registrationIdType } : {}),
+    listingTier,
+    cipcRegistered,
+    tradeCertified,
+    ...(consentAcceptedAt ? { consentAcceptedAt } : {}),
     ...(publishedAt ? { publishedAt } : {}),
   });
 
   try {
     await writeProviderDocWithFallback('set', doc(db, 'providers', id), docData);
+    for (const lid of [phoneLockId, idLockId].filter((x): x is string => Boolean(x))) {
+      await setDoc(doc(db, 'identityLocks', lid), {
+        id: lid,
+        providerId: id,
+        ownerUid,
+        createdAt: serverTimestamp(),
+      }).catch(() => {
+        // Non-fatal if identityLocks rules are pending deployment
+      });
+    }
     if (splitPrice.overflow.length > 0) {
       await syncProviderPriceFilesSubcollection(id, splitPrice.overflow).catch(() => {
         // Non-fatal if subcollection rules not yet deployed
@@ -2198,6 +2340,7 @@ export async function updateProviderInCloud(
     { label: 'specialOccasions', text: `${occasionsText} ${holidayText}` },
     { label: 'workPhotos', text: photosText },
     { label: 'profileSections', text: sectionText },
+    { label: 'contactInstructions', text: updates.contactInstructions || '' },
     {
       label: 'websiteUrl',
       text: `${updates.websiteUrl || ''} ${(updates.customLinks || [])
@@ -2278,12 +2421,26 @@ export async function updateProviderInCloud(
   if (updates.allowCall !== undefined) rawClean.allowCall = Boolean(updates.allowCall);
   if (updates.allowWhatsApp !== undefined) rawClean.allowWhatsApp = Boolean(updates.allowWhatsApp);
   if (updates.allowEmail !== undefined) rawClean.allowEmail = Boolean(updates.allowEmail);
+  if (updates.contactInstructions !== undefined) {
+    rawClean.contactInstructions = updates.contactInstructions.trim().slice(0, 500);
+  }
   const cleanCustomLinks = sanitizeExternalLinks(updates.customLinks);
   if (cleanCustomLinks !== undefined) {
     rawClean.customLinks = cleanCustomLinks;
     rawClean.websiteUrl = cleanCustomLinks[0]?.url || (updates.websiteUrl || '').trim().slice(0, 240);
   } else if (updates.websiteUrl !== undefined) {
     rawClean.websiteUrl = updates.websiteUrl.trim().slice(0, 240);
+  }
+
+  if (updates.listingTier !== undefined) rawClean.listingTier = updates.listingTier;
+  if (updates.cipcRegistered !== undefined) rawClean.cipcRegistered = Boolean(updates.cipcRegistered);
+  if (updates.tradeCertified !== undefined) rawClean.tradeCertified = Boolean(updates.tradeCertified);
+  if (updates.consentAcceptedAt !== undefined) rawClean.consentAcceptedAt = updates.consentAcceptedAt.slice(0, 40);
+  if (updates.subscriptionStatus === 'expired' && updates.listingTier === undefined) {
+    rawClean.listingTier = 'basic';
+  }
+  if (updates.subscriptionStatus === 'active' && updates.listingTier === undefined) {
+    rawClean.listingTier = 'featured';
   }
 
   setMirroredProviderExtras(providerId, {
@@ -2313,8 +2470,15 @@ export async function updateProviderInCloud(
     ...(updates.allowCall !== undefined ? { allowCall: Boolean(updates.allowCall) } : {}),
     ...(updates.allowWhatsApp !== undefined ? { allowWhatsApp: Boolean(updates.allowWhatsApp) } : {}),
     ...(updates.allowEmail !== undefined ? { allowEmail: Boolean(updates.allowEmail) } : {}),
+    ...(updates.contactInstructions !== undefined
+      ? { contactInstructions: updates.contactInstructions.trim().slice(0, 500) }
+      : {}),
     ...(rawClean.websiteUrl !== undefined ? { websiteUrl: String(rawClean.websiteUrl) } : {}),
     ...(cleanCustomLinks !== undefined ? { customLinks: cleanCustomLinks } : {}),
+    ...(rawClean.listingTier !== undefined ? { listingTier: rawClean.listingTier as ListingTier } : {}),
+    ...(rawClean.cipcRegistered !== undefined ? { cipcRegistered: Boolean(rawClean.cipcRegistered) } : {}),
+    ...(rawClean.tradeCertified !== undefined ? { tradeCertified: Boolean(rawClean.tradeCertified) } : {}),
+    ...(rawClean.consentAcceptedAt !== undefined ? { consentAcceptedAt: String(rawClean.consentAcceptedAt) } : {}),
   });
 
   const clean: Record<string, unknown> = stripUndefined(rawClean);
@@ -2431,6 +2595,25 @@ export async function submitVerifiedReviewAtomicInCloud(payload: {
   rating: number;
   comment: string;
 }): Promise<Review> {
+  // Enforce one review per verified user per business listing
+  try {
+    const existingSnap = await getDocs(
+      query(
+        collection(db, 'reviews'),
+        where('providerId', '==', payload.request.providerId),
+        where('customerUid', '==', payload.customerUid),
+        limit(1)
+      )
+    );
+    if (!existingSnap.empty) {
+      throw new Error('You have already submitted a verified review for this business.');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('already submitted')) {
+      throw err;
+    }
+  }
+
   const reviewId = makeSlugId('rev');
   const reviewData = {
     id: reviewId,
@@ -2717,6 +2900,7 @@ export async function createProductInCloud(
     allowCall?: boolean;
     allowWhatsApp?: boolean;
     allowEmail?: boolean;
+    contactInstructions?: string;
   }
 ): Promise<MarketplaceProduct> {
   const mod = checkProhibitedContent([
@@ -2724,6 +2908,7 @@ export async function createProductInCloud(
     { label: 'category', text: data.category },
     { label: 'description', text: data.description },
     { label: 'sellerName', text: data.sellerName },
+    { label: 'contactInstructions', text: data.contactInstructions || '' },
   ]);
   if (!mod.allowed) {
     throw new Error(mod.reason || 'This item cannot be listed under Restriction Mode.');
@@ -2734,6 +2919,7 @@ export async function createProductInCloud(
     .filter((p) => typeof p === 'string' && p.length > 0)
     .slice(0, 4)
     .map((p) => p.slice(0, 145000));
+  const cleanInstructions = (data.contactInstructions || '').trim().slice(0, 500);
 
   const docData = {
     id,
@@ -2755,6 +2941,7 @@ export async function createProductInCloud(
     allowCall: data.allowCall !== false,
     allowWhatsApp: data.allowWhatsApp !== false,
     allowEmail: data.allowEmail !== false,
+    ...(cleanInstructions ? { contactInstructions: cleanInstructions } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -2787,6 +2974,7 @@ export async function updateProductInCloud(
     allowCall?: boolean;
     allowWhatsApp?: boolean;
     allowEmail?: boolean;
+    contactInstructions?: string;
   }
 ): Promise<Partial<MarketplaceProduct>> {
   const mod = checkProhibitedContent([
@@ -2794,6 +2982,7 @@ export async function updateProductInCloud(
     { label: 'category', text: data.category },
     { label: 'description', text: data.description },
     { label: 'sellerName', text: data.sellerName },
+    { label: 'contactInstructions', text: data.contactInstructions || '' },
   ]);
   if (!mod.allowed) {
     throw new Error(mod.reason || 'This item cannot be saved under Restriction Mode.');
@@ -2803,6 +2992,7 @@ export async function updateProductInCloud(
     .filter((p) => typeof p === 'string' && p.length > 0)
     .slice(0, 4)
     .map((p) => p.slice(0, 145000));
+  const cleanInstructions = (data.contactInstructions || '').trim().slice(0, 500);
 
   const patch: Record<string, unknown> = {
     sellerName: (data.sellerName.trim() || 'Postmasburg Resident').slice(0, 80),
@@ -2821,6 +3011,7 @@ export async function updateProductInCloud(
     allowCall: data.allowCall !== false,
     allowWhatsApp: data.allowWhatsApp !== false,
     allowEmail: data.allowEmail !== false,
+    contactInstructions: cleanInstructions,
     updatedAt: serverTimestamp(),
   };
 
@@ -2847,6 +3038,7 @@ export async function updateProductInCloud(
     allowCall: Boolean(patch.allowCall),
     allowWhatsApp: Boolean(patch.allowWhatsApp),
     allowEmail: Boolean(patch.allowEmail),
+    contactInstructions: cleanInstructions,
   };
 }
 
@@ -3666,5 +3858,122 @@ export async function adminResolveBanAppealInCloud(
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `banAppeals/${appeal.id}`);
+  }
+}
+
+// =========================================================================
+// SAVED PROFILES & SAVED CONTACT NUMBERS (Cloud + localStorage sync)
+// =========================================================================
+
+const SAVED_LIBRARY_STORAGE_PREFIX = '8420_saved_library_v1_';
+
+function sanitizeSavedProfiles(list: unknown): SavedProfileEntry[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item): item is SavedProfileEntry => Boolean(item && typeof item === 'object'))
+    .slice(0, 100)
+    .map((item): SavedProfileEntry => ({
+      targetType: item.targetType === 'product' ? 'product' : 'provider',
+      targetId: String(item.targetId || '').slice(0, 128),
+      title: String(item.title || 'Saved Listing').slice(0, 120),
+      subtitle: String(item.subtitle || '').slice(0, 120),
+      ...(typeof item.phone === 'string' && item.phone.trim()
+        ? { phone: item.phone.trim().slice(0, 30) }
+        : {}),
+      savedAt: String(item.savedAt || new Date().toISOString()),
+    }))
+    .filter((item) => item.targetId.length > 0);
+}
+
+function sanitizeSavedNumbers(list: unknown): SavedNumberEntry[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item): item is SavedNumberEntry => Boolean(item && typeof item === 'object'))
+    .slice(0, 100)
+    .map((item) => ({
+      id: String(item.id || makeSlugId('num')).slice(0, 128),
+      label: String(item.label || 'Saved Number').slice(0, 100),
+      phone: String(item.phone || '').slice(0, 30),
+      ...(typeof item.note === 'string' && item.note.trim()
+        ? { note: item.note.trim().slice(0, 160) }
+        : {}),
+      ...(typeof item.providerId === 'string' && item.providerId.trim()
+        ? { providerId: item.providerId.trim().slice(0, 128) }
+        : {}),
+      savedAt: String(item.savedAt || new Date().toISOString()),
+    }))
+    .filter((item) => item.phone.trim().length > 0);
+}
+
+export function readLocalSavedLibrary(uid?: string | null): UserSavedLibrary {
+  const key = `${SAVED_LIBRARY_STORAGE_PREFIX}${uid || 'guest'}`;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { savedProfiles: [], savedNumbers: [], updatedAt: '' };
+    }
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return { savedProfiles: [], savedNumbers: [], updatedAt: '' };
+    const parsed = JSON.parse(raw);
+    return {
+      savedProfiles: sanitizeSavedProfiles(parsed?.savedProfiles),
+      savedNumbers: sanitizeSavedNumbers(parsed?.savedNumbers),
+      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : '',
+    };
+  } catch {
+    return { savedProfiles: [], savedNumbers: [], updatedAt: '' };
+  }
+}
+
+export function writeLocalSavedLibrary(uid: string | null | undefined, library: UserSavedLibrary): void {
+  const key = `${SAVED_LIBRARY_STORAGE_PREFIX}${uid || 'guest'}`;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(key, JSON.stringify(library));
+  } catch {
+    // Ignore quota issues
+  }
+}
+
+export async function loadUserSavedLibraryInCloud(uid?: string | null): Promise<UserSavedLibrary> {
+  const local = readLocalSavedLibrary(uid);
+  if (!uid) return local;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'saved', 'library'));
+    if (!snap.exists()) {
+      return local;
+    }
+    const data = snap.data();
+    const cloudLib: UserSavedLibrary = {
+      savedProfiles: sanitizeSavedProfiles(data.savedProfiles),
+      savedNumbers: sanitizeSavedNumbers(data.savedNumbers),
+      updatedAt: tsToDateStr(data.updatedAt, local.updatedAt || new Date().toISOString()),
+    };
+    writeLocalSavedLibrary(uid, cloudLib);
+    return cloudLib;
+  } catch {
+    return local;
+  }
+}
+
+export async function saveUserSavedLibraryInCloud(
+  uid: string | null | undefined,
+  library: UserSavedLibrary
+): Promise<void> {
+  const clean: UserSavedLibrary = {
+    savedProfiles: sanitizeSavedProfiles(library.savedProfiles),
+    savedNumbers: sanitizeSavedNumbers(library.savedNumbers),
+    updatedAt: library.updatedAt || new Date().toISOString(),
+  };
+  writeLocalSavedLibrary(uid, clean);
+  if (!uid) return;
+  try {
+    await setDoc(doc(db, 'users', uid, 'saved', 'library'), {
+      uid: sanitizeIdPart(uid, 128),
+      savedProfiles: clean.savedProfiles,
+      savedNumbers: clean.savedNumbers,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Local cache preserves saved items if offline or rules pending
   }
 }

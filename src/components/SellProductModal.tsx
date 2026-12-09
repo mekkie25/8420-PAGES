@@ -21,6 +21,7 @@ import { compressImageFile } from '../utils/imageCompress';
 import { checkProhibitedContent } from '../utils/contentModeration';
 import { formatZarPrice, ProductCard } from './ProductsMarketplace';
 import { ImageCropModal } from './ImageCropModal';
+import { ContactInstructionsEditor } from './ContactInstructionsEditor';
 
 export interface SellProductPayload {
   sellerName: string;
@@ -39,6 +40,7 @@ export interface SellProductPayload {
   allowCall?: boolean;
   allowWhatsApp?: boolean;
   allowEmail?: boolean;
+  contactInstructions?: string;
 }
 
 interface SellProductModalProps {
@@ -133,6 +135,9 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       : Boolean(customer.email)
   );
   const [description, setDescription] = useState(editingProduct?.description || '');
+  const [contactInstructions, setContactInstructions] = useState(
+    editingProduct?.contactInstructions || ''
+  );
   const [photos, setPhotos] = useState<string[]>(editingProduct?.photos || []);
   const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
   const [compressing, setCompressing] = useState(false);
@@ -217,6 +222,7 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       { label: 'category', text: finalCategory },
       { label: 'description', text: description },
       { label: 'sellerName', text: sellerName },
+      { label: 'contactInstructions', text: contactInstructions },
     ]);
     if (!mod.allowed) {
       setErrorMsg(
@@ -243,6 +249,7 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       allowCall,
       allowWhatsApp,
       allowEmail: allowEmail && Boolean(sellerEmail.trim()),
+      contactInstructions: contactInstructions.trim(),
     };
   };
 
@@ -316,6 +323,7 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     allowCall,
     allowWhatsApp,
     allowEmail: allowEmail && Boolean(sellerEmail.trim()),
+    contactInstructions: contactInstructions.trim(),
   };
 
   return (
@@ -492,6 +500,14 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                         Call &amp; WhatsApp hours: {contactStartTime} – {contactEndTime}
                       </span>
                     </p>
+                  )}
+                  {contactInstructions.trim().length > 0 && (
+                    <div className="mt-2 p-3 rounded-xl bg-[#FAF9F6] border border-[#DCE8E0] text-xs space-y-1">
+                      <p className="font-semibold text-[#1B5E3F]">Special contact message</p>
+                      <p className="text-[#181A1B] whitespace-pre-line">
+                        {contactInstructions.trim()}
+                      </p>
+                    </div>
                   )}
                 </div>
               </div>
@@ -868,6 +884,20 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                   </label>
                 </div>
               </div>
+
+              <ContactInstructionsEditor
+                value={contactInstructions}
+                onChange={setContactInstructions}
+                userInfo={{
+                  name: sellerName,
+                  phone: sellerPhone,
+                  email: sellerEmail,
+                  area,
+                  hoursLabel: restrictContactHours ? `${contactStartTime}–${contactEndTime}` : undefined,
+                  contextTitle: title,
+                  mode: 'product',
+                }}
+              />
             </div>
 
             {/* Description */}

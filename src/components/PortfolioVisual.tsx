@@ -1,5 +1,6 @@
 import React, { useId, useState } from 'react';
 import {
+  Baby,
   BookOpen,
   Briefcase,
   Bug,
@@ -10,6 +11,7 @@ import {
   FileSpreadsheet,
   Flame,
   Hammer,
+  HardHat,
   Home,
   Laptop,
   Music,
@@ -19,12 +21,13 @@ import {
   Scale,
   Scissors,
   ShieldCheck,
+  Shirt,
+  Snowflake,
   Sparkles,
   Sun,
   Trees,
   Truck,
   UtensilsCrossed,
-  Wind,
   Wrench,
   Zap,
 } from 'lucide-react';
@@ -634,24 +637,77 @@ export const WorkPhotoTile: React.FC<WorkPhotoProps> = ({
   );
 };
 
-export function getCategoryIcon(category: string) {
+export interface CategoryIconProps {
+  className?: string;
+  style?: React.CSSProperties;
+}
+
+export const VehicleWrenchIcon: React.FC<CategoryIconProps> = ({ className = 'w-5 h-5', style }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={style}
+    aria-hidden="true"
+  >
+    {/* Vehicle silhouette on left/bottom */}
+    <path d="M2.5 14.5 4 10.2c.3-.8 1-1.2 1.8-1.2h5.9c.7 0 1.4.4 1.7 1l1.1 2.2h1.2c1 0 1.8.8 1.8 1.8v2.2h-1.6" />
+    <path d="M2.5 14.5V17h2" />
+    <circle cx="6.2" cy="17.2" r="1.7" />
+    <circle cx="13.8" cy="17.2" r="1.7" />
+    <path d="M8 17.2h4" />
+    {/* Wrench overlay on top-right */}
+    <path d="M20.6 4.4a2.6 2.6 0 0 1-3.3 3.3l-2.6 2.6a1 1 0 0 1-1.4-1.4l2.6-2.6a2.6 2.6 0 0 1 3.3-3.3l-1.5 1.5 1.4 1.4 1.5-1.5Z" />
+  </svg>
+);
+
+export const BroomIcon: React.FC<CategoryIconProps> = ({ className = 'w-5 h-5', style }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={style}
+    aria-hidden="true"
+  >
+    <path d="M18.5 3.5 11.2 10.8" />
+    <path d="M9.4 9.6 14.4 14.6" />
+    <path d="M9.4 9.6 4.2 14.8c-.7.7-.6 1.8.1 2.5l2.4 2.4c.7.7 1.8.8 2.5.1l5.2-5.2" />
+    <path d="m6.4 17.6 1.9-1.9" />
+    <path d="m8.8 19.6 2.1-2.1" />
+  </svg>
+);
+
+export function getCategoryIcon(category: string): React.ComponentType<CategoryIconProps> {
   const lower = category.toLowerCase();
   if (lower.includes('plumb')) return Droplets;
   if (lower.includes('solar')) return Sun;
   if (lower.includes('electr')) return Zap;
   if (lower.includes('bak') || lower.includes('cater') || lower.includes('food')) return UtensilsCrossed;
   if (lower.includes('tutor') || lower.includes('study')) return BookOpen;
-  if (lower.includes('mech') || lower.includes('auto') || lower.includes('tyre')) return Car;
-  if (lower.includes('beauty') || lower.includes('hair') || lower.includes('tailor')) return Scissors;
-  if (lower.includes('clean')) return Sparkles;
+  if (lower.includes('auto body') || lower.includes('tyre')) return Car;
+  if (lower.includes('mech') || lower.includes('automotive') || lower.includes('car repair')) {
+    return VehicleWrenchIcon;
+  }
+  if (lower.includes('tailor') || lower.includes('alteration')) return Shirt;
+  if (lower.includes('beauty') || lower.includes('hair')) return Scissors;
+  if (lower.includes('clean')) return BroomIcon;
   if (lower.includes('photo')) return Camera;
   if (lower.includes('tax') || lower.includes('account')) return FileSpreadsheet;
   if (lower.includes('garden')) return Trees;
   if (lower.includes('weld') || lower.includes('steel')) return Flame;
-  if (lower.includes('build') || lower.includes('renovat') || lower.includes('carpent') || lower.includes('joiner')) return Hammer;
-  if (lower.includes('paint')) return Paintbrush;
+  if (lower.includes('build') || lower.includes('renovat')) return HardHat;
+  if (lower.includes('carpent') || lower.includes('joiner')) return Hammer;
+  if (lower.includes('paint') || lower.includes('waterproof')) return Paintbrush;
   if (lower.includes('roof') || lower.includes('gutter')) return Home;
-  if (lower.includes('aircon') || lower.includes('refrig')) return Wind;
+  if (lower.includes('aircon') || lower.includes('refrig')) return Snowflake;
   if (lower.includes('appliance')) return Wrench;
   if (lower.includes('security') || lower.includes('cctv') || lower.includes('gate')) return ShieldCheck;
   if (lower.includes('it,') || lower.includes('phone') || lower.includes('wi-fi') || lower.includes('comput')) return Laptop;
@@ -659,8 +715,10 @@ export function getCategoryIcon(category: string) {
   if (lower.includes('pest')) return Bug;
   if (lower.includes('print') || lower.includes('sign')) return Printer;
   if (lower.includes('health') || lower.includes('fitness') || lower.includes('wellness')) return Dumbbell;
+  if (lower.includes('child') || lower.includes('elder')) return Baby;
   if (lower.includes('pet')) return PawPrint;
-  if (lower.includes('event') || lower.includes('sound')) return Music;
-  if (lower.includes('legal')) return Scale;
+  if (lower.includes('event') || lower.includes('decor') || lower.includes('sound')) return Music;
+  if (lower.includes('legal') || lower.includes('consult')) return Scale;
+  if (lower.includes('clean')) return Sparkles;
   return Briefcase;
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
   Building2,
   Camera,
   CheckCircle2,
@@ -63,6 +64,8 @@ interface ProductProfilePageProps {
     comment: string;
   }) => Promise<void>;
   onReplySellerReview: (reviewId: string, reply: string) => Promise<void>;
+  isSaved?: boolean;
+  onToggleSave?: (product: MarketplaceProduct) => void;
 }
 
 export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
@@ -86,6 +89,8 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
   onSignIn,
   onSubmitSellerReview,
   onReplySellerReview,
+  isSaved = false,
+  onToggleSave,
 }) => {
   const [activeTab, setActiveTab] = useState<ProductProfileTab>('details');
   const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
@@ -153,12 +158,40 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
     onNavigateProduct(swipeList[nextIdx]);
   };
 
+  const canCyclePhotos = product.photos.length > 1;
+
+  const goPrevPhoto = () => {
+    if (!canCyclePhotos) return;
+    setImgFailed(false);
+    setSelectedPhotoIdx((prev) => (prev - 1 + product.photos.length) % product.photos.length);
+  };
+
+  const goNextPhoto = () => {
+    if (!canCyclePhotos) return;
+    setImgFailed(false);
+    setSelectedPhotoIdx((prev) => (prev + 1) % product.photos.length);
+  };
+
   // Keyboard arrow navigation when not typing in inputs
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (lightboxOpen) {
+        if (e.key === 'Escape') {
+          setLightboxOpen(false);
+        } else if (e.key === 'ArrowRight' && product.photos.length > 1) {
+          setImgFailed(false);
+          setSelectedPhotoIdx((prev) => (prev + 1) % product.photos.length);
+        } else if (e.key === 'ArrowLeft' && product.photos.length > 1) {
+          setImgFailed(false);
+          setSelectedPhotoIdx(
+            (prev) => (prev - 1 + product.photos.length) % product.photos.length
+          );
+        }
+        return;
+      }
       if (e.key === 'ArrowRight' && swipeList.length > 1) {
         const nextIdx = (currentPos + 1) % swipeList.length;
         onNavigateProduct(swipeList[nextIdx]);
@@ -169,7 +202,7 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentPos, onNavigateProduct, swipeList]);
+  }, [currentPos, lightboxOpen, onNavigateProduct, product.photos.length, swipeList]);
 
   // Seller statistics & listings
   const sellerListings = useMemo(
@@ -402,21 +435,27 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
                 </div>
               )}
 
-              {canSwipe && (
+              {canCyclePhotos && (
                 <>
                   <button
                     type="button"
-                    onClick={goPrevProduct}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      goPrevPhoto();
+                    }}
                     className="absolute left-2.5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 hover:bg-white text-[#181A1B] shadow-md flex items-center justify-center cursor-pointer"
-                    aria-label="Previous listing"
+                    aria-label="Previous photo"
                   >
                     <ChevronLeft size={20} />
                   </button>
                   <button
                     type="button"
-                    onClick={goNextProduct}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      goNextPhoto();
+                    }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 hover:bg-white text-[#181A1B] shadow-md flex items-center justify-center cursor-pointer"
-                    aria-label="Next listing"
+                    aria-label="Next photo"
                   >
                     <ChevronRight size={20} />
                   </button>
@@ -452,14 +491,30 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
                 <p className="text-xs font-semibold text-[#1B5E3F]">
                   {product.category} · Listed {product.createdAt}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onFlagProduct(product)}
-                  className="text-xs font-semibold text-[#5E6266] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Flag size={13} />
-                  <span>Report</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onToggleSave && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleSave(product)}
+                      className={`min-h-[38px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                        isSaved
+                          ? 'bg-[#EEF5F0] border-[#1B5E3F] text-[#1B5E3F]'
+                          : 'bg-white border-[#E5E3DC] text-[#42464A] hover:border-[#1B5E3F]'
+                      }`}
+                    >
+                      <Bookmark size={14} className={isSaved ? 'fill-[#1B5E3F]' : ''} />
+                      <span>{isSaved ? 'Saved' : 'Save'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onFlagProduct(product)}
+                    className="min-h-[38px] px-3 rounded-xl border border-[#FECACA] text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Flag size={13} />
+                    <span>Report</span>
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -745,6 +800,7 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
                 allowCall: product.allowCall,
                 allowWhatsApp: product.allowWhatsApp,
                 allowEmail: product.allowEmail,
+                contactInstructions: product.contactInstructions,
                 contextLabel: product.title,
               }}
               onContactInApp={() =>
@@ -1025,7 +1081,7 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
                 <button
                   type="submit"
                   disabled={submittingReview}
-                  className="min-h-[42px] px-5 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  className="w-full sm:w-auto min-h-[44px] px-5 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Send size={15} />
                   <span>{submittingReview ? 'Posting...' : 'Submit Seller Review'}</span>
@@ -1138,10 +1194,54 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
         </section>
       )}
 
-      {/* Fullscreen Photo Lightbox */}
+      {/* Bottom Back + Prev / Next Controls */}
+      <div className="bg-white rounded-2xl border border-[#E5E3DC] p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2.5">
+        <button
+          type="button"
+          onClick={onBack}
+          className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-sm font-semibold text-[#181A1B] inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <ArrowLeft size={16} />
+          <span>Back to Buy &amp; Sell</span>
+        </button>
+
+        {canSwipe && (
+          <div className="inline-flex items-center rounded-xl border border-[#D4D0C5] overflow-hidden bg-white ml-auto">
+            <button
+              type="button"
+              onClick={() => {
+                goPrevProduct();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="min-h-[42px] px-3.5 hover:bg-[#F3F2EE] text-xs sm:text-sm font-semibold text-[#181A1B] inline-flex items-center gap-1 cursor-pointer"
+              title="Previous product"
+            >
+              <ChevronLeft size={16} />
+              <span>Prev</span>
+            </button>
+            <span className="px-2.5 text-xs font-semibold text-[#5E6266] tabular-nums border-x border-[#E5E3DC]">
+              {currentPos + 1} / {swipeList.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                goNextProduct();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="min-h-[42px] px-3.5 hover:bg-[#1B5E3F] hover:text-white text-xs sm:text-sm font-semibold text-[#181A1B] inline-flex items-center gap-1 transition-colors cursor-pointer"
+              title="Next product"
+            >
+              <span>Next</span>
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Fullscreen Photo Lightbox with Photo Gallery Navigation */}
       {lightboxOpen && activePhoto && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => setLightboxOpen(false)}
@@ -1151,24 +1251,51 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-[#E5E3DC] flex items-center justify-between gap-3">
-              <span className="font-semibold text-sm text-[#181A1B] truncate">
-                {product.title}
-              </span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-semibold text-sm text-[#181A1B] truncate">
+                  {product.title}
+                </span>
+                {canCyclePhotos && (
+                  <span className="text-xs font-semibold text-[#5E6266] tabular-nums shrink-0">
+                    ({selectedPhotoIdx + 1} / {product.photos.length})
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setLightboxOpen(false)}
-                className="min-h-[38px] px-3 rounded-xl border border-[#E5E3DC] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[38px] px-3 rounded-xl border border-[#E5E3DC] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <X size={16} />
                 <span>Close</span>
               </button>
             </div>
-            <div className="bg-[#111] flex items-center justify-center max-h-[78vh]">
+            <div className="bg-[#111] relative flex items-center justify-center min-h-[300px] max-h-[78vh]">
               <img
                 src={activePhoto}
-                alt={product.title}
+                alt={`${product.title} — photo ${selectedPhotoIdx + 1}`}
                 className="max-h-[78vh] w-auto object-contain"
               />
+              {canCyclePhotos && (
+                <>
+                  <button
+                    type="button"
+                    onClick={goPrevPhoto}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 hover:bg-white text-[#181A1B] shadow-lg flex items-center justify-center cursor-pointer"
+                    aria-label="Previous photo"
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goNextPhoto}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 hover:bg-white text-[#181A1B] shadow-lg flex items-center justify-center cursor-pointer"
+                    aria-label="Next photo"
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

@@ -97,10 +97,16 @@
         "allowCall": { "type": "boolean" },
         "allowWhatsApp": { "type": "boolean" },
         "allowEmail": { "type": "boolean" },
+        "contactInstructions": { "type": "string", "maxLength": 500 },
         "websiteUrl": { "type": "string", "maxLength": 240 },
         "customLinks": { "type": "array" },
         "idNumberHash": { "type": "string", "minLength": 16, "maxLength": 64, "pattern": "^[a-f0-9]+$" },
         "idNumberMasked": { "type": "string", "maxLength": 24 },
+        "registrationIdType": { "type": "string", "enum": ["sa_id", "cipc"] },
+        "listingTier": { "type": "string", "enum": ["basic", "featured"] },
+        "cipcRegistered": { "type": "boolean" },
+        "tradeCertified": { "type": "boolean" },
+        "consentAcceptedAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -309,6 +315,7 @@
         "allowCall": { "type": "boolean" },
         "allowWhatsApp": { "type": "boolean" },
         "allowEmail": { "type": "boolean" },
+        "contactInstructions": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -397,7 +404,7 @@
         "reporterName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "reasonCategory": {
           "type": "string",
-          "enum": ["suspected_scam", "counterfeit_or_illegal", "fake_contact", "impersonation", "harassment_or_spam", "other"]
+          "enum": ["suspected_scam", "counterfeit_or_illegal", "fake_contact", "unresponsive", "impersonation", "harassment_or_spam", "other"]
         },
         "details": { "type": "string", "minLength": 3, "maxLength": 600 },
         "status": { "type": "string", "enum": ["open", "dismissed", "action_taken"] },
@@ -568,6 +575,30 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "banId", "uid", "appellantName", "message", "status", "createdAt", "updatedAt"]
+    },
+    "UserSavedLibrary": {
+      "title": "UserSavedLibrary",
+      "description": "User saved profiles and saved contact numbers stored under their private user path.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "savedProfiles": { "type": "array" },
+        "savedNumbers": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "savedProfiles", "savedNumbers", "updatedAt"]
+    },
+    "IdentityLock": {
+      "title": "IdentityLock",
+      "description": "Hashed uniqueness lock preventing duplicate provider registrations using the same phone number or SA ID / CIPC hash.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "providerId", "ownerUid", "createdAt"]
     }
   },
   "firestore": {
@@ -578,6 +609,10 @@
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
       "description": "Isolated private PII (phone, email) accessible only to the user and admins."
+    },
+    "/users/{userId}/saved/{docId}": {
+      "schema": { "$ref": "#/entities/UserSavedLibrary" },
+      "description": "Saved trade profiles and contact numbers owned by the signed-in user."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminUser" },
@@ -654,6 +689,10 @@
     "/banAppeals/{appealId}": {
       "schema": { "$ref": "#/entities/BanAppeal" },
       "description": "Reinstatement appeals submitted by banned users."
+    },
+    "/identityLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/IdentityLock" },
+      "description": "Non-enumerable hashed uniqueness locks preventing duplicate phone or SA ID / CIPC registrations."
     }
   }
 }

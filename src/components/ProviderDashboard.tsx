@@ -48,6 +48,7 @@ import {
   TermsConsentRecord,
 } from '../types';
 import { mergeCategoryLists } from '../data/seedData';
+import { ContactInstructionsEditor } from './ContactInstructionsEditor';
 import {
   evaluateProfileCompleteness,
   getProviderRatingStats,
@@ -543,6 +544,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         allowCall: draft.allowCall !== false,
         allowWhatsApp: draft.allowWhatsApp !== false,
         allowEmail: draft.allowEmail !== false,
+        contactInstructions: (draft.contactInstructions || '').trim(),
         customLinks: (draft.customLinks || [])
           .filter((l) => l.url && l.url.trim().length > 0)
           .map((l) => ({
@@ -1756,6 +1758,23 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                   <span>Email</span>
                 </label>
               </div>
+
+              <ContactInstructionsEditor
+                value={draft.contactInstructions || ''}
+                onChange={(val) => setDraft({ ...draft, contactInstructions: val })}
+                userInfo={{
+                  name: draft.ownerName || draft.businessName,
+                  phone: draft.phone,
+                  email: draft.email,
+                  area: draft.serviceArea,
+                  hoursLabel:
+                    draft.contactStartTime && draft.contactEndTime
+                      ? `${draft.contactStartTime}–${draft.contactEndTime}`
+                      : draft.workingHours,
+                  contextTitle: draft.businessName,
+                  mode: 'service',
+                }}
+              />
             </div>
 
             {/* Real SMS OTP Verification */}
@@ -2234,13 +2253,13 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
       {/* TAB 4: PAYMENT GATE (ONE-OFF / RECURRING WITH DAY / MULTI-MONTH ADVANCE) */}
       {tab === 'subscription' && (
         <div className="bg-white rounded-2xl border border-[#E5E3DC] p-6 space-y-5 max-w-2xl">
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-[#5E6266]">
-                Payment Gate · South African ZAR billing
+                Monthly Listing Subscription · South African ZAR billing
               </p>
               <h2 className="font-display text-2xl font-bold text-[#181A1B] mt-0.5">
-                R{monthlyPriceZar} / month rate
+                R{monthlyPriceZar} / month
               </h2>
             </div>
             <span
@@ -2252,10 +2271,10 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             </span>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] text-sm space-y-1">
+          <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] text-sm space-y-1.5">
             <p>
               <span className="text-[#5E6266]">Current period ends:</span>{' '}
-              <strong className="tabular-nums">{provider.subscriptionEndsAt}</strong>
+              <strong className="tabular-nums">{provider.subscriptionEndsAt || '—'}</strong>
             </p>
             <p className="text-xs text-[#6B7075]">
               Active payment gateway:{' '}

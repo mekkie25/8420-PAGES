@@ -113,6 +113,113 @@ export function validateSouthAfricanId(raw: string): SaIdValidationResult {
   };
 }
 
+export type RegistrationIdentifierType = 'sa_id' | 'cipc';
+
+export interface RegistrationValidationResult {
+  valid: boolean;
+  idType: RegistrationIdentifierType;
+  normalized: string;
+  masked: string;
+  error?: string;
+}
+
+export function maskCipcNumber(normalized: string): string {
+  const clean = (normalized || '').trim().toUpperCase();
+  if (!clean) return 'Verified CIPC';
+  if (clean.includes('/')) {
+    const parts = clean.split('/');
+    if (parts.length === 3) {
+      return `${parts[0]}/****${parts[1].slice(-2)}/${parts[2]}`;
+    }
+  }
+  if (clean.length <= 6) return `CIPC-${clean}`;
+  return `${clean.slice(0, 4)}****${clean.slice(-2)}`;
+}
+
+export function validateCipcNumber(raw: string): RegistrationValidationResult {
+  const trimmed = (raw || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!trimmed) {
+    return {
+      valid: false,
+      idType: 'cipc',
+      normalized: '',
+      masked: '',
+      error: 'Enter your CIPC enterprise or close corporation registration number (e.g. 2021/123456/07).',
+    };
+  }
+
+  // Standard SA CIPC formats: YYYY/NNNNNN/NN (e.g. 2019/458120/07 or 1998/012345/23) or B2008123456 or K2019123456
+  const slashMatch = /^(\d{4})\/(\d{6})\/(\d{2})$/.exec(trimmed);
+  if (slashMatch) {
+    const year = Number(slashMatch[1]);
+    const currentYear = new Date().getFullYear() + 1;
+    if (year < 1900 || year > currentYear) {
+      return {
+        valid: false,
+        idType: 'cipc',
+        normalized: trimmed,
+        masked: '',
+        error: `CIPC registration year (${year}) does not look valid.`,
+      };
+    }
+    return {
+      valid: true,
+      idType: 'cipc',
+      normalized: trimmed,
+      masked: maskCipcNumber(trimmed),
+    };
+  }
+
+  // Support compact 12-digit numeric or K/B-prefixed CIPC reference (e.g. K2021123456 or 202112345607)
+  const digitsOnly = extractDigits(trimmed);
+  if (/^\d{12}$/.test(digitsOnly)) {
+    const formatted = `${digitsOnly.slice(0, 4)}/${digitsOnly.slice(4, 10)}/${digitsOnly.slice(10, 12)}`;
+    const year = Number(digitsOnly.slice(0, 4));
+    if (year >= 1900 && year <= new Date().getFullYear() + 1) {
+      return {
+        valid: true,
+        idType: 'cipc',
+        normalized: formatted,
+        masked: maskCipcNumber(formatted),
+      };
+    }
+  }
+
+  if (/^[KB]\d{10,12}$/.test(trimmed)) {
+    return {
+      valid: true,
+      idType: 'cipc',
+      normalized: trimmed,
+      masked: maskCipcNumber(trimmed),
+    };
+  }
+
+  return {
+    valid: false,
+    idType: 'cipc',
+    normalized: trimmed,
+    masked: '',
+    error: 'Use standard CIPC format such as 2021/123456/07, 1998/012345/23, or K2021123456.',
+  };
+}
+
+export function validateSaIdOrCipc(
+  raw: string,
+  idType: RegistrationIdentifierType
+): RegistrationValidationResult {
+  if (idType === 'cipc') {
+    return validateCipcNumber(raw);
+  }
+  const sa = validateSouthAfricanId(raw);
+  return {
+    valid: sa.valid,
+    idType: 'sa_id',
+    normalized: sa.digits,
+    masked: sa.masked,
+    error: sa.error,
+  };
+}
+
 export async function sha256Hex(value: string): Promise<string> {
   const normalized = value.trim();
   if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {

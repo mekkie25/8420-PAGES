@@ -63,10 +63,12 @@ import { BanNoticeCard } from './BanNoticeCard';
 import { ImageCropApplyMeta, ImageCropModal, ImageCropMode } from './ImageCropModal';
 import { PaymentTermsModal } from './PaymentTermsModal';
 import { WaveLoader } from './WaveLoader';
+import { ContactInstructionsEditor } from './ContactInstructionsEditor';
 
 interface ProviderOnboardingWizardProps {
   categories: string[];
   monthlyPriceZar: number;
+  existingProviders?: ProviderProfile[];
   isSignedIn: boolean;
   userUid?: string | null;
   userEmail: string;
@@ -181,13 +183,23 @@ function createInitialForm(userName: string, userEmail: string, defaultCategory:
     allowCall: true,
     allowWhatsApp: true,
     allowEmail: true,
+    contactInstructions: '',
     websiteUrl: '',
   };
+}
+
+function normalizeZaPhoneDigits(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.startsWith('27') && digits.length >= 11) {
+    return `0${digits.slice(2)}`;
+  }
+  return digits;
 }
 
 export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> = ({
   categories,
   monthlyPriceZar,
+  existingProviders = [],
   isSignedIn,
   userUid,
   userEmail,
@@ -215,11 +227,12 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   const [smsBusy, setSmsBusy] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [submittingProgress, setSubmittingProgress] = useState(0);
   const [diagnosticReport, setDiagnosticReport] = useState<SaveDiagnosticReport | null>(null);
   const [createdProvider, setCreatedProvider] = useState<ProviderProfile | null>(null);
   const [copiedDetails, setCopiedDetails] = useState(false);
 
-  // Ephemeral plaintext SA ID (kept strictly in component memory, never saved to localStorage/Firestore)
+  // Ephemeral plaintext SA ID (kept strictly in memory, never stored)
   const [saIdInput, setSaIdInput] = useState('');
   const [signupBanBlock, setSignupBanBlock] = useState<BanRecord | null>(null);
   const [checkingBan, setCheckingBan] = useState(false);
@@ -324,7 +337,11 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     if (!saIdEval.valid) {
       setForm((prev) =>
         prev.idNumberHash || prev.idNumberMasked
-          ? { ...prev, idNumberHash: undefined, idNumberMasked: undefined }
+          ? {
+              ...prev,
+              idNumberHash: undefined,
+              idNumberMasked: undefined,
+            }
           : prev
       );
       return;
@@ -341,6 +358,18 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
       cancelled = true;
     };
   }, [saIdInput, saIdEval]);
+
+  useEffect(() => {
+    if (!submitting) {
+      setSubmittingProgress(0);
+      return;
+    }
+    setSubmittingProgress(18);
+    const interval = window.setInterval(() => {
+      setSubmittingProgress((prev) => (prev < 92 ? Math.min(92, prev + 9) : prev));
+    }, 220);
+    return () => window.clearInterval(interval);
+  }, [submitting]);
 
   // Persist auto-save toggle preference
   useEffect(() => {
@@ -652,6 +681,25 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
 
   const hasValidSaId = Boolean(form.idNumberHash && form.idNumberMasked) || saIdEval.valid;
 
+  const findDuplicateReason = (): string | null => {
+    const myPhone = normalizeZaPhoneDigits(form.phone || '');
+    if (myPhone.length >= 9) {
+      const dupPhone = existingProviders.find(
+        (p) => normalizeZaPhoneDigits(p.phone || '') === myPhone
+      );
+      if (dupPhone) {
+        return `This cellphone number (${form.phone}) is already linked to "${dupPhone.businessName}". Only one account per cellphone number is allowed.`;
+      }
+    }
+    if (form.idNumberHash) {
+      const dupId = existingProviders.find((p) => p.idNumberHash === form.idNumberHash);
+      if (dupId) {
+        return `This South African ID number is already registered on 8420 PAGES (${dupId.businessName}). Duplicate accounts are blocked.`;
+      }
+    }
+    return null;
+  };
+
   const validateBeforeSaveOrPay = (): boolean => {
     const validationReasons = collectProviderSaveValidationErrors(form, {
       isSignedIn,
@@ -659,6 +707,10 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
       requireSaId: true,
       saIdValid: hasValidSaId,
     });
+    const dupReason = findDuplicateReason();
+    if (dupReason) {
+      validationReasons.unshift(dupReason);
+    }
     if (validationReasons.length > 0) {
       setDiagnosticReport({
         summary: validationReasons[0],
@@ -698,12 +750,14 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         category: resolvedCategory,
         services: cleanServices,
         profileSections: syncedSections,
+        contactInstructions: (form.contactInstructions || '').trim(),
         subscriptionStatus: 'expired',
         ...(billingPlan ? { subscriptionPlan: billingPlan } : {}),
         ...(termsConsent ? { termsConsent } : {}),
       });
 
       if (payNow) {
+        setSubmittingProgress(75);
         await onActivateCheckout(
           created,
           gateway,
@@ -712,6 +766,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         );
       }
 
+      setSubmittingProgress(100);
       clearSavedDraft();
       setCreatedProvider(created);
     } catch (err) {
@@ -873,8 +928,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         {step === 1 && (
           <div className="space-y-4">
             <h2 className="font-display text-xl font-semibold text-[#181A1B]">
-              1. Who you are &amp; SMS phone verification
+              1. Business details &amp; SMS phone verification
             </h2>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div id="field-businessName">
                 <label className="block text-sm font-medium mb-1">
@@ -945,22 +1001,23 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               </div>
             </div>
 
-            {/* 13-Digit South African ID Verification (hashed locally) */}
-            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-2.5">
+            {/* 13-Digit SA ID Verification (hashed locally with SHA-256) */}
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-sm font-semibold text-[#181A1B] inline-flex items-center gap-1.5">
                   <ShieldCheck size={16} className="text-[#1B5E3F]" />
-                  <span>13-Digit South African ID Number *</span>
+                  <span>South African ID Number (13 digits) *</span>
                 </label>
                 {hasValidSaId && (
                   <span className="text-xs font-semibold text-[#1B5E3F] inline-flex items-center gap-1">
                     <CheckCircle2 size={14} />
                     <span>
-                      ID verified ({saIdEval.valid ? saIdEval.masked : form.idNumberMasked})
+                      Verified ({saIdEval.valid ? saIdEval.masked : form.idNumberMasked})
                     </span>
                   </span>
                 )}
               </div>
+
               <input
                 type="text"
                 inputMode="numeric"
@@ -975,9 +1032,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm font-mono"
               />
               <p className="text-xs text-[#5E6266] leading-relaxed">
-                Required once per new business to prevent fake or suspended accounts. For your privacy,
-                only a one-way cryptographic SHA-256 verification hash and masked digits are saved —
-                your full ID number is never stored.
+                Required once per business account to stop duplicate or banned accounts from
+                re-listing. Your SA ID is hashed directly in your browser (SHA-256) and never
+                stored in plaintext.
               </p>
               {saIdInput.trim().length > 0 && !saIdEval.valid && saIdEval.error && (
                 <p className="text-xs font-medium text-[#B91C1C]">{saIdEval.error}</p>
@@ -1241,6 +1298,23 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   <span>Email</span>
                 </label>
               </div>
+
+              <ContactInstructionsEditor
+                value={form.contactInstructions || ''}
+                onChange={(val) => setForm({ ...form, contactInstructions: val })}
+                userInfo={{
+                  name: form.ownerName || form.businessName,
+                  phone: form.phone,
+                  email: form.email,
+                  area: form.serviceArea,
+                  hoursLabel:
+                    form.contactStartTime && form.contactEndTime
+                      ? `${form.contactStartTime}–${form.contactEndTime}`
+                      : form.workingHours,
+                  contextTitle: form.businessName,
+                  mode: 'service',
+                }}
+              />
             </div>
           </div>
         )}
@@ -1539,17 +1613,17 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
           </div>
         )}
 
-        {/* STEP 5: READINESS CHECKLIST & PAYMENT GATE */}
+        {/* STEP 5: READINESS CHECKLIST & MONTHLY SUBSCRIPTION */}
         {step === 5 && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <h2 className="font-display text-xl font-semibold text-[#181A1B]">
-                  5. Readiness Checklist &amp; Payment Gate
+                  5. Profile Readiness &amp; Monthly Listing Subscription
                 </h2>
                 <p className="text-sm text-[#5E6266] mt-1">
-                  Standard directory rate: <strong>R{monthlyPriceZar} per month</strong> with zero
-                  commission on customer bookings.
+                  Standard rate: <strong>R{monthlyPriceZar} per month</strong>. Choose one-off,
+                  automatic monthly deduction, or pay multiple months in advance.
                 </p>
               </div>
               <div className="text-right shrink-0 px-3.5 py-2 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD]">
@@ -1615,9 +1689,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
 
             {/* Billing Option Selector */}
             <div className="space-y-3">
-              <p className="text-sm font-semibold text-[#181A1B]">Choose how you want to pay</p>
+                <p className="text-sm font-semibold text-[#181A1B]">Choose how you want to pay</p>
 
-              <div className="grid grid-cols-1 gap-3">
+                <div className="grid grid-cols-1 gap-3">
                 {/* Option 1: One-off payment */}
                 <label
                   className={`p-4 rounded-xl border transition-colors cursor-pointer flex items-start gap-3 ${
@@ -1874,7 +1948,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   if (!validateBeforeSaveOrPay()) return;
                   setShowTermsModal(true);
                 }}
-                className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-sm cursor-pointer"
+                className="w-full sm:w-auto min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-sm cursor-pointer"
               >
                 {submitting
                   ? 'Connecting checkout...'
@@ -1886,18 +1960,20 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 type="button"
                 disabled={submitting}
                 onClick={() => handleFinishAndPay(false)}
-                className="min-h-[48px] px-5 py-3 rounded-xl border border-[#D4D0C5] text-sm font-medium text-[#42464A] cursor-pointer"
+                className="w-full sm:w-auto min-h-[48px] px-5 py-3 rounded-xl border border-[#D4D0C5] text-sm font-medium text-[#42464A] cursor-pointer"
               >
-                Save without paying yet
+                Save draft &amp; pay later
               </button>
             </div>
           </div>
         )}
 
         {submitting && (
-          <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC]">
-            <WaveLoader size="sm" label="Saving your 8420 Pages listing..." />
-          </div>
+          <WaveLoader
+            fullScreen
+            progress={submittingProgress}
+            label="Saving your 8420 PAGES listing..."
+          />
         )}
 
         {stepError && (
@@ -1946,8 +2022,13 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   if (!hasValidSaId) {
                     setStepError(
                       saIdEval.error ||
-                        'Please enter a valid 13-digit South African ID number to continue.'
+                        'Please enter your valid 13-digit South African ID number to continue.'
                     );
+                    return;
+                  }
+                  const dupReason = findDuplicateReason();
+                  if (dupReason) {
+                    setStepError(dupReason);
                     return;
                   }
                   const mod = checkProhibitedContent([

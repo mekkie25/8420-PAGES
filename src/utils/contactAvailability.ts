@@ -22,6 +22,7 @@ export interface ContactTargetProfile {
   allowCall?: boolean;
   allowWhatsApp?: boolean;
   allowEmail?: boolean;
+  contactInstructions?: string;
   contextLabel?: string;
 }
 
@@ -324,6 +325,19 @@ export function sanitizeExternalWebsiteUrl(rawUrl?: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function sanitizePhoneForTel(phone?: string): string {
+  return (phone || '').replace(/[^+\d]/g, '');
+}
+
+export function getWhatsAppHref(phone?: string, message?: string): string {
+  const waDigitsOnly = (phone || '').replace(/\D/g, '');
+  if (waDigitsOnly.length < 9) return '';
+  const intl = waDigitsOnly.startsWith('0') ? `27${waDigitsOnly.slice(1)}` : waDigitsOnly;
+  return message
+    ? `https://wa.me/${intl}?text=${encodeURIComponent(message)}`
+    : `https://wa.me/${intl}`;
 }
 
 export function evaluateContactChannels(

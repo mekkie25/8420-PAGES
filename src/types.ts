@@ -4,6 +4,10 @@ export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 export type SubscriptionStatus = 'active' | 'expired';
 
+export type ListingTier = 'basic' | 'featured';
+
+export type RegistrationIdType = 'sa_id' | 'cipc';
+
 export type ServicePricingMode = 'fixed' | 'per_unit';
 
 export interface ServiceItem {
@@ -204,10 +208,16 @@ export interface ProviderProfile {
   allowCall?: boolean;
   allowWhatsApp?: boolean;
   allowEmail?: boolean;
+  contactInstructions?: string;
   websiteUrl?: string;
   customLinks?: ExternalLinkItem[];
   idNumberHash?: string;
   idNumberMasked?: string;
+  registrationIdType?: RegistrationIdType;
+  listingTier?: ListingTier;
+  cipcRegistered?: boolean;
+  tradeCertified?: boolean;
+  consentAcceptedAt?: string;
   publishedAt?: string;
   hasExtraPriceFiles?: boolean;
 }
@@ -340,6 +350,7 @@ export interface MarketplaceProduct {
   allowCall?: boolean;
   allowWhatsApp?: boolean;
   allowEmail?: boolean;
+  contactInstructions?: string;
 }
 
 export interface SellerReview {
@@ -393,6 +404,7 @@ export type ListingFlagReason =
   | 'suspected_scam'
   | 'counterfeit_or_illegal'
   | 'fake_contact'
+  | 'unresponsive'
   | 'impersonation'
   | 'harassment_or_spam'
   | 'other';
@@ -533,6 +545,30 @@ export interface BanAppeal {
   status: 'open' | 'reinstated' | 'rejected';
   adminNote?: string;
   createdAt: string;
+}
+
+export interface SavedProfileEntry {
+  targetType: 'provider' | 'product';
+  targetId: string;
+  title: string;
+  subtitle: string;
+  phone?: string;
+  savedAt: string;
+}
+
+export interface SavedNumberEntry {
+  id: string;
+  label: string;
+  phone: string;
+  note?: string;
+  providerId?: string;
+  savedAt: string;
+}
+
+export interface UserSavedLibrary {
+  savedProfiles: SavedProfileEntry[];
+  savedNumbers: SavedNumberEntry[];
+  updatedAt: string;
 }
 
 export interface MarketplaceState {

@@ -125,14 +125,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-5"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:px-16 md:py-5"
       role="dialog"
       aria-modal="true"
       aria-label={`Quick look: ${product.title}`}
       onClick={onClose}
     >
       <div
-        className="bg-white w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-t-3xl md:rounded-2xl border border-[#E5E3DC] shadow-2xl flex flex-col"
+        className="relative w-full max-w-3xl flex items-center justify-center"
         onClick={(e) => e.stopPropagation()}
         onTouchStart={(e) => {
           touchStartXRef.current = e.touches[0]?.clientX ?? null;
@@ -148,6 +148,30 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           }
         }}
       >
+        {canSwipe && (
+          <>
+            <button
+              type="button"
+              onClick={goPrev}
+              className="absolute left-2 md:-left-14 top-1/2 -translate-y-1/2 z-30 w-10 h-10 md:w-11 md:h-11 rounded-full bg-white/95 hover:bg-white text-[#181A1B] border border-[#E5E3DC] shadow-xl flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
+              aria-label="Previous product"
+              title="Previous product"
+            >
+              <ChevronLeft size={20} />
+            </button>
+            <button
+              type="button"
+              onClick={goNext}
+              className="absolute right-2 md:-right-14 top-1/2 -translate-y-1/2 z-30 w-10 h-10 md:w-11 md:h-11 rounded-full bg-white/95 hover:bg-white text-[#181A1B] border border-[#E5E3DC] shadow-xl flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
+              aria-label="Next product"
+              title="Next product"
+            >
+              <ChevronRight size={20} />
+            </button>
+          </>
+        )}
+
+        <div className="bg-white w-full max-h-[92vh] overflow-y-auto rounded-t-3xl md:rounded-2xl border border-[#E5E3DC] shadow-2xl flex flex-col">
         {/* Top Navigation & Category Swipe Bar */}
         <div className="sticky top-0 z-10 bg-white border-b border-[#E5E3DC] px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
@@ -188,29 +212,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </div>
 
             {canSwipe && (
-              <div className="inline-flex items-center border border-[#D4D0C5] rounded-lg overflow-hidden bg-white">
-                <button
-                  type="button"
-                  onClick={goPrev}
-                  className="min-h-[36px] px-2 hover:bg-[#F3F2EE] text-[#181A1B] flex items-center justify-center cursor-pointer"
-                  aria-label="Previous product"
-                  title="Previous product"
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <span className="px-2 text-[11px] font-semibold text-[#5E6266] tabular-nums border-x border-[#E5E3DC]">
-                  {currentPos + 1}/{swipeList.length}
-                </span>
-                <button
-                  type="button"
-                  onClick={goNext}
-                  className="min-h-[36px] px-2 hover:bg-[#F3F2EE] text-[#181A1B] flex items-center justify-center cursor-pointer"
-                  aria-label="Next product"
-                  title="Next product"
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </div>
+              <span className="px-2 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[11px] font-semibold text-[#5E6266] tabular-nums">
+                {currentPos + 1}/{swipeList.length}
+              </span>
             )}
 
             <button
@@ -248,27 +252,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-[#181A1B]/90 text-white text-xs font-bold">
                   SOLD
                 </div>
-              )}
-
-              {canSwipe && (
-                <>
-                  <button
-                    type="button"
-                    onClick={goPrev}
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-[#181A1B] shadow-md flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
-                    aria-label="Previous product"
-                  >
-                    <ChevronLeft size={18} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-[#181A1B] shadow-md flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
-                    aria-label="Next product"
-                  >
-                    <ChevronRight size={18} />
-                  </button>
-                </>
               )}
             </div>
 
@@ -370,36 +353,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
         </div>
 
-        {/* Sticky Footer CTA */}
-        <div className="px-4 sm:px-6 py-3.5 bg-[#FAF9F6] border-t border-[#E5E3DC] flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[42px] px-4 py-2 rounded-xl border border-[#D4D0C5] bg-white text-sm font-medium text-[#42464A] cursor-pointer"
-            >
-              Close
-            </button>
-            {canSwipe && (
-              <button
-                type="button"
-                onClick={goNext}
-                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-sm font-medium text-[#181A1B] inline-flex items-center gap-1 cursor-pointer"
-              >
-                <span>Next item</span>
-                <ChevronRight size={16} />
-              </button>
-            )}
-          </div>
-
+        {/* Footer CTA */}
+        <div className="px-4 sm:px-6 py-3.5 bg-[#FAF9F6] border-t border-[#E5E3DC] flex items-center justify-end">
           <button
             type="button"
             onClick={() => onOpenFullProfile(product)}
-            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full sm:w-auto min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <span>View Full Product &amp; Seller Profile</span>
             <ArrowRight size={17} />
           </button>
+        </div>
         </div>
       </div>
     </div>

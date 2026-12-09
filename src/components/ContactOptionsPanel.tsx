@@ -8,6 +8,7 @@ import {
   Mail,
   MessageCircle,
   MessageSquare,
+  MessageSquareText,
   Phone,
 } from 'lucide-react';
 import { ContactTargetProfile, evaluateContactChannels } from '../utils/contactAvailability';
@@ -32,7 +33,7 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
     suggestInApp: boolean;
   } | null>(null);
   const [openingChat, setOpeningChat] = useState(false);
-  const [copiedField, setCopiedField] = useState<'phone' | 'email' | null>(null);
+  const [copiedField, setCopiedField] = useState<'phone' | 'email' | 'instructions' | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setTick((t) => t + 1), 30000);
@@ -83,7 +84,7 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
     });
   };
 
-  const handleCopy = async (kind: 'phone' | 'email', value: string) => {
+  const handleCopy = async (kind: 'phone' | 'email' | 'instructions', value: string) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedField(kind);
@@ -92,6 +93,8 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
       // Ignore clipboard failures
     }
   };
+
+  const trimmedInstructions = (target.contactInstructions || '').trim();
 
   const isCallHoursBlocked =
     evaluation.call.configured &&
@@ -123,6 +126,50 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
           </span>
         </span>
       </div>
+
+      {/* Seller / Business Special Contact Message (hidden completely if blank) */}
+      {trimmedInstructions.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#DCE8E0] space-y-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1B5E3F]">
+            <MessageSquareText size={14} className="shrink-0" />
+            <span>Note from {target.displayName}</span>
+          </div>
+          <p className="text-xs sm:text-sm text-[#181A1B] leading-relaxed whitespace-pre-line">
+            {trimmedInstructions}
+          </p>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => handleCopy('instructions', trimmedInstructions)}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-xs font-semibold text-[#181A1B] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {copiedField === 'instructions' ? (
+                <>
+                  <Check size={13} className="text-[#1B5E3F]" />
+                  <span className="text-[#1B5E3F]">Message copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy size={13} />
+                  <span>Copy message</span>
+                </>
+              )}
+            </button>
+
+            {evaluation.whatsapp.availableNow && evaluation.whatsapp.href && (
+              <a
+                href={evaluation.whatsapp.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#1B5E3F] bg-[#EEF5F0] hover:bg-[#DFECE3] text-xs font-semibold text-[#1B5E3F] inline-flex items-center gap-1.5"
+              >
+                <MessageCircle size={13} />
+                <span>Open WhatsApp</span>
+              </a>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Primary Contact Options Grid */}
       <div className={`grid gap-2 ${compact ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'}`}>

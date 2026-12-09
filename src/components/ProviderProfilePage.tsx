@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Award,
+  Bookmark,
+  BookmarkCheck,
   CalendarCheck2,
   Check,
   CheckCircle2,
@@ -63,6 +65,10 @@ interface ProviderProfilePageProps {
   requests: ServiceRequest[];
   customer: CustomerAccount;
   isPreview?: boolean;
+  isSaved?: boolean;
+  savedNumberAlready?: boolean;
+  onToggleSave?: (provider: ProviderProfile) => void;
+  onSaveNumber?: (provider: ProviderProfile) => void;
   onLoadExtraPriceFiles?: (providerId: string) => Promise<AttachmentDoc[]>;
   onBack: () => void;
   onContactInApp: (provider: ProviderProfile, initialDraftMessage?: string) => void | Promise<void>;
@@ -113,6 +119,10 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   requests: _requests,
   customer,
   isPreview = false,
+  isSaved = false,
+  savedNumberAlready = false,
+  onToggleSave,
+  onSaveNumber,
   onLoadExtraPriceFiles,
   onBack,
   onContactInApp,
@@ -189,6 +199,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
     allowCall: provider.allowCall,
     allowWhatsApp: provider.allowWhatsApp,
     allowEmail: provider.allowEmail,
+    contactInstructions: provider.contactInstructions,
     contextLabel: provider.businessName,
   };
   const contactEval = evaluateContactChannels(contactTarget, new Date());
@@ -1100,8 +1111,8 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                   {sec.title} ({visibleReviews.length})
                 </h2>
                 <p className="text-base text-[#42464A]">
-                  Only customers who booked and finished a real job through 8420 Pages can leave a
-                  review.
+                  Verified reviews are permanently linked to this business listing ID (1 review per
+                  verified 8420 Pages user).
                 </p>
               </div>
               {avgRating && (
@@ -1295,27 +1306,57 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
+    <div className="space-y-5 md:space-y-6 w-full max-w-5xl mx-auto">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
         <button
           type="button"
           onClick={onBack}
-          className="min-h-[46px] px-4 py-2 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-base font-medium text-[#181A1B] inline-flex items-center gap-2 cursor-pointer"
+          className="w-full md:w-auto min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-sm sm:text-base font-medium text-[#181A1B] inline-flex items-center justify-center gap-2 cursor-pointer"
         >
           <ArrowLeft size={18} />
           <span>{isPreview ? 'Back to Profile Editor' : 'Back to businesses'}</span>
         </button>
 
         {!isPreview && (
-          <button
-            type="button"
-            onClick={() => onFlagProvider(provider)}
-            className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#E5E3DC] bg-white hover:border-[#FECACA] hover:text-[#B91C1C] text-xs font-semibold text-[#5E6266] inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Flag size={14} />
-            <span>Report / Flag Business</span>
-          </button>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
+            {onToggleSave && (
+              <button
+                type="button"
+                onClick={() => onToggleSave(provider)}
+                className={`w-full sm:w-auto min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  isSaved
+                    ? 'border-[#1B5E3F] bg-[#EEF5F0] text-[#1B5E3F]'
+                    : 'border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B]'
+                }`}
+              >
+                {isSaved ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}
+                <span>{isSaved ? 'Saved Profile' : 'Save Profile'}</span>
+              </button>
+            )}
+            {onSaveNumber && provider.phone && (
+              <button
+                type="button"
+                onClick={() => onSaveNumber(provider)}
+                className={`w-full sm:w-auto min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  savedNumberAlready
+                    ? 'border-[#1B5E3F] bg-[#EEF5F0] text-[#1B5E3F]'
+                    : 'border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B]'
+                }`}
+              >
+                <Phone size={14} />
+                <span>{savedNumberAlready ? 'Number Saved' : 'Save Number'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onFlagProvider(provider)}
+              className="w-full sm:w-auto min-h-[44px] px-3.5 py-2 rounded-xl border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-xs font-semibold text-[#B91C1C] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Flag size={14} />
+              <span>Report</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -1396,15 +1437,6 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                   ) : (
                     <span className="font-semibold text-[#1B5E3F]">New on 8420 Pages</span>
                   )}
-                  {provider.phoneVerified && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1 text-[#1B5E3F] font-medium">
-                        <ShieldCheck size={15} />
-                        Verified local business
-                      </span>
-                    </>
-                  )}
                 </div>
               </div>
             </div>
@@ -1418,7 +1450,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                   setSentSuccess(false);
                   setShowBookingModal(true);
                 }}
-                className="min-h-[48px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-base font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm sm:text-base font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
               >
                 <CalendarCheck2 size={18} />
                 <span>Book Now</span>
@@ -1438,7 +1470,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                   setHeaderNotice(null);
                   await onContactInApp(provider);
                 }}
-                className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#181A1B] hover:bg-[#2D3134] text-white text-base font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                className="w-full md:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-[#181A1B] hover:bg-[#2D3134] text-white text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
               >
                 <MessageSquare size={17} />
                 <span>Message in App</span>
@@ -1460,7 +1492,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                       setHeaderNotice(null);
                     }
                   }}
-                  className="min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] bg-white text-[#181A1B] text-base font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                  className="w-full md:w-auto min-h-[44px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] bg-white text-[#181A1B] text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                 >
                   <Phone size={17} className="text-[#1B5E3F]" />
                   <span>Call {provider.phone}</span>
@@ -1472,7 +1504,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                     const fresh = evaluateContactChannels(contactTarget, new Date());
                     setHeaderNotice(fresh.call.reason || 'User is not available.');
                   }}
-                  className="min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#FAF9F6] text-[#5E6266] text-base font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                  className="w-full md:w-auto min-h-[44px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#FAF9F6] text-[#5E6266] text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                 >
                   <Phone size={17} />
                   <span>Call</span>

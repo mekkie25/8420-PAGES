@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, MapPin, Star } from 'lucide-react';
+import { ArrowRight, Bookmark, MapPin, Star } from 'lucide-react';
 import { ProviderProfile } from '../types';
 import { getCategoryIcon, ProviderAvatar, SVG_PRESETS } from './PortfolioVisual';
 import { formatServicePriceDisplay } from '../utils/categoryExperiences';
@@ -14,6 +14,8 @@ interface ProviderCardProps {
   reviewCount: number;
   matchReason?: string;
   isRecommended?: boolean;
+  isSaved?: boolean;
+  onToggleSave?: (provider: ProviderProfile) => void;
   onSelect: (provider: ProviderProfile) => void;
 }
 
@@ -38,9 +40,13 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
   reviewCount,
   matchReason,
   isRecommended = false,
+  isSaved = false,
+  onToggleSave,
   onSelect,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+
+  const primaryArea = provider.serviceArea.split(',')[0]?.trim() || provider.serviceArea;
 
   const realWorkPhoto = provider.workPhotos.find(
     (wp) => wp.url && !wp.url.startsWith('svg:')
@@ -73,7 +79,6 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
   const CategoryIcon = getCategoryIcon(provider.category);
   const previewServices = provider.services.slice(0, 2);
   const remainingServicesCount = Math.max(0, provider.services.length - previewServices.length);
-  const primaryArea = provider.serviceArea.split(',')[0]?.trim() || provider.serviceArea;
   const activeSpecialOccasion = getActiveSpecialOccasionForDate(provider.specialOccasions, new Date());
 
   return (
@@ -88,6 +93,17 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
       <div>
         {/* Visual Showcase Header */}
         <div className="relative h-28 sm:h-36 md:h-40 w-full overflow-hidden bg-[#F3F2EE] border-b border-[#EFECE6]">
+          <div
+            className="absolute top-2.5 left-2.5 z-20 w-9 h-9 rounded-xl bg-white/95 border border-black/10 flex items-center justify-center shadow-sm"
+            title={provider.category}
+            aria-label={provider.category}
+          >
+            <CategoryIcon
+              className="w-4 h-4 md:w-[18px] md:h-[18px]"
+              style={{ color: showcaseFg }}
+            />
+          </div>
+
           {heroImageUrl && !imgFailed ? (
             provider.coverFitMode === 'contain_border' && heroImageUrl === provider.coverPhoto ? (
               <div className="relative w-full h-full bg-[#181A1B] flex items-center justify-center">
@@ -127,35 +143,45 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
             )
           ) : (
             <div
-              className="w-full h-full p-3.5 md:p-4 flex flex-col justify-between relative"
+              className="w-full h-full px-3.5 pb-3.5 pt-13 md:px-4 md:pb-4 md:pt-14 flex flex-col justify-end relative"
               style={{
                 background: `linear-gradient(135deg, ${showcaseBg} 0%, #FFFFFF 100%)`,
               }}
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="w-9 h-9 md:w-11 md:h-11 rounded-xl bg-white/90 border border-black/8 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
-                  <CategoryIcon
-                    className="w-4 h-4 md:w-5 md:h-5"
-                    style={{ color: showcaseFg }}
-                  />
-                </div>
-                <span
-                  className="text-[11px] font-semibold tracking-tight opacity-80 truncate"
-                  style={{ color: showcaseFg }}
-                >
-                  {svgPreset?.label || provider.category}
-                </span>
-              </div>
-              <p className="text-xs md:text-sm font-medium text-[#181A1B] line-clamp-2 leading-snug">
+              <span
+                className="text-[11px] font-semibold tracking-tight opacity-85 truncate"
+                style={{ color: showcaseFg }}
+              >
+                {svgPreset?.label || provider.category}
+              </span>
+              <p className="text-xs md:text-sm font-medium text-[#181A1B] line-clamp-2 leading-snug mt-0.5">
                 {showcaseCaption}
               </p>
             </div>
           )}
+
+          {onToggleSave && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSave(provider);
+              }}
+              className={`absolute top-2.5 right-2.5 z-20 min-h-[38px] min-w-[38px] rounded-xl border flex items-center justify-center cursor-pointer transition-colors shadow-xs ${
+                isSaved
+                  ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                  : 'bg-white/95 border-white/80 text-[#181A1B] hover:bg-[#EEF5F0]'
+              }`}
+              aria-label={isSaved ? 'Remove from Saved' : 'Save business profile'}
+            >
+              <Bookmark size={15} className={isSaved ? 'fill-white' : ''} />
+            </button>
+          )}
         </div>
 
         {/* Content Body */}
-        <div className="p-3.5 md:p-4 space-y-2.5 md:space-y-3">
-          {/* Unboxed Metadata Line */}
+        <div className="p-3 md:p-4 space-y-2 md:space-y-2.5">
+          {/* Metadata Line */}
           <div className="flex items-center justify-between gap-2 text-[11px] md:text-xs text-[#5E6266]">
             <div className="flex items-center gap-1.5 min-w-0 truncate">
               {isRecommended && (
@@ -189,7 +215,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
             <ProviderAvatar
               src={provider.profilePhoto}
               name={provider.businessName}
-              sizeClass="w-9 h-9 md:w-11 md:h-11"
+              sizeClass="w-10 h-10 md:w-11 md:h-11"
               shape={provider.avatarShape}
             />
             <div className="min-w-0 flex-1">
@@ -200,9 +226,9 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
             </div>
           </div>
 
-          {/* Today's Special Occasion Notice (e.g. Illness / Function) */}
+          {/* Today's Special Occasion Notice */}
           {activeSpecialOccasion && (
-            <p className="text-[11px] font-medium text-[#78350F] bg-[#FEF9EC] border border-[#F5E0A3] rounded-lg px-2.5 py-1.5 leading-snug">
+            <p className="text-[11px] font-medium text-[#78350F] bg-[#FEF9EC] border border-[#F5E0A3] rounded-lg px-2.5 py-1 leading-snug">
               Today:{' '}
               {activeSpecialOccasion.title ||
                 SPECIAL_OCCASION_REASON_LABELS[activeSpecialOccasion.reasonType]}
@@ -233,7 +259,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                 </div>
               ))}
               {remainingServicesCount > 0 && (
-                <p className="text-[11px] text-[#6B7075]">
+                <p className="hidden sm:block text-[11px] text-[#6B7075]">
                   +{remainingServicesCount} more service{remainingServicesCount === 1 ? '' : 's'}
                 </p>
               )}
@@ -246,23 +272,16 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
         </div>
       </div>
 
-      {/* Footer Area & Action */}
-      <div className="px-3.5 pb-3.5 md:px-4 md:pb-4 pt-2.5 border-t border-[#F0EEE8] flex items-center justify-between gap-2 bg-[#FCFBF9]">
-        <div className="flex items-center gap-1.5 min-w-0 text-[11px] md:text-xs text-[#5E6266]">
-          <MapPin className="w-3.5 h-3.5 shrink-0 text-[#7A7E82]" />
+      {/* Footer Action */}
+      <div className="px-3 pb-3 md:px-4 md:pb-4 pt-2 border-t border-[#F0EEE8] flex items-center justify-between gap-2 bg-[#FCFBF9]">
+        <span className="inline-flex items-center gap-1 text-xs text-[#5E6266] truncate">
+          <MapPin className="w-3.5 h-3.5 shrink-0 text-[#6B7075]" />
           <span className="truncate">{primaryArea}</span>
-        </div>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect(provider);
-          }}
-          className="min-h-[34px] md:min-h-[38px] px-3 md:px-3.5 py-1.5 rounded-xl bg-[#181A1B] group-hover:bg-[#1B5E3F] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
+        </span>
+        <span className="inline-flex items-center gap-1 text-xs md:text-sm font-semibold text-[#1B5E3F] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
           <span>View &amp; Book</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+          <ArrowRight className="w-4 h-4" />
+        </span>
       </div>
     </article>
   );

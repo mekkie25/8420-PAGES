@@ -42,7 +42,7 @@ export function collectProviderSaveValidationErrors(
 
   if (options.requireSaId && !options.saIdValid) {
     reasons.push(
-      'A valid 13-digit South African ID number is required to register a new business.'
+      'A valid 13-digit South African ID number or CIPC registration number is required to register a new business.'
     );
   }
 
@@ -258,5 +258,5 @@ export function buildSupportMailtoHref(
     .filter(Boolean)
     .join('\n');
 
-  return `mailto:mypostcodepages@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return `mailto:support@8420pages.co.za?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
