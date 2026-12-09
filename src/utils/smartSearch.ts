@@ -965,6 +965,17 @@ export function runSmartLocalSearch(params: {
       normalizeText(`${w.caption} ${w.subCategory || ''}`)
     );
 
+    const sectionTexts = (provider.profileSections || [])
+      .filter((sec) => sec.enabled)
+      .map((sec) =>
+        normalizeText(
+          `${sec.title} ${sec.content || ''} ${(sec.entries || [])
+            .map((e) => `${e.heading} ${e.badge || ''} ${e.detail || ''}`)
+            .join(' ')}`
+        )
+      )
+      .filter(Boolean);
+
     const combinedText = [
       nameText,
       catText,
@@ -972,6 +983,7 @@ export function runSmartLocalSearch(params: {
       qualText,
       ...serviceTexts,
       ...photoTexts,
+      ...sectionTexts,
     ].join(' ');
     const combinedWords = combinedText.split(' ').filter(Boolean);
 
@@ -1008,7 +1020,8 @@ export function runSmartLocalSearch(params: {
       }
       if (
         containsWholeOrStem(qualText, qualText.split(' '), token) ||
-        photoTexts.some((pt) => containsWholeOrStem(pt, pt.split(' '), token))
+        photoTexts.some((pt) => containsWholeOrStem(pt, pt.split(' '), token)) ||
+        sectionTexts.some((st) => containsWholeOrStem(st, st.split(' '), token))
       ) {
         score += 5;
         if (!matchedPhrases.includes(token)) matchedPhrases.push(token);

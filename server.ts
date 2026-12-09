@@ -16,6 +16,8 @@ import type {
   MarketplaceState,
   ProviderProfile,
   Review,
+  SubscriptionBillingPlan,
+  SubscriptionBillingPlanType,
 } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -41,6 +43,7 @@ interface CheckoutRecord {
   providerId: string;
   gateway: 'payfast' | 'yoco' | 'demo';
   amountZar: number;
+  billingPlan: SubscriptionBillingPlan;
   status: 'pending' | 'paid';
   createdAt: number;
 }
@@ -689,12 +692,61 @@ async function startServer() {
   });
 
   // South African Payments: Create PayFast or Yoco Checkout
+  function normalizeCheckoutBillingPlan(
+    raw: unknown,
+    amountZar: number
+  ): SubscriptionBillingPlan {
+    const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<SubscriptionBillingPlan>;
+    const planType: SubscriptionBillingPlanType =
+      obj.planType === 'monthly_recurring' || obj.planType === 'multi_month'
+        ? obj.planType
+        : 'one_off';
+    const months =
+      planType === 'multi_month'
+        ? Math.max(2, Math.min(24, Math.round(Number(obj.months) || 3)))
+        : 1;
+    const plan: SubscriptionBillingPlan = {
+      planType,
+      months,
+      totalAmountZar: amountZar,
+    };
+    if (planType === 'monthly_recurring') {
+      const rawDay = Number(obj.billingDayOfMonth);
+      plan.billingDayOfMonth = Number.isFinite(rawDay)
+        ? Math.max(1, Math.min(28, Math.round(rawDay)))
+        : 1;
+    }
+    if (typeof obj.acceptedTermsAt === 'string' && obj.acceptedTermsAt.trim()) {
+      plan.acceptedTermsAt = obj.acceptedTermsAt.trim().slice(0, 40);
+    }
+    return plan;
+  }
+
+  function getNextPayFastBillingDate(dayOfMonth: number): string {
+    const safeDay = Math.max(1, Math.min(28, Math.round(dayOfMonth)));
+    // Use Africa/Johannesburg (+02:00) calendar date
+    const nowZa = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    let year = nowZa.getUTCFullYear();
+    let month = nowZa.getUTCMonth();
+    if (nowZa.getUTCDate() > safeDay) {
+      month += 1;
+      if (month > 11) {
+        month = 0;
+        year += 1;
+      }
+    }
+    const mm = String(month + 1).padStart(2, '0');
+    const dd = String(safeDay).padStart(2, '0');
+    return `${year}-${mm}-${dd}`;
+  }
+
   app.post('/api/payments/create-checkout', async (req, res) => {
     const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId.trim() : '';
     const businessName =
       typeof req.body?.businessName === 'string' ? req.body.businessName.trim().slice(0, 80) : '8420 Business';
     const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
-    const amountZar = Math.max(1, Math.min(10000, Math.round(Number(req.body?.amountZar) || 149)));
+    const amountZar = Math.max(1, Math.min(100000, Math.round(Number(req.body?.amountZar) || 149)));
+    const billingPlan = normalizeCheckoutBillingPlan(req.body?.billingPlan, amountZar);
     const requestedGateway = req.body?.gateway as 'payfast' | 'yoco' | 'auto' | undefined;
 
     if (!providerId) {
@@ -727,7 +779,13 @@ async function startServer() {
             currency: 'ZAR',
             successUrl: `${origin}/?payment=success&gateway=yoco&providerId=${encodeURIComponent(providerId)}&checkoutId=${checkoutId}`,
             cancelUrl: `${origin}/?payment=cancelled&providerId=${encodeURIComponent(providerId)}`,
-            metadata: { providerId, checkoutId, businessName },
+            metadata: {
+              providerId,
+              checkoutId,
+              businessName,
+              planType: billingPlan.planType,
+              months: String(billingPlan.months),
+            },
           }),
         });
         const data = (await yocoResp.json()) as { id?: string; redirectUrl?: string; message?: string };
@@ -739,6 +797,7 @@ async function startServer() {
           providerId,
           gateway: 'yoco',
           amountZar,
+          billingPlan,
           status: 'pending',
           createdAt: Date.now(),
         });
@@ -747,6 +806,8 @@ async function startServer() {
           checkoutId,
           yocoCheckoutId: data.id,
           checkoutUrl: data.redirectUrl,
+          amountZar,
+          billingPlan,
         });
         return;
       } catch (err) {
@@ -763,6 +824,13 @@ async function startServer() {
         ? 'https://sandbox.payfast.co.za/eng/process'
         : 'https://www.payfast.co.za/eng/process';
 
+      const planDescriptor =
+        billingPlan.planType === 'monthly_recurring'
+          ? 'Monthly Recurring'
+          : billingPlan.planType === 'multi_month'
+          ? `${billingPlan.months}-Month Advance`
+          : '1-Month Pass';
+
       const formFields: Record<string, string> = {
         merchant_id: process.env.PAYFAST_MERCHANT_ID!.trim(),
         merchant_key: process.env.PAYFAST_MERCHANT_KEY!.trim(),
@@ -772,11 +840,16 @@ async function startServer() {
         email_address: email || 'mypostcodepages@gmail.com',
         m_payment_id: checkoutId,
         amount: amountZar.toFixed(2),
-        item_name: `8420 Pages Listing - ${businessName}`.slice(0, 95),
-        subscription_type: '1',
-        recurring_amount: amountZar.toFixed(2),
-        frequency: '3',
-        cycles: '0',
+        item_name: `8420 Pages (${planDescriptor}) - ${businessName}`.slice(0, 95),
+        ...(billingPlan.planType === 'monthly_recurring'
+          ? {
+              subscription_type: '1',
+              billing_date: getNextPayFastBillingDate(billingPlan.billingDayOfMonth || 1),
+              recurring_amount: amountZar.toFixed(2),
+              frequency: '3',
+              cycles: '0',
+            }
+          : {}),
       };
       formFields.signature = buildPayFastSignature(formFields, process.env.PAYFAST_PASSPHRASE);
 
@@ -785,6 +858,7 @@ async function startServer() {
         providerId,
         gateway: 'payfast',
         amountZar,
+        billingPlan,
         status: 'pending',
         createdAt: Date.now(),
       });
@@ -794,6 +868,8 @@ async function startServer() {
         checkoutId,
         actionUrl,
         formFields,
+        amountZar,
+        billingPlan,
       });
       return;
     }
@@ -804,6 +880,7 @@ async function startServer() {
       providerId,
       gateway: 'demo',
       amountZar,
+      billingPlan,
       status: 'pending',
       createdAt: Date.now(),
     });
@@ -811,6 +888,7 @@ async function startServer() {
       mode: 'sandbox_demo',
       checkoutId,
       amountZar,
+      billingPlan,
       message: 'PayFast / Yoco keys are not configured yet — running sandbox demo payment.',
     });
   });
@@ -845,6 +923,8 @@ async function startServer() {
         verified: record.status === 'paid',
         providerId: record.providerId,
         gateway: 'yoco',
+        amountZar: record.amountZar,
+        billingPlan: record.billingPlan,
       });
       return;
     }
@@ -854,6 +934,8 @@ async function startServer() {
         verified: record.status === 'paid',
         providerId: record.providerId,
         gateway: 'payfast',
+        amountZar: record.amountZar,
+        billingPlan: record.billingPlan,
       });
       return;
     }
@@ -864,6 +946,8 @@ async function startServer() {
       verified: true,
       providerId: record.providerId,
       gateway: 'demo',
+      amountZar: record.amountZar,
+      billingPlan: record.billingPlan,
     });
   });
 

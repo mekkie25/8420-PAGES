@@ -1,24 +1,63 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  CalendarDays,
   Check,
+  CheckCircle2,
+  Circle,
+  Copy,
   CreditCard,
+  Image as ImageIcon,
+  LifeBuoy,
   LogIn,
   Phone,
+  RefreshCw,
+  RotateCcw,
+  Save,
   ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
   Upload,
 } from 'lucide-react';
-import { IntegrationStatus, PortfolioPhoto, ProviderProfile } from '../types';
+import {
+  IntegrationStatus,
+  PortfolioPhoto,
+  ProviderProfile,
+  QualificationItem,
+  SubscriptionBillingPlan,
+  SubscriptionBillingPlanType,
+} from '../types';
 import { evaluateProfileCompleteness } from '../utils/profileCompleteness';
-import { compressImageFile } from '../utils/imageCompress';
 import { checkProhibitedContent } from '../utils/contentModeration';
+import {
+  applyQualificationsToSections,
+  formatQualificationSummary,
+  getDefaultProfileSections,
+} from '../utils/profileSections';
+import {
+  DEFAULT_WORKING_SCHEDULE,
+  formatWorkingScheduleSummary,
+} from '../utils/workingSchedule';
+import {
+  buildSupportMailtoHref,
+  collectProviderSaveValidationErrors,
+  diagnoseCloudSaveError,
+  SaveDiagnosticReport,
+} from '../utils/saveDiagnostics';
+import { ProviderAvatar } from './PortfolioVisual';
 import { CategorizedPhotosEditor, ServiceCatalogEditor } from './ProviderCatalogEditor';
+import { WorkingHoursEditor } from './WorkingHoursEditor';
+import { QualificationsEditor } from './QualificationsEditor';
+import { ImageCropModal, ImageCropMode } from './ImageCropModal';
+import { PaymentTermsModal } from './PaymentTermsModal';
 
 interface ProviderOnboardingWizardProps {
   categories: string[];
   monthlyPriceZar: number;
   isSignedIn: boolean;
+  userUid?: string | null;
   userEmail: string;
   userName: string;
   integrationStatus: IntegrationStatus;
@@ -27,7 +66,8 @@ interface ProviderOnboardingWizardProps {
   onCompleteSignup: (providerData: Partial<ProviderProfile>) => Promise<ProviderProfile>;
   onActivateCheckout: (
     provider: ProviderProfile,
-    gateway: 'payfast' | 'yoco' | 'auto'
+    gateway: 'payfast' | 'yoco' | 'auto',
+    billingPlan?: SubscriptionBillingPlan
   ) => Promise<void>;
 }
 
@@ -45,47 +85,67 @@ const DEMO_WORK_OPTIONS = [
   { url: 'svg:beauty-hair', label: 'Beauty / hair sample' },
 ];
 
-export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> = ({
-  categories,
-  monthlyPriceZar,
-  isSignedIn,
-  userEmail,
-  userName,
-  integrationStatus,
-  onSignIn,
-  onCancel,
-  onCompleteSignup,
-  onActivateCheckout,
-}) => {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [smsSent, setSmsSent] = useState(false);
-  const [smsDemoCode, setSmsDemoCode] = useState('');
-  const [smsNotice, setSmsNotice] = useState('');
-  const [smsCode, setSmsCode] = useState('');
-  const [smsError, setSmsError] = useState('');
-  const [smsBusy, setSmsBusy] = useState(false);
+interface DraftSnapshot {
+  step: 1 | 2 | 3 | 4;
+  form: ProviderProfile;
+  customCategory: string;
+  billingPlanType: SubscriptionBillingPlanType;
+  billingMonths: number;
+  billingDayOfMonth: number;
+  updatedAt: string;
+}
 
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState('');
-  const [createdProvider, setCreatedProvider] = useState<ProviderProfile | null>(null);
+const DRAFT_STORAGE_PREFIX = '8420_onboarding_draft_v2_';
 
-  const [form, setForm] = useState<ProviderProfile>({
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function getDefaultInitialAvatar(businessName: string, ownerName: string): string {
+  const letters = (businessName || ownerName || '84')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase();
+  return `avatar:${letters || '84'}:#1B5E3F`;
+}
+
+function createInitialForm(userName: string, userEmail: string, defaultCategory: string): ProviderProfile {
+  return {
     id: 'draft',
     ownerUid: 'draft',
     businessName: '',
     ownerName: userName || '',
-    category: categories[0] || 'Plumbing',
+    category: defaultCategory,
     description: '',
     services: [],
     serviceArea: 'Postmasburg Town & surrounding areas',
-    workingHours: 'Mon–Fri 08:00–17:00, Sat 08:00–13:00',
+    workingHours: formatWorkingScheduleSummary(DEFAULT_WORKING_SCHEDULE),
+    workingSchedule: DEFAULT_WORKING_SCHEDULE,
+    specialOccasions: [],
+    publicHolidayPolicy: {
+      enabled: false,
+      mode: 'closed',
+      openTime: '09:00',
+      closeTime: '13:00',
+      note: '',
+    },
     phone: '',
     phoneVerified: false,
     email: userEmail || '',
-    profilePhoto: 'avatar:NP:#1B5E3F',
+    profilePhoto: getDefaultInitialAvatar('', userName),
+    coverPhoto: '',
     workPhotos: [],
     yearsExperience: 3,
     qualifications: '',
+    qualificationsList: [],
     approvalStatus: 'pending',
     subscriptionStatus: 'expired',
     subscriptionEndsAt: '',
@@ -99,11 +159,118 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     allowWhatsApp: true,
     allowEmail: true,
     websiteUrl: '',
-  });
+  };
+}
 
-  const [stepError, setStepError] = useState('');
+export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> = ({
+  categories,
+  monthlyPriceZar,
+  isSignedIn,
+  userUid,
+  userEmail,
+  userName,
+  integrationStatus,
+  onSignIn,
+  onCancel,
+  onCompleteSignup,
+  onActivateCheckout,
+}) => {
+  const draftKey = `${DRAFT_STORAGE_PREFIX}${userUid || 'guest'}`;
+  const guestDraftKey = `${DRAFT_STORAGE_PREFIX}guest`;
+
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [smsSent, setSmsSent] = useState(false);
+  const [smsDemoCode, setSmsDemoCode] = useState('');
+  const [smsNotice, setSmsNotice] = useState('');
+  const [smsCode, setSmsCode] = useState('');
+  const [smsError, setSmsError] = useState('');
+  const [smsBusy, setSmsBusy] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [diagnosticReport, setDiagnosticReport] = useState<SaveDiagnosticReport | null>(null);
+  const [createdProvider, setCreatedProvider] = useState<ProviderProfile | null>(null);
+  const [copiedDetails, setCopiedDetails] = useState(false);
+
+  const [form, setForm] = useState<ProviderProfile>(() =>
+    createInitialForm(userName, userEmail, categories[0] || 'Plumbing')
+  );
   const [customCategory, setCustomCategory] = useState('');
+  const [stepError, setStepError] = useState('');
 
+  // Auto-save draft state
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('8420_onboarding_autosave_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [lastDraftSavedAt, setLastDraftSavedAt] = useState<string>('');
+  const [restoredDraftNotice, setRestoredDraftNotice] = useState(false);
+  const [hydratedDraftKey, setHydratedDraftKey] = useState<string>('');
+
+  // Payment Gate billing selection state
+  const [billingPlanType, setBillingPlanType] =
+    useState<SubscriptionBillingPlanType>('monthly_recurring');
+  const [billingMonths, setBillingMonths] = useState<number>(10);
+  const [billingDayOfMonth, setBillingDayOfMonth] = useState<number>(() =>
+    Math.min(28, Math.max(1, new Date().getDate()))
+  );
+  const [showTermsModal, setShowTermsModal] = useState(false);
+
+  // Interactive image cropper modal state
+  const [cropSession, setCropSession] = useState<{
+    imageSrc: string;
+    mode: ImageCropMode;
+    photoId?: string;
+    caption?: string;
+    subCategory?: string;
+  } | null>(null);
+
+  // Hydrate saved draft once per user key (falling back to guest draft if user just signed in)
+  useEffect(() => {
+    if (hydratedDraftKey === draftKey) return;
+    try {
+      const raw =
+        localStorage.getItem(draftKey) ||
+        (draftKey !== guestDraftKey ? localStorage.getItem(guestDraftKey) : null);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<DraftSnapshot>;
+        if (parsed.form) {
+          setForm((prev) => ({
+            ...prev,
+            ...parsed.form,
+            ownerName: parsed.form?.ownerName || userName || prev.ownerName,
+            email: parsed.form?.email || userEmail || prev.email,
+          }));
+          if (parsed.step && [1, 2, 3, 4].includes(parsed.step)) {
+            setStep(parsed.step);
+          }
+          if (typeof parsed.customCategory === 'string') {
+            setCustomCategory(parsed.customCategory);
+          }
+          if (parsed.billingPlanType) {
+            setBillingPlanType(parsed.billingPlanType);
+          }
+          if (typeof parsed.billingMonths === 'number') {
+            setBillingMonths(Math.max(2, Math.min(24, parsed.billingMonths)));
+          }
+          if (typeof parsed.billingDayOfMonth === 'number') {
+            setBillingDayOfMonth(Math.max(1, Math.min(28, parsed.billingDayOfMonth)));
+          }
+          if (parsed.updatedAt) {
+            setLastDraftSavedAt(parsed.updatedAt);
+          }
+          setRestoredDraftNotice(true);
+        }
+      }
+    } catch {
+      // Ignore malformed draft
+    }
+    setHydratedDraftKey(draftKey);
+  }, [draftKey, guestDraftKey, hydratedDraftKey, userName, userEmail]);
+
+  // Keep user details synced when Google Sign-In completes
   useEffect(() => {
     setForm((prev) => ({
       ...prev,
@@ -112,7 +279,108 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     }));
   }, [userName, userEmail]);
 
+  // Persist auto-save toggle preference
+  useEffect(() => {
+    try {
+      localStorage.setItem('8420_onboarding_autosave_enabled', String(autoSaveEnabled));
+    } catch {
+      // Ignore storage error
+    }
+  }, [autoSaveEnabled]);
+
+  // Debounced auto-save draft to localStorage on every edit
+  useEffect(() => {
+    if (!autoSaveEnabled || createdProvider || hydratedDraftKey !== draftKey) return;
+    const timer = window.setTimeout(() => {
+      const nowTime = new Date().toLocaleTimeString('en-ZA', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      const snapshot: DraftSnapshot = {
+        step,
+        form,
+        customCategory,
+        billingPlanType,
+        billingMonths,
+        billingDayOfMonth,
+        updatedAt: nowTime,
+      };
+      try {
+        localStorage.setItem(draftKey, JSON.stringify(snapshot));
+        setLastDraftSavedAt(nowTime);
+      } catch {
+        // Fallback if images exceed browser localStorage 5MB quota: save all text, schedule & qualifications cleanly
+        try {
+          const lightSnapshot: DraftSnapshot = {
+            ...snapshot,
+            form: {
+              ...form,
+              coverPhoto: form.coverPhoto?.startsWith('data:') ? '' : form.coverPhoto,
+              workPhotos: form.workPhotos.filter((wp) => !wp.url.startsWith('data:')),
+            },
+          };
+          localStorage.setItem(draftKey, JSON.stringify(lightSnapshot));
+          setLastDraftSavedAt(`${nowTime} (text & schedule)`);
+        } catch {
+          // Storage full
+        }
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoSaveEnabled,
+    createdProvider,
+    hydratedDraftKey,
+    draftKey,
+    step,
+    form,
+    customCategory,
+    billingPlanType,
+    billingMonths,
+    billingDayOfMonth,
+  ]);
+
+  const clearSavedDraft = () => {
+    try {
+      localStorage.removeItem(draftKey);
+      localStorage.removeItem(guestDraftKey);
+    } catch {
+      // Ignore
+    }
+    setLastDraftSavedAt('');
+    setRestoredDraftNotice(false);
+  };
+
+  const handleResetAllFields = () => {
+    clearSavedDraft();
+    setForm(createInitialForm(userName, userEmail, categories[0] || 'Plumbing'));
+    setCustomCategory('');
+    setStep(1);
+    setStepError('');
+    setDiagnosticReport(null);
+  };
+
   const completeness = evaluateProfileCompleteness(form);
+  const resolvedCategory =
+    form.category === 'Other Services' && customCategory.trim().length >= 2
+      ? customCategory.trim().slice(0, 60)
+      : form.category;
+
+  const selectedMonthsCount =
+    billingPlanType === 'multi_month' ? Math.max(2, Math.min(24, billingMonths)) : 1;
+  const computedTotalZar = monthlyPriceZar * selectedMonthsCount;
+
+  const selectedBillingPlan: SubscriptionBillingPlan = useMemo(
+    () => ({
+      planType: billingPlanType,
+      months: selectedMonthsCount,
+      ...(billingPlanType === 'monthly_recurring' ? { billingDayOfMonth } : {}),
+      amountZar: computedTotalZar,
+      termsAcceptedAt: new Date().toISOString(),
+    }),
+    [billingPlanType, selectedMonthsCount, billingDayOfMonth, computedTotalZar]
+  );
 
   const handleSendSmsOtp = async () => {
     if (form.phone.trim().length < 9) {
@@ -155,13 +423,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         phone: data.normalizedPhone || prev.phone,
         phoneVerified: true,
         profilePhoto: prev.profilePhoto.startsWith('avatar:')
-          ? `avatar:${(prev.businessName || prev.ownerName || '84')
-              .split(' ')
-              .filter(Boolean)
-              .slice(0, 2)
-              .map((w) => w[0])
-              .join('')
-              .toUpperCase()}:#1B5E3F`
+          ? getDefaultInitialAvatar(prev.businessName, prev.ownerName)
           : prev.profilePhoto,
       }));
     } catch (err) {
@@ -171,107 +433,139 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     }
   };
 
-  const handleFileUpload = async (
+  const handleOpenCropForUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    target: 'profile' | 'cover'
+    mode: 'profile' | 'cover'
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setDiagnosticReport(null);
+    setStepError('');
     try {
-      const url = await compressImageFile(file, target === 'cover' ? 760 : 560, 0.62);
-      if (target === 'profile') {
-        setForm((prev) => ({ ...prev, profilePhoto: url }));
-      } else {
-        setForm((prev) => ({ ...prev, coverPhoto: url }));
-      }
+      const dataUrl = await readFileAsDataUrl(file);
+      setCropSession({ imageSrc: dataUrl, mode });
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Could not load image.');
+      setStepError(err instanceof Error ? err.message : 'Could not load selected image.');
     }
   };
 
-  const handleWorkFileUpload = async (
+  const handleWorkFileUploadWithCrop = async (
     file: File,
     caption: string,
     photoSubCategory: string
   ) => {
+    setDiagnosticReport(null);
+    setStepError('');
     try {
-      const url = await compressImageFile(file, 560, 0.62);
-      const photo: PortfolioPhoto = {
-        id: `wp-${Date.now()}`,
-        url,
+      const dataUrl = await readFileAsDataUrl(file);
+      setCropSession({
+        imageSrc: dataUrl,
+        mode: 'work',
         caption: caption.trim() || file.name.replace(/\.[^.]+$/, ''),
         subCategory: photoSubCategory,
-      };
-      setForm((prev) => ({ ...prev, workPhotos: [...prev.workPhotos, photo] }));
+      });
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Could not load image.');
+      setStepError(err instanceof Error ? err.message : 'Could not read image.');
     }
+  };
+
+  const handleApplyCroppedImage = (croppedDataUrl: string) => {
+    if (!cropSession) return;
+    if (cropSession.mode === 'profile') {
+      setForm((prev) => ({ ...prev, profilePhoto: croppedDataUrl }));
+    } else if (cropSession.mode === 'cover') {
+      setForm((prev) => ({ ...prev, coverPhoto: croppedDataUrl }));
+    } else if (cropSession.mode === 'work') {
+      if (cropSession.photoId) {
+        setForm((prev) => ({
+          ...prev,
+          workPhotos: prev.workPhotos.map((wp) =>
+            wp.id === cropSession.photoId ? { ...wp, url: croppedDataUrl } : wp
+          ),
+        }));
+      } else {
+        const photo: PortfolioPhoto = {
+          id: `wp-${Date.now()}`,
+          url: croppedDataUrl,
+          caption: cropSession.caption || `${cropSession.subCategory || 'Completed'} work`,
+          subCategory: cropSession.subCategory,
+        };
+        setForm((prev) => ({ ...prev, workPhotos: [...prev.workPhotos, photo] }));
+      }
+    }
+    setCropSession(null);
+  };
+
+  const handleQualificationsChange = (nextQuals: QualificationItem[]) => {
+    setForm((prev) => {
+      const baseSections = Array.isArray(prev.profileSections)
+        ? prev.profileSections
+        : getDefaultProfileSections(prev);
+      return {
+        ...prev,
+        qualificationsList: nextQuals,
+        qualifications: formatQualificationSummary(nextQuals),
+        profileSections: applyQualificationsToSections(baseSections, nextQuals),
+      };
+    });
+  };
+
+  const validateBeforeSaveOrPay = (): boolean => {
+    const validationReasons = collectProviderSaveValidationErrors(form, {
+      isSignedIn,
+      resolvedCategory,
+    });
+    if (validationReasons.length > 0) {
+      setDiagnosticReport({
+        summary: validationReasons[0],
+        reasons: validationReasons,
+        canRetry: true,
+      });
+      return false;
+    }
+    setDiagnosticReport(null);
+    return true;
   };
 
   const handleFinishAndPay = async (
     payNow: boolean,
-    gateway: 'payfast' | 'yoco' | 'auto' = 'auto'
+    gateway: 'payfast' | 'yoco' | 'auto' = 'auto',
+    billingPlan?: SubscriptionBillingPlan
   ) => {
-    setSubmitError('');
-    if (!isSignedIn) {
-      setSubmitError('Please sign in with Google first so your business is saved to your account.');
-      return;
-    }
-    if (form.businessName.trim().length < 2) {
-      setSubmitError('Please go back to Step 1 and enter your business or personal name (at least 2 letters).');
-      return;
-    }
-    if (form.ownerName.trim().length < 1) {
-      setSubmitError('Please go back to Step 1 and enter your full name.');
-      return;
-    }
-    const finalCategory =
-      form.category === 'Other Services' && customCategory.trim().length >= 2
-        ? customCategory.trim().slice(0, 60)
-        : form.category;
-    const mod = checkProhibitedContent([
-      { label: 'businessName', text: form.businessName },
-      { label: 'ownerName', text: form.ownerName },
-      { label: 'category', text: finalCategory },
-      { label: 'description', text: form.description },
-      { label: 'qualifications', text: form.qualifications },
-      {
-        label: 'services',
-        text: form.services.map((s) => `${s.name} ${s.subCategory || ''}`).join(' '),
-      },
-    ]);
-    if (!mod.allowed) {
-      setSubmitError(
-        mod.reason ||
-          'Prohibited services or illegal content cannot be listed on 8420 Pages.'
-      );
-      return;
-    }
+    setDiagnosticReport(null);
+    if (!validateBeforeSaveOrPay()) return;
 
     setSubmitting(true);
     try {
       const cleanServices = form.services.filter(
         (s) => s.name.trim().length > 0 && s.priceRange.trim().length > 0
       );
+      const baseSections = Array.isArray(form.profileSections)
+        ? form.profileSections
+        : getDefaultProfileSections(form);
+      const syncedSections = applyQualificationsToSections(
+        baseSections,
+        form.qualificationsList || []
+      );
+
       const created = await onCompleteSignup({
         ...form,
-        category: finalCategory,
+        category: resolvedCategory,
         services: cleanServices,
+        profileSections: syncedSections,
         subscriptionStatus: 'expired',
+        ...(billingPlan ? { subscriptionPlan: billingPlan } : {}),
       });
+
       if (payNow) {
-        await onActivateCheckout(created, gateway);
+        await onActivateCheckout(created, gateway, billingPlan || selectedBillingPlan);
       }
+
+      clearSavedDraft();
       setCreatedProvider(created);
     } catch (err) {
-      const raw = err instanceof Error ? err.message : '';
-      if (raw.startsWith('{')) {
-        setSubmitError(
-          'Could not save your business profile right now. Please check that your business name and details are valid and try again.'
-        );
-      } else {
-        setSubmitError(raw || 'Could not submit business profile.');
-      }
+      setDiagnosticReport(diagnoseCloudSaveError(err));
     } finally {
       setSubmitting(false);
     }
@@ -305,11 +599,12 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
-      <div className="flex items-center justify-between gap-4">
+    <div className="max-w-3xl mx-auto space-y-5">
+      {/* Header + Draft Auto-save Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-[#5E6266]">
-            Step {step} of 4 · New Provider Sign-Up
+            Step {step} of 4 · New Business Sign-Up
           </p>
           <h1 className="font-display text-2xl md:text-3xl font-bold text-[#181A1B]">
             List your skill or business on 8420 Pages
@@ -318,11 +613,58 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         <button
           type="button"
           onClick={onCancel}
-          className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] text-sm font-medium cursor-pointer"
+          className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] text-sm font-medium cursor-pointer self-start sm:self-auto"
         >
           Back
         </button>
       </div>
+
+      {/* Auto-save Draft Status & Controls */}
+      <div className="px-4 py-2.5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-[#42464A]">
+          <Save size={14} className="text-[#1B5E3F]" />
+          <label className="inline-flex items-center gap-1.5 font-semibold text-[#181A1B] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoSaveEnabled}
+              onChange={(e) => setAutoSaveEnabled(e.target.checked)}
+              className="w-4 h-4 accent-[#1B5E3F]"
+            />
+            <span>Auto-save draft</span>
+          </label>
+          <span className="text-[#5E6266]">
+            {autoSaveEnabled
+              ? lastDraftSavedAt
+                ? `· Last saved ${lastDraftSavedAt}`
+                : '· Protects progress if you lose signal'
+              : '· Off'}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleResetAllFields}
+          className="text-xs font-medium text-[#5E6266] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+        >
+          <RotateCcw size={12} />
+          <span>Clear draft</span>
+        </button>
+      </div>
+
+      {restoredDraftNotice && (
+        <div className="px-4 py-2.5 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] flex items-center justify-between gap-2 text-xs text-[#1B5E3F]">
+          <span>
+            <strong>Saved draft restored.</strong> We picked up right where you left off.
+          </span>
+          <button
+            type="button"
+            onClick={() => setRestoredDraftNotice(false)}
+            className="font-semibold underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {!isSignedIn && (
         <div className="p-4 rounded-2xl bg-[#FEF9EC] border border-[#F5E0A3] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -368,7 +710,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium mb-1">Business or personal name *</label>
+                <label className="block text-sm font-medium mb-1">
+                  Business or personal name *
+                </label>
                 <input
                   type="text"
                   value={form.businessName}
@@ -449,7 +793,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 <input
                   type="tel"
                   value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value, phoneVerified: false })}
                   placeholder="082 123 4567"
                   className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm"
                 />
@@ -508,9 +852,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
 
         {/* STEP 2 */}
         {step === 2 && (
-          <div className="space-y-4">
+          <div className="space-y-5">
             <h2 className="font-display text-xl font-semibold text-[#181A1B]">
-              2. Services, prices &amp; experience
+              2. Services, schedule, qualifications &amp; contact channels
             </h2>
 
             <div>
@@ -537,40 +881,43 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium mb-1">Working hours *</label>
-                <input
-                  type="text"
-                  value={form.workingHours}
-                  onChange={(e) => setForm({ ...form, workingHours: e.target.value })}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
-                />
-              </div>
-              <div>
                 <label className="block text-sm font-medium mb-1">Years of experience *</label>
                 <input
                   type="number"
                   min={0}
                   value={form.yearsExperience}
                   onChange={(e) =>
-                    setForm({ ...form, yearsExperience: Number(e.target.value) || 0 })
+                    setForm({ ...form, yearsExperience: Math.max(0, Number(e.target.value) || 0) })
                   }
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Qualifications or licences *
-                </label>
-                <input
-                  type="text"
-                  value={form.qualifications}
-                  onChange={(e) => setForm({ ...form, qualifications: e.target.value })}
-                  placeholder="e.g. Red Seal Electrician, or 6 yrs hands-on experience"
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
                 />
               </div>
             </div>
 
+            {/* Selection-based Working Hours + Public Holidays + Special Occasions */}
+            <WorkingHoursEditor
+              workingHours={form.workingHours}
+              workingSchedule={form.workingSchedule}
+              specialOccasions={form.specialOccasions}
+              publicHolidayPolicy={form.publicHolidayPolicy}
+              onChange={(patch) =>
+                setForm((prev) => ({
+                  ...prev,
+                  workingHours: patch.workingHours,
+                  workingSchedule: patch.workingSchedule,
+                  specialOccasions: patch.specialOccasions,
+                  publicHolidayPolicy: patch.publicHolidayPolicy,
+                }))
+              }
+            />
+
+            {/* Stackable 3-Part Qualifications */}
+            <QualificationsEditor
+              items={form.qualificationsList || []}
+              onChange={handleQualificationsChange}
+            />
+
+            {/* Contact Channels */}
             <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-3">
               <p className="text-xs font-semibold text-[#181A1B]">
                 Contact channels &amp; available hours (for Calls &amp; WhatsApp)
@@ -654,11 +1001,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
 
             <div className="pt-2 border-t border-[#F0EEE8]">
               <ServiceCatalogEditor
-                category={
-                  form.category === 'Other Services' && customCategory.trim()
-                    ? customCategory.trim()
-                    : form.category
-                }
+                category={resolvedCategory}
                 services={form.services}
                 onChange={(nextServices) => setForm({ ...form, services: nextServices })}
               />
@@ -666,109 +1009,453 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
           </div>
         )}
 
-        {/* STEP 3 */}
+        {/* STEP 3: DISTINCT PROFILE LOGO, COVER BANNER & OPTIONAL WORK GALLERY */}
         {step === 3 && (
-          <div className="space-y-5">
+          <div className="space-y-6">
             <div>
               <h2 className="font-display text-xl font-semibold text-[#181A1B]">
-                3. Photos of your past work ({form.workPhotos.length} / 3 minimum)
+                3. Business Logo, Cover Image &amp; Optional Showcase Gallery
               </h2>
               <p className="text-sm text-[#5E6266] mt-0.5">
-                Upload at least 3 photos of jobs you have finished (or add trade sample cards).
+                Customize how your business looks on Postmasburg search cards and your public page.
+                Every image can be cropped and previewed before applying.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] text-sm font-medium inline-flex items-center gap-2 cursor-pointer">
-                <Upload size={16} />
-                <span>Upload profile logo / photo</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleFileUpload(e, 'profile')}
-                  className="hidden"
-                />
-              </label>
-              <label className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] text-sm font-medium inline-flex items-center gap-2 cursor-pointer">
-                <Upload size={16} />
-                <span>
-                  {form.coverPhoto ? 'Change cover image' : 'Add cover image (optional)'}
-                </span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleFileUpload(e, 'cover')}
-                  className="hidden"
-                />
-              </label>
+            {/* Section A: Profile Photo / Business Logo */}
+            <div className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#E5E3DC] space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#1B5E3F]">
+                    A. Business Logo / Profile Picture
+                  </span>
+                  <h3 className="font-display font-semibold text-base text-[#181A1B]">
+                    Square avatar shown beside your business name
+                  </h3>
+                </div>
+                {form.profilePhoto && !form.profilePhoto.startsWith('avatar:') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        profilePhoto: getDefaultInitialAvatar(form.businessName, form.ownerName),
+                      })
+                    }
+                    className="min-h-[36px] px-3 rounded-lg bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 size={14} />
+                    <span>Reset to initials</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="shrink-0">
+                  <ProviderAvatar
+                    src={form.profilePhoto}
+                    name={form.businessName || form.ownerName || '8420'}
+                    sizeClass="w-20 h-20"
+                  />
+                </div>
+                <div className="space-y-2.5 flex-1">
+                  <p className="text-xs text-[#5E6266]">
+                    Upload your logo or headshot and crop/zoom it to fit cleanly inside the square
+                    avatar.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <label className="min-h-[42px] px-4 py-2 rounded-xl bg-[#181A1B] hover:bg-[#1B5E3F] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer">
+                      <Upload size={15} />
+                      <span>Upload &amp; customize profile photo</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleOpenCropForUpload(e, 'profile')}
+                        className="hidden"
+                      />
+                    </label>
+                    {form.profilePhoto && !form.profilePhoto.startsWith('avatar:') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCropSession({ imageSrc: form.profilePhoto, mode: 'profile' })
+                        }
+                        className="min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <SlidersHorizontal size={14} />
+                        <span>Adjust crop</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
 
-            {form.coverPhoto && (
-              <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#5E6266]">
-                    Optional cover image preview
+            {/* Section B: Cover Page Banner Image (Optional) */}
+            <div className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#E5E3DC] space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#1B5E3F]">
+                    B. Cover Banner Image (Optional)
                   </span>
+                  <h3 className="font-display font-semibold text-base text-[#181A1B]">
+                    Wide header banner at the top of your public page
+                  </h3>
+                </div>
+                {form.coverPhoto && (
                   <button
                     type="button"
                     onClick={() => setForm({ ...form, coverPhoto: '' })}
-                    className="text-xs text-[#B91C1C] cursor-pointer"
+                    aria-label="Delete cover image"
+                    className="min-h-[36px] px-3 rounded-lg bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    Remove
+                    <Trash2 size={14} />
+                    <span>Delete cover</span>
                   </button>
-                </div>
-                <img
-                  src={form.coverPhoto}
-                  alt="Cover preview"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-28 object-cover rounded-lg border border-black/8"
-                />
+                )}
               </div>
-            )}
 
-            <CategorizedPhotosEditor
-              category={
-                form.category === 'Other Services' && customCategory.trim()
-                  ? customCategory.trim()
-                  : form.category
-              }
-              workPhotos={form.workPhotos}
-              samplePresets={DEMO_WORK_OPTIONS}
-              onUpdatePhotos={(nextPhotos) => setForm({ ...form, workPhotos: nextPhotos })}
-              onUploadWorkFile={handleWorkFileUpload}
-            />
+              {form.coverPhoto ? (
+                <div className="space-y-2.5">
+                  <div className="relative h-32 w-full rounded-xl overflow-hidden border border-[#D4D0C5] bg-[#181A1B]">
+                    <img
+                      src={form.coverPhoto}
+                      alt="Cover preview"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+                    <div className="absolute bottom-3 left-4 right-4 text-white">
+                      <p className="font-display font-bold text-base truncate">
+                        {form.businessName || 'Your Business Name'}
+                      </p>
+                      <p className="text-xs text-white/80">{resolvedCategory}</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <label className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload size={14} />
+                      <span>Replace cover image</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleOpenCropForUpload(e, 'cover')}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCropSession({ imageSrc: form.coverPhoto || '', mode: 'cover' })
+                      }
+                      className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <SlidersHorizontal size={14} />
+                      <span>Adjust cover crop</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-white border border-dashed border-[#D4D0C5] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 text-xs text-[#5E6266]">
+                    <ImageIcon size={18} className="text-[#1B5E3F] shrink-0" />
+                    <span>
+                      Optional — upload a shopfront, team, or craft banner image and crop it to
+                      fit.
+                    </span>
+                  </div>
+                  <label className="min-h-[40px] px-4 py-2 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
+                    <Upload size={14} />
+                    <span>Upload &amp; crop cover</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleOpenCropForUpload(e, 'cover')}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {/* Section C: Optional Showcase Work Gallery (No minimum required) */}
+            <div className="p-4 rounded-2xl bg-white border border-[#E5E3DC] space-y-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#1B5E3F]">
+                  C. Showcase Gallery for Your Page (Optional — No minimum required)
+                </span>
+                <h3 className="font-display font-semibold text-base text-[#181A1B]">
+                  Completed work &amp; service photos ({form.workPhotos.length} added)
+                </h3>
+                <p className="text-xs text-[#5E6266] mt-0.5">
+                  This gallery is separate from your logo and cover banner. Add as many or as few
+                  photos as you want — not required to reach 100% completeness.
+                </p>
+              </div>
+
+              <CategorizedPhotosEditor
+                category={resolvedCategory}
+                workPhotos={form.workPhotos}
+                samplePresets={DEMO_WORK_OPTIONS}
+                onUpdatePhotos={(nextPhotos) => setForm({ ...form, workPhotos: nextPhotos })}
+                onUploadWorkFile={handleWorkFileUploadWithCrop}
+                onCropWorkPhoto={(photoId, currentUrl) =>
+                  setCropSession({ imageSrc: currentUrl, mode: 'work', photoId })
+                }
+              />
+            </div>
           </div>
         )}
 
-        {/* STEP 4: SUBSCRIPTION (PAYFAST / YOCO / SANDBOX DEMO) */}
+        {/* STEP 4: PAYMENT GATE */}
         {step === 4 && (
           <div className="space-y-5">
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <h2 className="font-display text-xl font-semibold text-[#181A1B]">
-                  4. Monthly listing subscription
+                  4. Payment Gate
                 </h2>
                 <p className="text-sm text-[#5E6266] mt-1">
-                  Simple flat monthly fee so customers can find your business with zero commission.
+                  Standard directory rate: <strong>R{monthlyPriceZar} per month</strong> with zero
+                  commission on customer bookings.
                 </p>
               </div>
-              <div className="text-right shrink-0">
-                <span className="font-display text-2xl font-bold text-[#1B5E3F] tabular-nums">
-                  R{monthlyPriceZar}
+              <div className="text-right shrink-0 px-3.5 py-2 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD]">
+                <span className="block text-[11px] font-semibold text-[#1B5E3F]">
+                  Selected total
                 </span>
-                <span className="block text-xs text-[#5E6266]">per month</span>
+                <span className="font-display text-2xl font-bold text-[#1B5E3F] tabular-nums">
+                  R{computedTotalZar}
+                </span>
               </div>
             </div>
 
-            {!completeness.isComplete && (
-              <div className="p-4 rounded-xl bg-[#FEF9EC] border border-[#F5E0A3] text-sm text-[#78350F]">
-                <strong>Heads up:</strong> Your profile is {completeness.percent}% complete.
-                Missing: {completeness.missingLabels.join(', ')}. You can still save it now and
-                finish those in your Profile Editor before going live.
+            {/* Profile Completeness Checklist (Ticks & Unchecked Circles) */}
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#181A1B]">
+                  Profile Readiness Checklist ({completeness.percent}%)
+                </p>
+                <span
+                  className={`text-xs font-semibold ${
+                    completeness.isComplete ? 'text-[#1B5E3F]' : 'text-[#B45309]'
+                  }`}
+                >
+                  {completeness.isComplete
+                    ? 'All required items complete'
+                    : `${completeness.missingLabels.length} item(s) still unchecked`}
+                </span>
               </div>
-            )}
 
-            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-2 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {completeness.items.map((item) => (
+                  <div
+                    key={item.key}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
+                      item.done
+                        ? 'bg-[#EEF5F0] border-[#C6DFCD] text-[#1B5E3F]'
+                        : 'bg-white border-[#F5E0A3] text-[#78350F]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      {item.done ? (
+                        <CheckCircle2 size={15} className="text-[#1B5E3F] shrink-0" />
+                      ) : (
+                        <Circle size={15} className="text-[#D97706] shrink-0" />
+                      )}
+                      <span className={item.done ? 'font-medium' : 'font-semibold'}>
+                        {item.label}
+                      </span>
+                    </span>
+                    {!item.done && item.stepHint && (
+                      <button
+                        type="button"
+                        onClick={() => setStep(item.stepHint!)}
+                        className="text-[11px] font-bold underline cursor-pointer shrink-0"
+                      >
+                        Fix → Step {item.stepHint}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Billing Option Selector */}
+            <div className="space-y-3">
+              <p className="text-sm font-semibold text-[#181A1B]">Choose how you want to pay</p>
+
+              <div className="grid grid-cols-1 gap-3">
+                {/* Option 1: One-off payment */}
+                <label
+                  className={`p-4 rounded-xl border transition-colors cursor-pointer flex items-start gap-3 ${
+                    billingPlanType === 'one_off'
+                      ? 'border-[#1B5E3F] bg-[#EEF5F0]/60'
+                      : 'border-[#E5E3DC] bg-white hover:border-[#BDB8AA]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="billingPlanType"
+                    checked={billingPlanType === 'one_off'}
+                    onChange={() => setBillingPlanType('one_off')}
+                    className="mt-1 accent-[#1B5E3F]"
+                  />
+                  <div className="flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display font-bold text-sm sm:text-base text-[#181A1B]">
+                        One-Off Payment (1 Month)
+                      </span>
+                      <span className="font-display font-bold text-base text-[#1B5E3F] tabular-nums">
+                        R{monthlyPriceZar} once
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#5E6266] mt-0.5">
+                      Pay once for 1 month of search visibility. Does not automatically deduct next
+                      month.
+                    </p>
+                  </div>
+                </label>
+
+                {/* Option 2: Monthly Recurring Subscription + Automatic Deduction Disclaimer + Billing Day */}
+                <div
+                  onClick={() => setBillingPlanType('monthly_recurring')}
+                  className={`p-4 rounded-xl border transition-colors cursor-pointer space-y-3 ${
+                    billingPlanType === 'monthly_recurring'
+                      ? 'border-[#1B5E3F] bg-[#EEF5F0]/60'
+                      : 'border-[#E5E3DC] bg-white hover:border-[#BDB8AA]'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <input
+                      type="radio"
+                      name="billingPlanType"
+                      checked={billingPlanType === 'monthly_recurring'}
+                      onChange={() => setBillingPlanType('monthly_recurring')}
+                      className="mt-1 accent-[#1B5E3F]"
+                    />
+                    <div className="flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display font-bold text-sm sm:text-base text-[#181A1B]">
+                          Monthly Recurring Subscription
+                        </span>
+                        <span className="font-display font-bold text-base text-[#1B5E3F] tabular-nums">
+                          R{monthlyPriceZar} / month
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#5E6266] mt-0.5">
+                        Keep your listing active automatically every month without manual renewals.
+                      </p>
+                    </div>
+                  </div>
+
+                  {billingPlanType === 'monthly_recurring' && (
+                    <div
+                      className="ml-6 space-y-3 pt-2 border-t border-[#C6DFCD]"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="p-3 rounded-lg bg-[#FEF9EC] border border-[#F5E0A3] text-xs text-[#78350F]">
+                        <strong>Auto-Deduction Disclaimer:</strong> This is a recurring monthly
+                        subscription fee of <strong>R{monthlyPriceZar}/month</strong> that will{' '}
+                        <strong>automatically deduct</strong> on your chosen day each month until
+                        cancelled.
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                        <label
+                          htmlFor="wizard-billing-day"
+                          className="text-xs font-semibold text-[#181A1B] inline-flex items-center gap-1.5"
+                        >
+                          <CalendarDays size={14} className="text-[#1B5E3F]" />
+                          <span>Which day of the month should it deduct each month?</span>
+                        </label>
+                        <select
+                          id="wizard-billing-day"
+                          value={billingDayOfMonth}
+                          onChange={(e) => setBillingDayOfMonth(Number(e.target.value))}
+                          className="min-h-[38px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-xs font-semibold text-[#181A1B]"
+                        >
+                          {Array.from({ length: 28 }, (_, idx) => idx + 1).map((dayNum) => (
+                            <option key={dayNum} value={dayNum}>
+                              Day {dayNum} of every month
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Option 3: Custom Advance Multi-Month Range */}
+                <div
+                  onClick={() => setBillingPlanType('multi_month')}
+                  className={`p-4 rounded-xl border transition-colors cursor-pointer space-y-3 ${
+                    billingPlanType === 'multi_month'
+                      ? 'border-[#1B5E3F] bg-[#EEF5F0]/60'
+                      : 'border-[#E5E3DC] bg-white hover:border-[#BDB8AA]'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <input
+                      type="radio"
+                      name="billingPlanType"
+                      checked={billingPlanType === 'multi_month'}
+                      onChange={() => setBillingPlanType('multi_month')}
+                      className="mt-1 accent-[#1B5E3F]"
+                    />
+                    <div className="flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display font-bold text-sm sm:text-base text-[#181A1B]">
+                          Custom Advance Range (Pay Multiple Months Upfront)
+                        </span>
+                        <span className="font-display font-bold text-base text-[#1B5E3F] tabular-nums">
+                          {billingMonths} mo = R{monthlyPriceZar * billingMonths}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#5E6266] mt-0.5">
+                        Pay for your chosen number of months (for example 10 months in advance) all
+                        at once in a single upfront transaction.
+                      </p>
+                    </div>
+                  </div>
+
+                  {billingPlanType === 'multi_month' && (
+                    <div
+                      className="ml-6 p-3 rounded-xl bg-white border border-[#C6DFCD] space-y-2.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#181A1B]">
+                          Select months in advance ({billingMonths} months)
+                        </span>
+                        <select
+                          aria-label="Months in advance"
+                          value={billingMonths}
+                          onChange={(e) => setBillingMonths(Number(e.target.value))}
+                          className="min-h-[34px] px-2.5 rounded-lg border border-[#D4D0C5] bg-white text-xs font-semibold"
+                        >
+                          {Array.from({ length: 23 }, (_, i) => i + 2).map((m) => (
+                            <option key={m} value={m}>
+                              {m} months (R{m * monthlyPriceZar})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <input
+                        type="range"
+                        min={2}
+                        max={24}
+                        value={billingMonths}
+                        onChange={(e) => setBillingMonths(Number(e.target.value))}
+                        className="w-full accent-[#1B5E3F]"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-1.5 text-sm">
               <div className="flex items-center gap-2 font-semibold text-[#181A1B]">
                 <CreditCard size={18} className="text-[#1B5E3F]" />
                 <span>
@@ -779,37 +1466,89 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 </span>
               </div>
               <p className="text-xs text-[#5E6266]">
-                Supports PayFast recurring ZAR subscriptions and Yoco instant card checkout.
+                Clicking Pay opens the full Terms &amp; Conditions (including strictly no refunds),
+                which you must scroll through and accept before payment is processed.
               </p>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] text-xs text-[#42464A] space-y-1">
-              <p className="font-semibold text-[#181A1B]">
-                Advertiser Responsibility &amp; Safety Rules
-              </p>
-              <p>
-                8420 Pages is an advertising directory only and is not responsible for agreements,
-                workmanship, quotes, or payments between you and customers. Illegal drugs,
-                prostitution/adult services, weapons, and fraudulent listings are strictly prohibited.
-              </p>
-            </div>
+            {/* Specific Diagnostics Box */}
+            {diagnosticReport && (
+              <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#7F1D1D] space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle size={18} className="text-[#DC2626] shrink-0 mt-0.5" />
+                  <div className="space-y-1.5 flex-1">
+                    <p className="font-semibold text-sm">
+                      Could not save your business profile — specific reasons found:
+                    </p>
+                    <ul className="list-disc pl-4 space-y-1 text-xs sm:text-sm">
+                      {diagnosticReport.reasons.map((reason, i) => (
+                        <li key={i}>{reason}</li>
+                      ))}
+                    </ul>
+                    {diagnosticReport.technicalDetails && (
+                      <p className="text-[11px] font-mono bg-white/75 px-2.5 py-1.5 rounded-lg border border-[#FECACA] text-[#991B1B] break-all">
+                        {diagnosticReport.technicalDetails}
+                      </p>
+                    )}
+                  </div>
+                </div>
 
-            {submitError && (
-              <p className="text-sm text-[#B91C1C] bg-[#FEF2F2] p-3 rounded-xl">{submitError}</p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {diagnosticReport.canRetry && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => handleFinishAndPay(false)}
+                      className="min-h-[38px] px-3.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw size={13} />
+                      <span>Retry Save</span>
+                    </button>
+                  )}
+                  <a
+                    href={buildSupportMailtoHref(form.businessName, diagnosticReport)}
+                    className="min-h-[38px] px-3.5 rounded-lg bg-white border border-[#FECACA] text-[#991B1B] hover:bg-[#FEE2E2] text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <LifeBuoy size={13} />
+                    <span>Contact Customer Support</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const text = [
+                        ...diagnosticReport.reasons,
+                        diagnosticReport.technicalDetails || '',
+                      ]
+                        .filter(Boolean)
+                        .join('\n');
+                      navigator.clipboard?.writeText(text);
+                      setCopiedDetails(true);
+                      window.setTimeout(() => setCopiedDetails(false), 2500);
+                    }}
+                    className="min-h-[38px] px-3 rounded-lg bg-white border border-[#E5E3DC] text-xs font-medium text-[#42464A] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy size={12} />
+                    <span>{copiedDetails ? 'Copied' : 'Copy error details'}</span>
+                  </button>
+                </div>
+              </div>
             )}
 
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
                 disabled={submitting}
-                onClick={() => handleFinishAndPay(true, 'auto')}
-                className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-sm cursor-pointer"
+                onClick={() => {
+                  if (!validateBeforeSaveOrPay()) return;
+                  setShowTermsModal(true);
+                }}
+                className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-sm cursor-pointer"
               >
                 {submitting
                   ? 'Connecting checkout...'
                   : integrationStatus.payments.activeGateway === 'demo'
-                  ? `Pay R${monthlyPriceZar} & Submit (Sandbox Demo)`
-                  : `Pay R${monthlyPriceZar} with ${integrationStatus.payments.activeGateway.toUpperCase()}`}
+                  ? `Review Terms & Pay R${computedTotalZar} (Sandbox Demo)`
+                  : `Review Terms & Pay R${computedTotalZar} with ${integrationStatus.payments.activeGateway.toUpperCase()}`}
               </button>
               <button
                 type="button"
@@ -824,7 +1563,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         )}
 
         {stepError && (
-          <p className="text-sm text-[#B91C1C] bg-[#FEF2F2] p-3 rounded-xl">{stepError}</p>
+          <p className="text-sm text-[#B91C1C] bg-[#FEF2F2] p-3 rounded-xl border border-[#FECACA]">
+            {stepError}
+          </p>
         )}
 
         <div className="pt-4 border-t border-[#F0EEE8] flex items-center justify-between gap-3">
@@ -833,6 +1574,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
             disabled={step === 1}
             onClick={() => {
               setStepError('');
+              setDiagnosticReport(null);
               setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4);
             }}
             className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] disabled:opacity-40 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
@@ -848,38 +1590,49 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 setStepError('');
                 if (step === 1) {
                   if (form.businessName.trim().length < 2) {
-                    setStepError('Please enter your business or personal name (at least 2 letters).');
+                    setStepError(
+                      'Please enter your business or personal name (at least 2 letters).'
+                    );
                     return;
                   }
                   if (form.ownerName.trim().length < 1) {
                     setStepError('Please enter your full name.');
                     return;
                   }
-                  const step1Cat =
-                    form.category === 'Other Services' && customCategory.trim().length >= 2
-                      ? customCategory.trim()
-                      : form.category;
                   const mod = checkProhibitedContent([
                     { label: 'businessName', text: form.businessName },
                     { label: 'ownerName', text: form.ownerName },
-                    { label: 'category', text: step1Cat },
+                    { label: 'category', text: resolvedCategory },
                     { label: 'description', text: form.description },
                   ]);
                   if (!mod.allowed) {
-                    setStepError(mod.reason || 'Prohibited content is not allowed.');
+                    setStepError(mod.reason || 'Prohibited or vulgar content is not allowed.');
                     return;
                   }
                 }
                 if (step === 2) {
                   const mod2 = checkProhibitedContent([
+                    { label: 'description', text: form.description },
                     { label: 'qualifications', text: form.qualifications },
                     {
+                      label: 'specialOccasions',
+                      text: (form.specialOccasions || [])
+                        .map((o) => `${o.title} ${o.note || ''}`)
+                        .join(' '),
+                    },
+                    {
+                      label: 'publicHolidayPolicy',
+                      text: form.publicHolidayPolicy?.note || '',
+                    },
+                    {
                       label: 'services',
-                      text: form.services.map((s) => `${s.name} ${s.subCategory || ''}`).join(' '),
+                      text: form.services
+                        .map((s) => `${s.name} ${s.subCategory || ''} ${s.description || ''}`)
+                        .join(' '),
                     },
                   ]);
                   if (!mod2.allowed) {
-                    setStepError(mod2.reason || 'Prohibited content is not allowed.');
+                    setStepError(mod2.reason || 'Prohibited or vulgar content is not allowed.');
                     return;
                   }
                 }
@@ -893,6 +1646,33 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
           )}
         </div>
       </div>
+
+      {/* Image Crop & Live Preview Modal */}
+      {cropSession && (
+        <ImageCropModal
+          imageSrc={cropSession.imageSrc}
+          mode={cropSession.mode}
+          businessName={form.businessName || form.ownerName || 'Your Business'}
+          onCancel={() => setCropSession(null)}
+          onApply={handleApplyCroppedImage}
+        />
+      )}
+
+      {/* Mandatory Scroll-to-Bottom Payment Terms Modal */}
+      <PaymentTermsModal
+        open={showTermsModal}
+        businessName={form.businessName}
+        planType={billingPlanType}
+        months={selectedMonthsCount}
+        billingDayOfMonth={billingDayOfMonth}
+        monthlyPriceZar={monthlyPriceZar}
+        totalAmountZar={computedTotalZar}
+        onCancel={() => setShowTermsModal(false)}
+        onAcceptAndPay={() => {
+          setShowTermsModal(false);
+          handleFinishAndPay(true, 'auto', selectedBillingPlan);
+        }}
+      />
     </div>
   );
 };

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   ArrowLeft,
+  ChevronDown,
   ClipboardList,
   Home,
   LogIn,
@@ -33,9 +34,10 @@ import {
   ProviderProfile,
   SearchHistoryEntry,
   SearchResponse,
+  SubscriptionBillingPlan,
 } from './types';
 import { INITIAL_MARKETPLACE_STATE } from './data/seedData';
-import { ADMIN_BOOTSTRAP_EMAIL, auth, googleProvider } from './firebase';
+import { ADMIN_BOOTSTRAP_EMAIL, auth, FIREBASE_PROJECT_ID, googleProvider } from './firebase';
 import {
   adminAddCategoryInCloud,
   adminDeleteCategoryInCloud,
@@ -50,6 +52,7 @@ import {
   createPaymentRecordInCloud,
   createProductInCloud,
   createProviderInCloud,
+  createSellerReviewInCloud,
   createServiceRequestInCloud,
   deleteProductInCloud,
   ensureConversationInCloud,
@@ -57,11 +60,13 @@ import {
   incrementProviderViewInCloud,
   loadMarketplaceFromCloud,
   replyToReviewInCloud,
+  replyToSellerReviewInCloud,
   reportReviewInCloud,
   saveUserProfileDetails,
   seedSampleDirectoryToCloud,
   submitVerifiedReviewAtomicInCloud,
   subscribeToUserConversations,
+  updateProductInCloud,
   updateProductStatusInCloud,
   updateProviderInCloud,
   updateRequestStatusInCloud,
@@ -79,8 +84,9 @@ import { ProviderDashboard } from './components/ProviderDashboard';
 import { ProviderOnboardingWizard } from './components/ProviderOnboardingWizard';
 import { AdminPanel } from './components/AdminPanel';
 import { ProductsMarketplace } from './components/ProductsMarketplace';
-import { SellProductModal } from './components/SellProductModal';
+import { SellProductModal, SellProductPayload } from './components/SellProductModal';
 import { ProductDetailModal } from './components/ProductDetailModal';
+import { ProductProfilePage } from './components/ProductProfilePage';
 import { MessengerCenter } from './components/MessengerCenter';
 import { FlagListingModal } from './components/FlagListingModal';
 import { LegalModal, LegalTab } from './components/LegalModal';
@@ -98,6 +104,7 @@ import {
 type AppView =
   | 'home'
   | 'products'
+  | 'product_profile'
   | 'messages'
   | 'profile'
   | 'customer'
@@ -112,17 +119,6 @@ type ServiceSortOption =
   | 'price_asc'
   | 'price_desc';
 
-const SERVICE_AREA_FILTERS = [
-  'All areas',
-  'Postmasburg Town',
-  'Newton',
-  'Postdene',
-  'Boichoko',
-  'Beeshoek',
-  'Groenwater',
-  'Industrial',
-];
-
 const QUICK_SEARCH_EXAMPLES = [
   'My geyser is leaking',
   'Birthday cake baker',
@@ -134,6 +130,22 @@ const DEFAULT_INTEGRATION_STATUS: IntegrationStatus = {
   payments: { payfastConfigured: false, yocoConfigured: false, activeGateway: 'demo' },
   sms: { twilioConfigured: false, clickatellConfigured: false, activeSmsProvider: 'demo' },
 };
+
+function addMonthsIsoDate(currentEndsAt: string | undefined, months: number): string {
+  const safeMonths = Math.max(1, Math.min(24, Math.round(months || 1)));
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const baseStr =
+    currentEndsAt && /^\d{4}-\d{2}-\d{2}$/.test(currentEndsAt) && currentEndsAt > todayStr
+      ? currentEndsAt
+      : todayStr;
+  const [y, m, d] = baseStr.split('-').map((n) => parseInt(n, 10));
+  const targetMonthIndex = m - 1 + safeMonths;
+  const targetYear = y + Math.floor(targetMonthIndex / 12);
+  const normalizedMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(d, lastDayOfTargetMonth);
+  return new Date(Date.UTC(targetYear, normalizedMonth, clampedDay)).toISOString().slice(0, 10);
+}
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
@@ -165,7 +177,11 @@ export default function App() {
   } | null>(null);
   const [activeProfileProviderId, setActiveProfileProviderId] = useState<string | null>(null);
   const [showSellModal, setShowSellModal] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<MarketplaceProduct | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<MarketplaceProduct | null>(null);
+  const [activeProductProfileId, setActiveProductProfileId] = useState<string | null>(null);
+  const [productSwipeCategory, setProductSwipeCategory] = useState<string>('All');
+  const [productOrderIds, setProductOrderIds] = useState<string[]>([]);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
   const [flagTarget, setFlagTarget] = useState<{
@@ -191,8 +207,9 @@ export default function App() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [selectedAreaFilter, setSelectedAreaFilter] = useState<string>('All areas');
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [serviceCatMenuOpen, setServiceCatMenuOpen] = useState(false);
+  const serviceCatDropdownRef = useRef<HTMLDivElement | null>(null);
   const [ratingFilter, setRatingFilter] = useState<'all' | '4_plus' | 'weekends'>('all');
   const [serviceSort, setServiceSort] = useState<ServiceSortOption>('highest_rated');
   const [categoryFilterMode, setCategoryFilterMode] = useState<'all' | 'category'>('all');
@@ -208,6 +225,20 @@ export default function App() {
   });
   const [servicesPage, setServicesPage] = useState(1);
   const servicesSectionRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!serviceCatMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (
+        serviceCatDropdownRef.current &&
+        !serviceCatDropdownRef.current.contains(ev.target as Node)
+      ) {
+        setServiceCatMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [serviceCatMenuOpen]);
 
   // No-match open town request form
   const [townRequestDetails, setTownRequestDetails] = useState('');
@@ -235,6 +266,7 @@ export default function App() {
           listingFlags: loaded.listingFlags,
           payments: loaded.payments,
           users: loaded.users,
+          sellerReviews: loaded.sellerReviews,
           subscriptionMonthlyPriceZar: loaded.monthlyPriceZar,
         });
       } catch (err) {
@@ -433,38 +465,70 @@ export default function App() {
         body: JSON.stringify({ checkoutId }),
       })
         .then((r) => r.json())
-        .then(async (res: { verified?: boolean; gateway?: 'payfast' | 'yoco' | 'demo' }) => {
-          if (res.verified) {
-            const subEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
-              .toISOString()
-              .slice(0, 10);
-            await updateProviderInCloud(providerId, {
-              subscriptionStatus: 'active',
-              subscriptionEndsAt: subEnd,
-            });
-            const prov = state.providers.find((p) => p.id === providerId);
-            await createPaymentRecordInCloud({
-              providerId,
-              businessName: prov?.businessName || 'Local Business',
-              providerOwnerUid: prov?.ownerUid || firebaseUser.uid,
-              gateway:
-                res.gateway ||
-                (gatewayParam === 'yoco'
-                  ? 'yoco'
-                  : gatewayParam === 'payfast'
-                  ? 'payfast'
-                  : 'demo'),
-              amountZar: state.subscriptionMonthlyPriceZar,
-              status: 'completed',
-              checkoutId,
-            }).catch(() => {});
-            await refreshCloud(firebaseUser.uid, isAdmin);
-            setStatusBanner('Payment verified! Your monthly listing subscription is now active.');
-          } else {
-            setStatusBanner('Payment is still pending confirmation.');
+        .then(
+          async (res: {
+            verified?: boolean;
+            gateway?: 'payfast' | 'yoco' | 'demo';
+            amountZar?: number;
+            billingPlan?: SubscriptionBillingPlan;
+          }) => {
+            if (res.verified) {
+              let storedPlan: SubscriptionBillingPlan | undefined;
+              try {
+                const rawPlan = sessionStorage.getItem(`8420_pending_checkout_plan_${checkoutId}`);
+                if (rawPlan) {
+                  storedPlan = JSON.parse(rawPlan) as SubscriptionBillingPlan;
+                  sessionStorage.removeItem(`8420_pending_checkout_plan_${checkoutId}`);
+                }
+              } catch {
+                // Ignore sessionStorage access issues
+              }
+              const resolvedPlan = res.billingPlan || storedPlan;
+              const monthsCovered =
+                resolvedPlan?.planType === 'multi_month'
+                  ? Math.max(2, Math.min(24, Math.round(resolvedPlan.months || 3)))
+                  : 1;
+              const prov = state.providers.find((p) => p.id === providerId);
+              const subEnd = addMonthsIsoDate(prov?.subscriptionEndsAt, monthsCovered);
+              const paidAmount =
+                typeof res.amountZar === 'number' && res.amountZar > 0
+                  ? res.amountZar
+                  : resolvedPlan?.totalAmountZar || state.subscriptionMonthlyPriceZar * monthsCovered;
+
+              await updateProviderInCloud(providerId, {
+                subscriptionStatus: 'active',
+                subscriptionEndsAt: subEnd,
+                ...(resolvedPlan ? { subscriptionPlan: resolvedPlan } : {}),
+              });
+              await createPaymentRecordInCloud({
+                providerId,
+                businessName: prov?.businessName || 'Local Business',
+                providerOwnerUid: prov?.ownerUid || firebaseUser.uid,
+                gateway:
+                  res.gateway ||
+                  (gatewayParam === 'yoco'
+                    ? 'yoco'
+                    : gatewayParam === 'payfast'
+                    ? 'payfast'
+                    : 'demo'),
+                amountZar: paidAmount,
+                status: 'completed',
+                checkoutId,
+              }).catch(() => {});
+              await refreshCloud(firebaseUser.uid, isAdmin);
+              setStatusBanner(
+                resolvedPlan?.planType === 'monthly_recurring'
+                  ? `Payment verified! Monthly recurring subscription active (auto-debit day ${resolvedPlan.billingDayOfMonth || 1}).`
+                  : monthsCovered > 1
+                  ? `Payment verified! Your ${monthsCovered}-month advance listing is active until ${subEnd}.`
+                  : `Payment verified! Your listing is active until ${subEnd}.`
+              );
+            } else {
+              setStatusBanner('Payment is still pending confirmation.');
+            }
+            window.history.replaceState({}, document.title, window.location.pathname);
           }
-          window.history.replaceState({}, document.title, window.location.pathname);
-        })
+        )
         .catch(() => {});
     }
   }, [authReady, firebaseUser, isAdmin, refreshCloud, state.providers, state.subscriptionMonthlyPriceZar]);
@@ -479,7 +543,7 @@ export default function App() {
         typeof window !== 'undefined' && window.location?.hostname
           ? window.location.hostname
           : 'this app domain';
-      return `Google Sign-In is not authorized for "${currentHost}" yet. In Firebase Console (project gen-lang-client-0504063957 → Authentication → Settings → Authorized domains), add "${currentHost}" and try again.`;
+      return `Google Sign-In is not authorized for "${currentHost}" yet. In Firebase Console (project ${FIREBASE_PROJECT_ID} → Authentication → Settings → Authorized domains), add "${currentHost}" and try again.`;
     }
     if (code === 'auth/popup-blocked') {
       return 'Google sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
@@ -551,16 +615,17 @@ export default function App() {
 
   const browsableProviders = useMemo(() => {
     const filtered = liveProviders.filter((p) => {
-      if (selectedCategory !== 'All' && p.category !== selectedCategory) return false;
-      if (selectedAreaFilter !== 'All areas') {
-        const areaHay = p.serviceArea.toLowerCase();
-        const needle = selectedAreaFilter.toLowerCase();
-        if (!areaHay.includes(needle)) return false;
-      }
+      if (selectedCategories.length > 0 && !selectedCategories.includes(p.category)) return false;
       if (ratingFilter === 'weekends') {
-        const hrs = p.workingHours.toLowerCase();
-        if (!hrs.includes('sat') && !hrs.includes('sun') && !hrs.includes('weekend')) {
-          return false;
+        if (p.workingSchedule) {
+          const openSat = !p.workingSchedule.sat?.closed;
+          const openSun = !p.workingSchedule.sun?.closed;
+          if (!openSat && !openSun) return false;
+        } else {
+          const hrs = p.workingHours.toLowerCase();
+          if (!hrs.includes('sat') && !hrs.includes('sun') && !hrs.includes('weekend')) {
+            return false;
+          }
         }
       }
       return true;
@@ -610,11 +675,11 @@ export default function App() {
           return a.provider.businessName.localeCompare(b.provider.businessName);
       }
     });
-  }, [liveProviders, selectedCategory, selectedAreaFilter, ratingFilter, serviceSort, state.reviews]);
+  }, [liveProviders, selectedCategories, ratingFilter, serviceSort, state.reviews]);
 
   useEffect(() => {
     setServicesPage(1);
-  }, [selectedCategory, selectedAreaFilter, ratingFilter, serviceSort]);
+  }, [selectedCategories, ratingFilter, serviceSort]);
 
   const totalServicePages = Math.max(1, Math.ceil(browsableProviders.length / LISTINGS_PER_PAGE));
   const safeServicesPage = Math.min(servicesPage, totalServicePages);
@@ -645,6 +710,28 @@ export default function App() {
     : null;
   const activeProfileProvider = activeProfileProviderId
     ? state.providers.find((p) => p.id === activeProfileProviderId) || null
+    : null;
+
+  const orderedBrowseProducts = useMemo(() => {
+    if (productOrderIds.length === 0) return state.products;
+    const byId = new Map(state.products.map((p) => [p.id, p]));
+    const ordered: MarketplaceProduct[] = [];
+    const seen = new Set<string>();
+    for (const id of productOrderIds) {
+      const item = byId.get(id);
+      if (item) {
+        ordered.push(item);
+        seen.add(id);
+      }
+    }
+    for (const p of state.products) {
+      if (!seen.has(p.id)) ordered.push(p);
+    }
+    return ordered;
+  }, [productOrderIds, state.products]);
+
+  const activeProductProfile = activeProductProfileId
+    ? state.products.find((p) => p.id === activeProductProfileId) || null
     : null;
 
   const runSearch = async (queryText: string) => {
@@ -821,8 +908,30 @@ export default function App() {
 
   const handleActivateCheckout = async (
     provider: ProviderProfile,
-    gateway: 'payfast' | 'yoco' | 'auto'
+    gateway: 'payfast' | 'yoco' | 'auto',
+    billingPlan?: SubscriptionBillingPlan
   ) => {
+    const monthsCovered =
+      billingPlan?.planType === 'multi_month'
+        ? Math.max(2, Math.min(24, Math.round(billingPlan.months || 3)))
+        : 1;
+    const normalizedPlan: SubscriptionBillingPlan = billingPlan
+      ? {
+          ...billingPlan,
+          months: monthsCovered,
+          totalAmountZar:
+            billingPlan.totalAmountZar ?? state.subscriptionMonthlyPriceZar * monthsCovered,
+        }
+      : {
+          planType: 'one_off',
+          months: 1,
+          totalAmountZar: state.subscriptionMonthlyPriceZar,
+        };
+    const amountZar = Math.max(
+      1,
+      Math.round(normalizedPlan.totalAmountZar ?? state.subscriptionMonthlyPriceZar * monthsCovered)
+    );
+
     const res = await fetch('/api/payments/create-checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -830,12 +939,24 @@ export default function App() {
         providerId: provider.id,
         businessName: provider.businessName,
         email: provider.email,
-        amountZar: state.subscriptionMonthlyPriceZar,
+        amountZar,
         gateway,
+        billingPlan: normalizedPlan,
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not start checkout.');
+
+    if (data.checkoutId) {
+      try {
+        sessionStorage.setItem(
+          `8420_pending_checkout_plan_${data.checkoutId}`,
+          JSON.stringify(normalizedPlan)
+        );
+      } catch {
+        // Ignore sessionStorage write errors
+      }
+    }
 
     if (data.mode === 'yoco_redirect' && data.checkoutUrl) {
       window.location.href = data.checkoutUrl;
@@ -868,17 +989,24 @@ export default function App() {
     if (!verifyRes.ok || !verified.verified) {
       throw new Error('Demo checkout verification failed.');
     }
-    const subEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const effectivePlan: SubscriptionBillingPlan = verified.billingPlan || normalizedPlan;
+    const effectiveMonths =
+      effectivePlan.planType === 'multi_month'
+        ? Math.max(2, Math.min(24, Math.round(effectivePlan.months || monthsCovered)))
+        : 1;
+    const subEnd = addMonthsIsoDate(provider.subscriptionEndsAt, effectiveMonths);
+
     await updateProviderInCloud(provider.id, {
       subscriptionStatus: 'active',
       subscriptionEndsAt: subEnd,
+      subscriptionPlan: effectivePlan,
     });
     await createPaymentRecordInCloud({
       providerId: provider.id,
       businessName: provider.businessName,
       providerOwnerUid: provider.ownerUid || firebaseUser?.uid || 'unknown',
       gateway: 'demo',
-      amountZar: state.subscriptionMonthlyPriceZar,
+      amountZar: typeof verified.amountZar === 'number' ? verified.amountZar : amountZar,
       status: 'completed',
       checkoutId: data.checkoutId,
     }).catch(() => {});
@@ -922,9 +1050,29 @@ export default function App() {
       ...prev,
       products: [created, ...prev.products.filter((p) => p.id !== created.id)],
     }));
+    setEditingProduct(null);
     setShowSellModal(false);
     setView('products');
     setStatusBanner(`"${created.title}" is now live in Postmasburg Buy & Sell!`);
+  };
+
+  const handleOpenEditProduct = (product: MarketplaceProduct) => {
+    setEditingProduct(product);
+    setShowSellModal(true);
+  };
+
+  const handleUpdateProduct = async (productId: string, payload: SellProductPayload) => {
+    const updatedPatch = await updateProductInCloud(productId, payload);
+    setState((prev) => ({
+      ...prev,
+      products: prev.products.map((p) => (p.id === productId ? { ...p, ...updatedPatch } : p)),
+    }));
+    setSelectedProduct((prev) =>
+      prev && prev.id === productId ? { ...prev, ...updatedPatch } : prev
+    );
+    setEditingProduct(null);
+    setShowSellModal(false);
+    setStatusBanner(`"${updatedPatch.title || 'Your listing'}" has been updated!`);
   };
 
   const handleToggleProductSold = async (product: MarketplaceProduct) => {
@@ -944,6 +1092,91 @@ export default function App() {
       products: prev.products.filter((p) => p.id !== productId),
     }));
     setSelectedProduct((prev) => (prev && prev.id === productId ? null : prev));
+    if (activeProductProfileId === productId) {
+      setActiveProductProfileId(null);
+      setView('products');
+    }
+  };
+
+  const handleOpenProductQuickLook = (
+    product: MarketplaceProduct,
+    activeCategoryScope = 'All',
+    orderedList?: MarketplaceProduct[]
+  ) => {
+    setProductSwipeCategory(activeCategoryScope || 'All');
+    if (orderedList && orderedList.length > 0) {
+      setProductOrderIds(orderedList.map((p) => p.id));
+    } else if (!orderedList) {
+      setProductOrderIds([]);
+    }
+    setSelectedProduct(product);
+  };
+
+  const handleOpenProductProfile = (product: MarketplaceProduct) => {
+    setSelectedProduct(null);
+    setActiveProductProfileId(product.id);
+    setView('product_profile');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigateProduct = (nextProduct: MarketplaceProduct) => {
+    if (selectedProduct) {
+      setSelectedProduct(nextProduct);
+    }
+    if (view === 'product_profile') {
+      setActiveProductProfileId(nextProduct.id);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleSubmitSellerReview = async (payload: {
+    sellerUid: string;
+    sellerName: string;
+    productId: string;
+    productTitle: string;
+    rating: number;
+    comment: string;
+  }) => {
+    let activeUser = firebaseUser;
+    let activeCustomer = customer;
+    if (!activeUser) {
+      const cred = await signInWithGooglePopup();
+      activeUser = cred.user;
+      activeCustomer = await ensureUserDocs(
+        activeUser.uid,
+        activeUser.displayName || 'Postmasburg Resident',
+        activeUser.email || ''
+      );
+      setCustomer(activeCustomer);
+    }
+    if (payload.sellerUid === activeUser.uid) {
+      throw new Error('You cannot review your own seller profile.');
+    }
+    const created = await createSellerReviewInCloud({
+      sellerUid: payload.sellerUid,
+      sellerName: payload.sellerName,
+      productId: payload.productId,
+      productTitle: payload.productTitle,
+      reviewerUid: activeUser.uid,
+      reviewerName: activeCustomer.name || activeUser.displayName || 'Postmasburg Resident',
+      rating: payload.rating,
+      comment: payload.comment,
+    });
+    setState((prev) => ({
+      ...prev,
+      sellerReviews: [created, ...prev.sellerReviews.filter((r) => r.id !== created.id)],
+    }));
+  };
+
+  const handleReplySellerReview = async (reviewId: string, reply: string) => {
+    await replyToSellerReviewInCloud(reviewId, reply);
+    const today = new Date().toISOString().slice(0, 10);
+    setState((prev) => ({
+      ...prev,
+      sellerReviews: prev.sellerReviews.map((r) =>
+        r.id === reviewId ? { ...r, sellerReply: reply, sellerRepliedAt: today } : r
+      ),
+    }));
   };
 
   const handleStartConversation = async (params: {
@@ -1130,7 +1363,9 @@ export default function App() {
                 type="button"
                 onClick={() => setView('products')}
                 className={`hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  view === 'products' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
+                  view === 'products' || view === 'product_profile'
+                    ? 'text-[#1B5E3F] underline underline-offset-8'
+                    : ''
                 }`}
               >
                 Buy &amp; Sell
@@ -1595,63 +1830,89 @@ export default function App() {
                         const mode = e.target.value as 'all' | 'category';
                         setCategoryFilterMode(mode);
                         if (mode === 'all') {
-                          setSelectedCategory('All');
+                          setSelectedCategories([]);
+                          setServiceCatMenuOpen(false);
+                        } else {
+                          setServiceCatMenuOpen(true);
                         }
                       }}
                       className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
                     >
                       <option value="all">All ({liveProviders.length})</option>
-                      <option value="category">Category</option>
+                      <option value="category">Categories</option>
                     </select>
                   </div>
 
                   {categoryFilterMode === 'category' && (
-                    <div className="col-span-1 lg:min-w-[210px]">
-                      <label
-                        htmlFor="service-cat-select"
-                        className="block text-[11px] font-semibold text-[#1B5E3F] mb-1"
-                      >
-                        Choose category
-                      </label>
-                      <select
+                    <div className="relative col-span-1 lg:min-w-[220px]" ref={serviceCatDropdownRef}>
+                      <span className="block text-[11px] font-semibold text-[#1B5E3F] mb-1">
+                        Choose categories
+                      </span>
+                      <button
+                        type="button"
                         id="service-cat-select"
-                        value={selectedCategory}
-                        onChange={(e) => setSelectedCategory(e.target.value)}
-                        className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#1B5E3F] bg-[#EEF5F0]/40 text-xs md:text-sm font-medium text-[#181A1B] focus:outline-none"
+                        onClick={() => setServiceCatMenuOpen((prev) => !prev)}
+                        className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#1B5E3F] bg-[#EEF5F0]/40 text-xs md:text-sm font-medium text-[#181A1B] flex items-center justify-between gap-2 cursor-pointer"
                       >
-                        <option value="All">All categories ({liveProviders.length})</option>
-                        {state.categories.map((cat) => {
-                          const count = liveProviders.filter((p) => p.category === cat).length;
-                          return (
-                            <option key={cat} value={cat}>
-                              {cat} ({count})
-                            </option>
-                          );
-                        })}
-                      </select>
+                        <span className="truncate">
+                          {selectedCategories.length === 0
+                            ? 'All categories'
+                            : selectedCategories.length === 1
+                            ? selectedCategories[0]
+                            : `${selectedCategories.length} categories`}
+                        </span>
+                        <ChevronDown size={15} className="shrink-0 text-[#1B5E3F]" />
+                      </button>
+
+                      {serviceCatMenuOpen && (
+                        <div className="absolute left-0 right-0 sm:right-auto sm:w-72 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-2 space-y-1 max-h-64 overflow-y-auto">
+                          <div className="flex items-center justify-between px-2 py-1 border-b border-[#F0EEE8] text-[11px]">
+                            <span className="font-semibold text-[#5E6266]">
+                              Select 1 or more
+                            </span>
+                            {selectedCategories.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCategories([])}
+                                className="font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+                              >
+                                Clear all
+                              </button>
+                            )}
+                          </div>
+                          {state.categories.map((cat) => {
+                            const count = liveProviders.filter((p) => p.category === cat).length;
+                            const checked = selectedCategories.includes(cat);
+                            return (
+                              <label
+                                key={cat}
+                                className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F6] text-xs cursor-pointer"
+                              >
+                                <span className="flex items-center gap-2 text-[#181A1B] min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      setSelectedCategories((prev) =>
+                                        prev.includes(cat)
+                                          ? prev.filter((c) => c !== cat)
+                                          : [...prev, cat]
+                                      )
+                                    }
+                                    className="accent-[#1B5E3F] w-4 h-4 shrink-0"
+                                  />
+                                  <span className="truncate">{cat}</span>
+                                </span>
+                                <span className="text-[#5E6266] tabular-nums shrink-0">
+                                  {count}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
-
-                  <div className="lg:min-w-[160px]">
-                    <label
-                      htmlFor="service-area-select"
-                      className="block text-[11px] font-semibold text-[#5E6266] mb-1"
-                    >
-                      Area
-                    </label>
-                    <select
-                      id="service-area-select"
-                      value={selectedAreaFilter}
-                      onChange={(e) => setSelectedAreaFilter(e.target.value)}
-                      className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
-                    >
-                      {SERVICE_AREA_FILTERS.map((area) => (
-                        <option key={area} value={area}>
-                          {area}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
 
                   <div className="lg:min-w-[165px]">
                     <label
@@ -1696,8 +1957,7 @@ export default function App() {
                   </div>
 
                   {(categoryFilterMode !== 'all' ||
-                    selectedCategory !== 'All' ||
-                    selectedAreaFilter !== 'All areas' ||
+                    selectedCategories.length > 0 ||
                     ratingFilter !== 'all' ||
                     serviceSort !== 'highest_rated') && (
                     <div className="col-span-2 sm:col-span-1 flex items-end">
@@ -1705,8 +1965,8 @@ export default function App() {
                         type="button"
                         onClick={() => {
                           setCategoryFilterMode('all');
-                          setSelectedCategory('All');
-                          setSelectedAreaFilter('All areas');
+                          setSelectedCategories([]);
+                          setServiceCatMenuOpen(false);
                           setRatingFilter('all');
                           setServiceSort('highest_rated');
                         }}
@@ -1725,15 +1985,15 @@ export default function App() {
                     No listed businesses match those filters yet
                   </p>
                   <p className="text-xs md:text-sm text-[#5E6266] max-w-md mx-auto">
-                    Try resetting your category, area, or rating filter, or search above to notify
+                    Try resetting your category or rating filter, or search above to notify
                     local providers.
                   </p>
                   <button
                     type="button"
                     onClick={() => {
                       setCategoryFilterMode('all');
-                      setSelectedCategory('All');
-                      setSelectedAreaFilter('All areas');
+                      setSelectedCategories([]);
+                      setServiceCatMenuOpen(false);
                       setRatingFilter('all');
                     }}
                     className="min-h-[38px] md:min-h-[42px] px-4 md:px-5 py-2 rounded-xl bg-[#181A1B] text-white text-xs md:text-sm font-semibold cursor-pointer"
@@ -1795,9 +2055,57 @@ export default function App() {
         {view === 'products' && (
           <ProductsMarketplace
             products={state.products}
+            sellerReviews={state.sellerReviews}
             currentUserUid={firebaseUser?.uid || null}
-            onSelectProduct={(p) => setSelectedProduct(p)}
-            onOpenSellModal={() => setShowSellModal(true)}
+            onSelectProduct={(p, scope, orderedList) =>
+              handleOpenProductQuickLook(p, scope, orderedList)
+            }
+          />
+        )}
+
+        {/* FULL PRODUCT & SELLER PROFILE PAGE */}
+        {view === 'product_profile' && activeProductProfile && (
+          <ProductProfilePage
+            product={activeProductProfile}
+            allProducts={orderedBrowseProducts}
+            providers={state.providers}
+            sellerReviews={state.sellerReviews}
+            swipeCategory={productSwipeCategory}
+            currentUserUid={firebaseUser?.uid || null}
+            currentUserName={customer.name}
+            isSignedIn={Boolean(firebaseUser)}
+            canManage={
+              isAdmin ||
+              (Boolean(firebaseUser?.uid) && activeProductProfile.sellerUid === firebaseUser?.uid)
+            }
+            onBack={() => setView('products')}
+            onChangeSwipeCategory={setProductSwipeCategory}
+            onNavigateProduct={handleNavigateProduct}
+            onContactSellerInApp={(prod, initialDraftMessage) =>
+              handleStartConversation({
+                sellerUid: prod.sellerUid,
+                sellerName: prod.sellerName,
+                contextType: 'product',
+                contextId: prod.id,
+                contextTitle: prod.title,
+                initialDraftMessage,
+              })
+            }
+            onEditProduct={handleOpenEditProduct}
+            onToggleSold={handleToggleProductSold}
+            onDelete={(prod) => handleDeleteProduct(prod.id)}
+            onFlagProduct={(prod) =>
+              setFlagTarget({
+                targetType: 'product',
+                targetId: prod.id,
+                targetName: prod.title,
+                targetOwnerUid: prod.sellerUid,
+              })
+            }
+            onOpenBusinessProfile={(providerId) => handleOpenFullProfile(providerId)}
+            onSignIn={handleSignIn}
+            onSubmitSellerReview={handleSubmitSellerReview}
+            onReplySellerReview={handleReplySellerReview}
           />
         )}
 
@@ -1922,7 +2230,11 @@ export default function App() {
             onRunHistorySearch={(q) => runSearch(q)}
             onOpenProvider={(id) => handleOpenFullProfile(id)}
             onSelectProduct={(p) => setSelectedProduct(p)}
-            onOpenSellModal={() => setShowSellModal(true)}
+            onEditProduct={handleOpenEditProduct}
+            onOpenSellModal={() => {
+              setEditingProduct(null);
+              setShowSellModal(true);
+            }}
             unreadMessagesCount={unreadMessagesCount}
             onOpenMessages={() => setView('messages')}
           />
@@ -1946,8 +2258,12 @@ export default function App() {
             monthlyPriceZar={state.subscriptionMonthlyPriceZar}
             integrationStatus={integrationStatus}
             onStartNewProvider={() => setView('onboarding')}
-            onOpenSellModal={() => setShowSellModal(true)}
+            onOpenSellModal={() => {
+              setEditingProduct(null);
+              setShowSellModal(true);
+            }}
             onSelectProduct={(p) => setSelectedProduct(p)}
+            onEditProduct={handleOpenEditProduct}
             onToggleProductSold={handleToggleProductSold}
             onDeleteProduct={handleDeleteProduct}
             onUpdateRequestStatus={async (requestId, status) => {
@@ -1996,6 +2312,7 @@ export default function App() {
             categories={state.categories}
             monthlyPriceZar={state.subscriptionMonthlyPriceZar}
             isSignedIn={Boolean(firebaseUser)}
+            userUid={firebaseUser?.uid || null}
             userEmail={firebaseUser?.email || ''}
             userName={firebaseUser?.displayName || ''}
             integrationStatus={integrationStatus}
@@ -2230,7 +2547,9 @@ export default function App() {
           type="button"
           onClick={() => setView('products')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            view === 'products' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
+            view === 'products' || view === 'product_profile'
+              ? 'text-[#1B5E3F] font-semibold'
+              : 'text-[#5E6266]'
           }`}
         >
           <ShoppingBag size={17} />
@@ -2466,31 +2785,29 @@ export default function App() {
 
       {showSellModal && (
         <SellProductModal
+          key={editingProduct?.id || 'new-product'}
           customer={customer}
           isSignedIn={Boolean(firebaseUser)}
-          onClose={() => setShowSellModal(false)}
+          editingProduct={editingProduct}
+          onClose={() => {
+            setEditingProduct(null);
+            setShowSellModal(false);
+          }}
           onSubmitProduct={handleCreateProduct}
+          onUpdateProduct={handleUpdateProduct}
         />
       )}
 
       {selectedProduct && (
         <ProductDetailModal
           product={selectedProduct}
-          canManage={
-            isAdmin || (Boolean(firebaseUser?.uid) && selectedProduct.sellerUid === firebaseUser?.uid)
-          }
+          allProducts={orderedBrowseProducts}
+          sellerReviews={state.sellerReviews}
+          swipeCategory={productSwipeCategory}
+          onChangeSwipeCategory={setProductSwipeCategory}
+          onNavigateProduct={handleNavigateProduct}
+          onOpenFullProfile={handleOpenProductProfile}
           onClose={() => setSelectedProduct(null)}
-          onContactSellerInApp={(prod) =>
-            handleStartConversation({
-              sellerUid: prod.sellerUid,
-              sellerName: prod.sellerName,
-              contextType: 'product',
-              contextId: prod.id,
-              contextTitle: prod.title,
-            })
-          }
-          onToggleSold={handleToggleProductSold}
-          onDelete={(prod) => handleDeleteProduct(prod.id)}
           onFlagProduct={(prod) =>
             setFlagTarget({
               targetType: 'product',

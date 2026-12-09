@@ -6,6 +6,7 @@ import {
   LogIn,
   MessageSquare,
   MessageSquareText,
+  Pencil,
   Plus,
   Save,
   Search,
@@ -44,6 +45,7 @@ interface CustomerDashboardProps {
   onRunHistorySearch: (query: string) => void;
   onOpenProvider: (providerId: string) => void;
   onSelectProduct: (product: MarketplaceProduct) => void;
+  onEditProduct?: (product: MarketplaceProduct) => void;
   onOpenSellModal: () => void;
   unreadMessagesCount?: number;
   onOpenMessages?: () => void;
@@ -75,6 +77,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
   onRunHistorySearch,
   onOpenProvider,
   onSelectProduct,
+  onEditProduct,
   onOpenSellModal,
   unreadMessagesCount = 0,
   onOpenMessages,
@@ -598,7 +601,27 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {myProducts.map((prod) => (
-                <ProductCard key={prod.id} product={prod} onSelect={onSelectProduct} />
+                <div
+                  key={prod.id}
+                  className="flex flex-col gap-2 bg-[#FAF9F6] p-2 rounded-2xl border border-[#E5E3DC]"
+                >
+                  <ProductCard product={prod} onSelect={onSelectProduct} />
+                  {onEditProduct && (
+                    <div className="px-1.5 pb-1 flex items-center justify-between gap-2">
+                      <span className="text-xs text-[#5E6266]">
+                        {prod.status === 'sold' ? 'Marked Sold' : 'Live in Buy & Sell'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onEditProduct(prod)}
+                        className="min-h-[38px] px-3 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold text-[#181A1B] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Pencil size={13} />
+                        <span>Edit Ad</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           )}

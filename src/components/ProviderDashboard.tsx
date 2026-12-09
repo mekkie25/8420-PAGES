@@ -1,25 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  Check,
+  CalendarDays,
   CheckCircle2,
+  Circle,
   CreditCard,
   Eye,
   Flag,
+  Image as ImageIcon,
   Inbox,
+  LifeBuoy,
   Lock,
   LogIn,
   MessageSquare,
   MessageSquareReply,
+  Pencil,
   Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
   ShieldCheck,
   ShoppingBag,
+  SlidersHorizontal,
   Star,
   Tag,
   Trash2,
   Upload,
   UserPlus,
   Wrench,
+  X,
 } from 'lucide-react';
 import {
   IntegrationStatus,
@@ -27,8 +36,11 @@ import {
   OpenTownRequest,
   PortfolioPhoto,
   ProviderProfile,
+  QualificationItem,
   Review,
   ServiceRequest,
+  SubscriptionBillingPlan,
+  SubscriptionBillingPlanType,
 } from '../types';
 import { mergeCategoryLists } from '../data/seedData';
 import {
@@ -36,11 +48,28 @@ import {
   getProviderRatingStats,
   isProviderLive,
 } from '../utils/profileCompleteness';
-import { checkProhibitedContent } from '../utils/contentModeration';
-import { compressImageFile } from '../utils/imageCompress';
 import { ProviderAvatar } from './PortfolioVisual';
 import { CategorizedPhotosEditor, ServiceCatalogEditor } from './ProviderCatalogEditor';
 import { formatZarPrice, ProductCard } from './ProductsMarketplace';
+import { ProfileSectionsEditor } from './ProfileSectionsEditor';
+import { ProviderProfilePage } from './ProviderProfilePage';
+import {
+  applyQualificationsToSections,
+  extractQualificationItemsFromProvider,
+  formatQualificationSummary,
+  getResolvedProfileSections,
+} from '../utils/profileSections';
+import { parseWorkingScheduleFromText } from '../utils/workingSchedule';
+import {
+  buildSupportMailtoHref,
+  collectProviderSaveValidationErrors,
+  diagnoseCloudSaveError,
+  SaveDiagnosticReport,
+} from '../utils/saveDiagnostics';
+import { WorkingHoursEditor } from './WorkingHoursEditor';
+import { QualificationsEditor } from './QualificationsEditor';
+import { ImageCropModal, ImageCropMode } from './ImageCropModal';
+import { PaymentTermsModal } from './PaymentTermsModal';
 
 interface ProviderDashboardProps {
   providers: ProviderProfile[];
@@ -60,6 +89,7 @@ interface ProviderDashboardProps {
   onStartNewProvider: () => void;
   onOpenSellModal: () => void;
   onSelectProduct: (product: MarketplaceProduct) => void;
+  onEditProduct?: (product: MarketplaceProduct) => void;
   onToggleProductSold: (product: MarketplaceProduct) => Promise<void>;
   onDeleteProduct: (productId: string) => Promise<void>;
   onUpdateRequestStatus: (
@@ -71,7 +101,8 @@ interface ProviderDashboardProps {
   onSaveProfile: (providerId: string, updates: Partial<ProviderProfile>) => Promise<void>;
   onActivateCheckout: (
     provider: ProviderProfile,
-    gateway: 'payfast' | 'yoco' | 'auto'
+    gateway: 'payfast' | 'yoco' | 'auto',
+    billingPlan?: SubscriptionBillingPlan
   ) => Promise<void>;
   onExpireSubscription: (providerId: string) => Promise<void>;
   unreadMessagesCount?: number;
@@ -112,6 +143,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   onStartNewProvider,
   onOpenSellModal,
   onSelectProduct,
+  onEditProduct,
   onToggleProductSold,
   onDeleteProduct,
   onUpdateRequestStatus,
@@ -140,12 +172,44 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [diagnosticReport, setDiagnosticReport] = useState<SaveDiagnosticReport | null>(null);
 
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [reportingId, setReportingId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('');
 
   const [draft, setDraft] = useState<ProviderProfile | null>(provider);
+  const [showPublicPreview, setShowPublicPreview] = useState(false);
+
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('8420_dashboard_autosave_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [lastDraftSavedAt, setLastDraftSavedAt] = useState('');
+  const [restoredEditDraft, setRestoredEditDraft] = useState(false);
+  const [hydratedDraftId, setHydratedDraftId] = useState('');
+
+  const [cropSession, setCropSession] = useState<{
+    imageSrc: string;
+    mode: ImageCropMode;
+    photoId?: string;
+    caption?: string;
+    subCategory?: string;
+  } | null>(null);
+
+  // Payment Gate billing state in Subscription tab
+  const [subPlanType, setSubPlanType] = useState<SubscriptionBillingPlanType>(
+    provider?.subscriptionPlan?.planType || 'monthly_recurring'
+  );
+  const [subMonths, setSubMonths] = useState<number>(provider?.subscriptionPlan?.months || 10);
+  const [subBillingDay, setSubBillingDay] = useState<number>(
+    provider?.subscriptionPlan?.billingDayOfMonth ||
+      Math.min(28, Math.max(1, new Date().getDate()))
+  );
+  const [showSubTermsModal, setShowSubTermsModal] = useState(false);
 
   const [smsSent, setSmsSent] = useState(false);
   const [smsCodeInput, setSmsCodeInput] = useState('');
@@ -153,12 +217,105 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   const [smsNotice, setSmsNotice] = useState('');
 
   useEffect(() => {
-    setDraft(provider);
+    if (!provider) {
+      setDraft(null);
+      setHydratedDraftId('');
+      return;
+    }
+    const baseNormalized: ProviderProfile = {
+      ...provider,
+      workingSchedule:
+        provider.workingSchedule || parseWorkingScheduleFromText(provider.workingHours),
+      qualificationsList: extractQualificationItemsFromProvider(provider),
+      specialOccasions: Array.isArray(provider.specialOccasions)
+        ? provider.specialOccasions
+        : [],
+      publicHolidayPolicy: provider.publicHolidayPolicy || {
+        enabled: false,
+        mode: 'closed',
+        openTime: '09:00',
+        closeTime: '13:00',
+        note: '',
+      },
+    };
+    let nextDraft = baseNormalized;
+    let restored = false;
+    try {
+      const savedRaw = localStorage.getItem(`8420_edit_draft_v1_${provider.id}`);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw) as { draft?: ProviderProfile; updatedAt?: string };
+        if (parsed.draft && parsed.draft.id === provider.id) {
+          nextDraft = { ...baseNormalized, ...parsed.draft };
+          setLastDraftSavedAt(parsed.updatedAt || '');
+          restored = true;
+        }
+      }
+    } catch {
+      // Ignore draft parse errors
+    }
+
+    setDraft(nextDraft);
+    setRestoredEditDraft(restored);
+    setHydratedDraftId(provider.id);
+    setShowPublicPreview(false);
     setFeedback('');
     setErrorMsg('');
+    setDiagnosticReport(null);
     setSmsSent(false);
     setSmsDemoCode('');
+    if (provider.subscriptionPlan?.planType) {
+      setSubPlanType(provider.subscriptionPlan.planType);
+    }
+    if (provider.subscriptionPlan?.months && provider.subscriptionPlan.months >= 2) {
+      setSubMonths(provider.subscriptionPlan.months);
+    }
+    if (provider.subscriptionPlan?.billingDayOfMonth) {
+      setSubBillingDay(provider.subscriptionPlan.billingDayOfMonth);
+    }
   }, [provider]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('8420_dashboard_autosave_enabled', String(autoSaveEnabled));
+    } catch {
+      // Ignore
+    }
+  }, [autoSaveEnabled]);
+
+  useEffect(() => {
+    if (!autoSaveEnabled || !draft || !provider || hydratedDraftId !== provider.id) return;
+    const timer = window.setTimeout(() => {
+      const nowTime = new Date().toLocaleTimeString('en-ZA', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      try {
+        localStorage.setItem(
+          `8420_edit_draft_v1_${provider.id}`,
+          JSON.stringify({ draft, updatedAt: nowTime })
+        );
+        setLastDraftSavedAt(nowTime);
+      } catch {
+        // Fallback if images exceed storage quota
+        try {
+          const lightDraft: ProviderProfile = {
+            ...draft,
+            coverPhoto: draft.coverPhoto?.startsWith('data:') ? '' : draft.coverPhoto,
+            workPhotos: draft.workPhotos.filter((wp) => !wp.url.startsWith('data:')),
+          };
+          localStorage.setItem(
+            `8420_edit_draft_v1_${provider.id}`,
+            JSON.stringify({ draft: lightDraft, updatedAt: nowTime })
+          );
+          setLastDraftSavedAt(`${nowTime} (text)`);
+        } catch {
+          // Storage full
+        }
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [autoSaveEnabled, draft, provider, hydratedDraftId]);
 
   if (!isSignedIn) {
     return (
@@ -258,34 +415,33 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
     }
   };
 
-  const handleSaveEditor = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveDraftProfileToCloud = async () => {
     if (!provider || !draft) return;
     setErrorMsg('');
+    setDiagnosticReport(null);
     setFeedback('');
-    if (draft.businessName.trim().length < 2) {
-      setErrorMsg('Business name must be at least 2 characters.');
+
+    const validationErrors = collectProviderSaveValidationErrors(draft, {
+      isSignedIn,
+      resolvedCategory: draft.category,
+    });
+    if (validationErrors.length > 0) {
+      setDiagnosticReport({
+        summary: validationErrors[0],
+        reasons: validationErrors,
+        canRetry: true,
+      });
       return;
     }
-    if (draft.ownerName.trim().length < 1) {
-      setErrorMsg('Owner name is required.');
-      return;
-    }
-    const mod = checkProhibitedContent([
-      { label: 'businessName', text: draft.businessName },
-      { label: 'ownerName', text: draft.ownerName },
-      { label: 'category', text: draft.category },
-      { label: 'description', text: draft.description },
-      { label: 'qualifications', text: draft.qualifications },
-      {
-        label: 'services',
-        text: draft.services.map((s) => `${s.name} ${s.subCategory || ''}`).join(' '),
-      },
-    ]);
-    if (!mod.allowed) {
-      setErrorMsg(mod.reason || 'Prohibited services or terms cannot be saved.');
-      return;
-    }
+
+    const baseSections = Array.isArray(draft.profileSections)
+      ? draft.profileSections
+      : getResolvedProfileSections(draft);
+    const syncedSections = applyQualificationsToSections(
+      baseSections,
+      draft.qualificationsList || []
+    );
+
     setBusy(true);
     try {
       await onSaveProfile(provider.id, {
@@ -296,13 +452,24 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         services: draft.services.filter((s) => s.name.trim() && s.priceRange.trim()),
         serviceArea: draft.serviceArea.trim(),
         workingHours: draft.workingHours.trim(),
+        ...(draft.workingSchedule ? { workingSchedule: draft.workingSchedule } : {}),
+        ...(Array.isArray(draft.specialOccasions)
+          ? { specialOccasions: draft.specialOccasions }
+          : {}),
+        ...(draft.publicHolidayPolicy ? { publicHolidayPolicy: draft.publicHolidayPolicy } : {}),
         phone: draft.phone.trim(),
         email: draft.email.trim(),
         profilePhoto: draft.profilePhoto,
         coverPhoto: draft.coverPhoto || '',
         workPhotos: draft.workPhotos,
         yearsExperience: Number(draft.yearsExperience) || 0,
-        qualifications: draft.qualifications.trim(),
+        qualifications:
+          (draft.qualificationsList && draft.qualificationsList.length > 0
+            ? formatQualificationSummary(draft.qualificationsList)
+            : draft.qualifications.trim()),
+        ...(Array.isArray(draft.qualificationsList)
+          ? { qualificationsList: draft.qualificationsList }
+          : {}),
         contactStartTime: (draft.contactStartTime || '').trim(),
         contactEndTime: (draft.contactEndTime || '').trim(),
         allowInAppChat: draft.allowInAppChat !== false,
@@ -310,57 +477,107 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         allowWhatsApp: draft.allowWhatsApp !== false,
         allowEmail: draft.allowEmail !== false,
         websiteUrl: (draft.websiteUrl || '').trim(),
+        profileSections: syncedSections,
       });
+      try {
+        localStorage.removeItem(`8420_edit_draft_v1_${provider.id}`);
+      } catch {
+        // Ignore
+      }
+      setRestoredEditDraft(false);
+      setLastDraftSavedAt('');
       setFeedback('Profile saved to cloud!');
     } catch (err) {
-      const raw = err instanceof Error ? err.message : '';
-      setErrorMsg(
-        raw.startsWith('{')
-          ? 'Could not save changes. Please make sure all required fields are valid.'
-          : raw || 'Could not save profile.'
-      );
+      setDiagnosticReport(diagnoseCloudSaveError(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleImageUpload = async (
+  const handleSaveEditor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveDraftProfileToCloud();
+  };
+
+  const readFileAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+      reader.readAsDataURL(file);
+    });
+
+  const handleImageUploadWithCrop = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    target: 'profile' | 'cover'
+    mode: 'profile' | 'cover'
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await compressImageFile(file, target === 'cover' ? 760 : 560, 0.62);
-      if (target === 'profile') {
-        setDraft((prev) => (prev ? { ...prev, profilePhoto: dataUrl } : prev));
-      } else {
-        setDraft((prev) => (prev ? { ...prev, coverPhoto: dataUrl } : prev));
-      }
+      const dataUrl = await readFileAsDataUrl(file);
+      setCropSession({ imageSrc: dataUrl, mode });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not read image.');
     }
   };
 
-  const handleWorkPhotoFileUpload = async (
+  const handleWorkPhotoFileUploadWithCrop = async (
     file: File,
     caption: string,
     photoSubCategory: string
   ) => {
     try {
-      const dataUrl = await compressImageFile(file, 560, 0.62);
-      const nextPhoto: PortfolioPhoto = {
-        id: `wp-${Date.now()}`,
-        url: dataUrl,
+      const dataUrl = await readFileAsDataUrl(file);
+      setCropSession({
+        imageSrc: dataUrl,
+        mode: 'work',
         caption: caption.trim() || file.name.replace(/\.[^.]+$/, ''),
         subCategory: photoSubCategory,
-      };
-      setDraft((prev) =>
-        prev ? { ...prev, workPhotos: [...prev.workPhotos, nextPhoto] } : prev
-      );
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not read image.');
     }
+  };
+
+  const handleApplyCroppedImage = (croppedDataUrl: string) => {
+    if (!cropSession || !draft) return;
+    if (cropSession.mode === 'profile') {
+      setDraft({ ...draft, profilePhoto: croppedDataUrl });
+    } else if (cropSession.mode === 'cover') {
+      setDraft({ ...draft, coverPhoto: croppedDataUrl });
+    } else if (cropSession.mode === 'work') {
+      if (cropSession.photoId) {
+        setDraft({
+          ...draft,
+          workPhotos: draft.workPhotos.map((wp) =>
+            wp.id === cropSession.photoId ? { ...wp, url: croppedDataUrl } : wp
+          ),
+        });
+      } else {
+        const nextPhoto: PortfolioPhoto = {
+          id: `wp-${Date.now()}`,
+          url: croppedDataUrl,
+          caption: cropSession.caption || `${cropSession.subCategory || 'Work'} showcase`,
+          subCategory: cropSession.subCategory,
+        };
+        setDraft({ ...draft, workPhotos: [...draft.workPhotos, nextPhoto] });
+      }
+    }
+    setCropSession(null);
+  };
+
+  const handleQualificationsListChange = (nextList: QualificationItem[]) => {
+    if (!draft) return;
+    const baseSections = Array.isArray(draft.profileSections)
+      ? draft.profileSections
+      : getResolvedProfileSections(draft);
+    setDraft({
+      ...draft,
+      qualificationsList: nextList,
+      qualifications: formatQualificationSummary(nextList),
+      profileSections: applyQualificationsToSections(baseSections, nextList),
+    });
   };
 
   return (
@@ -484,8 +701,8 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             No service business linked to your account yet
           </h2>
           <p className="text-sm text-[#42464A]">
-            Create your Postmasburg service profile to verify your phone number, upload 3 photos of
-            past work, and receive local job requests on 8420 Pages.
+            Create your Postmasburg service profile, verify your phone number, and start receiving
+            local job requests on 8420 Pages.
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             <button
@@ -928,9 +1145,61 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         </div>
       )}
 
-      {/* TAB 3: STRICT PROFILE EDITOR WITH COMPLETENESS BAR */}
+      {/* TAB 3: PROFILE EDITOR WITH AUTO-SAVE DRAFT, CHECKLIST, HOURS & QUALIFICATIONS */}
       {tab === 'profile' && (
         <form onSubmit={handleSaveEditor} className="space-y-6">
+          {/* Auto-save status strip */}
+          <div className="px-4 py-2.5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-[#42464A]">
+              <Save size={14} className="text-[#1B5E3F]" />
+              <label className="inline-flex items-center gap-1.5 font-semibold text-[#181A1B] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSaveEnabled}
+                  onChange={(e) => setAutoSaveEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-[#1B5E3F]"
+                />
+                <span>Auto-save draft</span>
+              </label>
+              <span className="text-[#5E6266]">
+                {autoSaveEnabled
+                  ? lastDraftSavedAt
+                    ? `· Unsaved edits auto-saved at ${lastDraftSavedAt}`
+                    : '· Automatically keeps edits safe on this device'
+                  : '· Off'}
+              </span>
+              {restoredEditDraft && (
+                <span className="px-2 py-0.5 rounded-md bg-[#EEF5F0] text-[#1B5E3F] font-semibold">
+                  Restored draft
+                </span>
+              )}
+            </div>
+            {restoredEditDraft && (
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    localStorage.removeItem(`8420_edit_draft_v1_${provider.id}`);
+                  } catch {
+                    // Ignore
+                  }
+                  setDraft({
+                    ...provider,
+                    workingSchedule:
+                      provider.workingSchedule || parseWorkingScheduleFromText(provider.workingHours),
+                    qualificationsList: extractQualificationItemsFromProvider(provider),
+                  });
+                  setRestoredEditDraft(false);
+                  setLastDraftSavedAt('');
+                }}
+                className="text-xs font-semibold text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw size={12} />
+                <span>Discard draft</span>
+              </button>
+            )}
+          </div>
+
           <div className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -938,7 +1207,8 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                   Profile completeness: <span className="tabular-nums">{completeness.percent}%</span>
                 </h2>
                 <p className="text-xs text-[#5E6266]">
-                  All 11 items must be completed before your listing can appear in search.
+                  All {completeness.items.length} items must be checked off before your listing can
+                  appear in search.
                 </p>
               </div>
               <span
@@ -965,18 +1235,24 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               {completeness.items.map((item) => (
                 <div
                   key={item.key}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg ${
-                    item.done ? 'text-[#1B5E3F] bg-[#EEF5F0]' : 'text-[#78350F] bg-[#FEF9EC]'
+                  className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border ${
+                    item.done
+                      ? 'text-[#1B5E3F] bg-[#EEF5F0] border-[#C6DFCD]'
+                      : 'text-[#78350F] bg-[#FEF9EC] border-[#F5E0A3]'
                   }`}
                 >
-                  <Check size={14} className={item.done ? 'opacity-100' : 'opacity-25'} />
-                  <span>{item.label}</span>
+                  {item.done ? (
+                    <CheckCircle2 size={14} className="text-[#1B5E3F] shrink-0" />
+                  ) : (
+                    <Circle size={14} className="text-[#D97706] shrink-0" />
+                  )}
+                  <span className={item.done ? 'font-medium' : 'font-semibold'}>{item.label}</span>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
+          <div className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-5">
             <h3 className="font-display font-semibold text-lg text-[#181A1B]">
               Business details &amp; contact
             </h3>
@@ -1033,34 +1309,17 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium mb-1">Working hours</label>
-                <input
-                  type="text"
-                  value={draft.workingHours}
-                  onChange={(e) => setDraft({ ...draft, workingHours: e.target.value })}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
-                />
-              </div>
-              <div>
                 <label className="block text-sm font-medium mb-1">Years of experience</label>
                 <input
                   type="number"
                   min={0}
                   value={draft.yearsExperience}
                   onChange={(e) =>
-                    setDraft({ ...draft, yearsExperience: Number(e.target.value) || 0 })
+                    setDraft({
+                      ...draft,
+                      yearsExperience: Math.max(0, Number(e.target.value) || 0),
+                    })
                   }
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Qualifications or licences
-                </label>
-                <input
-                  type="text"
-                  value={draft.qualifications}
-                  onChange={(e) => setDraft({ ...draft, qualifications: e.target.value })}
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
                 />
               </div>
@@ -1077,6 +1336,29 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4D0C5] text-sm"
               />
             </div>
+
+            {/* Selection-based Working Hours + Public Holidays + Special Occasions */}
+            <WorkingHoursEditor
+              workingHours={draft.workingHours}
+              workingSchedule={draft.workingSchedule}
+              specialOccasions={draft.specialOccasions}
+              publicHolidayPolicy={draft.publicHolidayPolicy}
+              onChange={(patch) =>
+                setDraft({
+                  ...draft,
+                  workingHours: patch.workingHours,
+                  workingSchedule: patch.workingSchedule,
+                  specialOccasions: patch.specialOccasions,
+                  publicHolidayPolicy: patch.publicHolidayPolicy,
+                })
+              }
+            />
+
+            {/* Stackable 3-part Qualifications */}
+            <QualificationsEditor
+              items={draft.qualificationsList || []}
+              onChange={handleQualificationsListChange}
+            />
 
             {/* Contact Channels, Available Hours & Website */}
             <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-4">
@@ -1289,93 +1571,211 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             />
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display font-semibold text-lg text-[#181A1B]">
-                  Profile photo &amp; categorized work gallery ({draft.workPhotos.length} / 3 minimum)
-                </h3>
-                <p className="text-xs text-[#5E6266]">
-                  Upload real photos or add trade samples and assign each photo to a category so
-                  customers can filter your Photos tab.
-                </p>
+          {/* Separated Branding & Photos Card */}
+          <div className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-5">
+            <div>
+              <h3 className="font-display font-semibold text-lg text-[#181A1B]">
+                Logo, Cover Banner &amp; Optional Showcase Gallery
+              </h3>
+              <p className="text-xs text-[#5E6266]">
+                Each photo uploads cleanly with a crop &amp; preview tool. Work gallery photos are
+                optional (no 3-photo minimum required).
+              </p>
+            </div>
+
+            {/* Profile Photo / Logo */}
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <ProviderAvatar
+                  src={draft.profilePhoto}
+                  name={draft.businessName}
+                  sizeClass="w-16 h-16"
+                />
+                <div>
+                  <p className="text-sm font-semibold text-[#181A1B]">
+                    Business Logo / Profile Photo
+                  </p>
+                  <p className="text-xs text-[#5E6266]">Square icon shown beside your business name</p>
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-sm font-medium inline-flex items-center gap-2 cursor-pointer">
-                  <Upload size={16} />
-                  <span>Change profile photo</span>
+                <label className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer">
+                  <Upload size={15} />
+                  <span>Upload &amp; crop photo</span>
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => handleImageUpload(e, 'profile')}
+                    onChange={(e) => handleImageUploadWithCrop(e, 'profile')}
                     className="hidden"
                   />
                 </label>
-                <label className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] hover:border-[#1B5E3F] text-sm font-medium inline-flex items-center gap-2 cursor-pointer">
-                  <Upload size={16} />
-                  <span>{draft.coverPhoto ? 'Change cover image' : 'Add cover image (optional)'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handleImageUpload(e, 'cover')}
-                    className="hidden"
-                  />
-                </label>
+                {draft.profilePhoto && !draft.profilePhoto.startsWith('avatar:') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCropSession({ imageSrc: draft.profilePhoto, mode: 'profile' })
+                    }
+                    className="min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <SlidersHorizontal size={14} />
+                    <span>Adjust</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            {draft.coverPhoto && (
-              <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#5E6266]">
-                    Optional cover image preview (shown at top of your profile)
+            {/* Cover Banner */}
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ImageIcon size={16} className="text-[#1B5E3F]" />
+                  <span className="text-sm font-semibold text-[#181A1B]">
+                    Cover Banner Image (Optional)
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setDraft({ ...draft, coverPhoto: '' })}
-                    className="text-xs text-[#B91C1C] font-medium cursor-pointer"
-                  >
-                    Remove cover image
-                  </button>
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                    <Upload size={14} />
+                    <span>{draft.coverPhoto ? 'Replace cover' : 'Upload & crop cover'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleImageUploadWithCrop(e, 'cover')}
+                      className="hidden"
+                    />
+                  </label>
+                  {draft.coverPhoto && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCropSession({ imageSrc: draft.coverPhoto || '', mode: 'cover' })
+                        }
+                        className="min-h-[38px] px-3 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <SlidersHorizontal size={13} />
+                        <span>Adjust</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDraft({ ...draft, coverPhoto: '' })}
+                        aria-label="Delete cover image"
+                        className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              {draft.coverPhoto && (
                 <img
                   src={draft.coverPhoto}
                   alt="Business cover preview"
                   referrerPolicy="no-referrer"
-                  className="w-full h-32 object-cover rounded-lg border border-black/8"
+                  className="w-full h-32 object-cover rounded-xl border border-black/10"
                 />
-              </div>
-            )}
+              )}
+            </div>
 
-            <CategorizedPhotosEditor
-              category={draft.category}
-              workPhotos={draft.workPhotos}
-              samplePresets={SAMPLE_WORK_PRESETS}
-              onUpdatePhotos={(nextPhotos) => setDraft({ ...draft, workPhotos: nextPhotos })}
-              onUploadWorkFile={handleWorkPhotoFileUpload}
-            />
+            {/* Optional Work Gallery */}
+            <div className="space-y-2 pt-1">
+              <p className="text-sm font-semibold text-[#181A1B]">
+                Past Work Showcase Gallery ({draft.workPhotos.length} photos · Optional)
+              </p>
+              <CategorizedPhotosEditor
+                category={draft.category}
+                workPhotos={draft.workPhotos}
+                samplePresets={SAMPLE_WORK_PRESETS}
+                onUpdatePhotos={(nextPhotos) => setDraft({ ...draft, workPhotos: nextPhotos })}
+                onUploadWorkFile={handleWorkPhotoFileUploadWithCrop}
+                onCropWorkPhoto={(photoId, currentUrl) =>
+                  setCropSession({ imageSrc: currentUrl, mode: 'work', photoId })
+                }
+              />
+            </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={busy}
-            className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-base cursor-pointer"
-          >
-            {busy ? 'Saving to cloud...' : 'Save profile changes'}
-          </button>
+          {/* MANAGE SECTIONS EDITOR */}
+          <ProfileSectionsEditor
+            draft={draft}
+            reviews={reviews}
+            onChange={(nextDraft) => setDraft(nextDraft)}
+            onOpenPublicPreview={() => setShowPublicPreview(true)}
+          />
+
+          {/* Itemized Save Diagnostics Box */}
+          {diagnosticReport && (
+            <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#7F1D1D] space-y-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle size={18} className="text-[#DC2626] shrink-0 mt-0.5" />
+                <div className="space-y-1 flex-1">
+                  <p className="font-semibold text-sm">
+                    Could not save profile changes — specific reasons:
+                  </p>
+                  <ul className="list-disc pl-4 space-y-1 text-xs sm:text-sm">
+                    {diagnosticReport.reasons.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                  {diagnosticReport.technicalDetails && (
+                    <p className="text-[11px] font-mono bg-white/75 px-2.5 py-1.5 rounded-lg border border-[#FECACA] break-all">
+                      {diagnosticReport.technicalDetails}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={saveDraftProfileToCloud}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw size={13} />
+                  <span>Retry Save</span>
+                </button>
+                <a
+                  href={buildSupportMailtoHref(draft.businessName, diagnosticReport)}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-white border border-[#FECACA] text-[#991B1B] text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <LifeBuoy size={13} />
+                  <span>Contact Customer Support</span>
+                </a>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={busy}
+              className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-base cursor-pointer"
+            >
+              {busy ? 'Saving to cloud...' : 'Save profile changes'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPublicPreview(true)}
+              className="min-h-[48px] px-5 py-3 rounded-xl border border-[#181A1B] bg-white hover:bg-[#FAF9F6] text-[#181A1B] font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Eye size={17} />
+              <span>Preview public profile</span>
+            </button>
+          </div>
         </form>
       )}
 
-      {/* TAB 4: SUBSCRIPTION (PAYFAST / YOCO / SANDBOX DEMO) */}
+      {/* TAB 4: PAYMENT GATE (ONE-OFF / RECURRING WITH DAY / MULTI-MONTH ADVANCE) */}
       {tab === 'subscription' && (
         <div className="bg-white rounded-2xl border border-[#E5E3DC] p-6 space-y-5 max-w-2xl">
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-xs font-medium text-[#5E6266]">
-                Monthly directory listing · South African ZAR billing
+                Payment Gate · South African ZAR billing
               </p>
               <h2 className="font-display text-2xl font-bold text-[#181A1B] mt-0.5">
-                R{monthlyPriceZar} / month
+                R{monthlyPriceZar} / month rate
               </h2>
             </div>
             <span
@@ -1386,12 +1786,6 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               {provider.subscriptionStatus === 'active' ? 'Active' : 'Expired'}
             </span>
           </div>
-
-          <p className="text-sm text-[#42464A] leading-relaxed">
-            Your monthly subscription keeps {provider.businessName} visible in Postmasburg smart
-            search and category listings. If your subscription lapses, your listing is hidden from
-            search while your profile details, past work photos, and verified reviews are kept safe.
-          </p>
 
           <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] text-sm space-y-1">
             <p>
@@ -1408,27 +1802,165 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             </p>
           </div>
 
+          <div className="space-y-3">
+            <p className="text-sm font-semibold text-[#181A1B]">Select payment plan</p>
+
+            <label
+              className={`p-3.5 rounded-xl border flex items-start gap-3 cursor-pointer ${
+                subPlanType === 'one_off'
+                  ? 'border-[#1B5E3F] bg-[#EEF5F0]/60'
+                  : 'border-[#E5E3DC] bg-white'
+              }`}
+            >
+              <input
+                type="radio"
+                name="subPlanType"
+                checked={subPlanType === 'one_off'}
+                onChange={() => setSubPlanType('one_off')}
+                className="mt-1 accent-[#1B5E3F]"
+              />
+              <div className="flex-1 flex items-center justify-between gap-2 text-sm">
+                <div>
+                  <span className="font-semibold text-[#181A1B]">One-Off Payment (1 Month)</span>
+                  <span className="block text-xs text-[#5E6266]">Does not auto-renew.</span>
+                </div>
+                <strong className="text-[#1B5E3F] tabular-nums">R{monthlyPriceZar}</strong>
+              </div>
+            </label>
+
+            <div
+              onClick={() => setSubPlanType('monthly_recurring')}
+              className={`p-3.5 rounded-xl border space-y-2.5 cursor-pointer ${
+                subPlanType === 'monthly_recurring'
+                  ? 'border-[#1B5E3F] bg-[#EEF5F0]/60'
+                  : 'border-[#E5E3DC] bg-white'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="subPlanType"
+                  checked={subPlanType === 'monthly_recurring'}
+                  onChange={() => setSubPlanType('monthly_recurring')}
+                  className="mt-1 accent-[#1B5E3F]"
+                />
+                <div className="flex-1 flex items-center justify-between gap-2 text-sm">
+                  <div>
+                    <span className="font-semibold text-[#181A1B]">
+                      Monthly Recurring Subscription
+                    </span>
+                    <span className="block text-xs text-[#5E6266]">
+                      Automatically deducts R{monthlyPriceZar} every month on your chosen day.
+                    </span>
+                  </div>
+                  <strong className="text-[#1B5E3F] tabular-nums">R{monthlyPriceZar}/mo</strong>
+                </div>
+              </div>
+              {subPlanType === 'monthly_recurring' && (
+                <div
+                  className="ml-6 space-y-2 pt-2 border-t border-[#C6DFCD]"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <p className="text-xs text-[#78350F] bg-[#FEF9EC] border border-[#F5E0A3] p-2.5 rounded-lg">
+                    <strong>Disclaimer:</strong> This is a recurring monthly fee that automatically
+                    deducts each month on your selected date until cancelled.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <label
+                      htmlFor="dash-billing-day"
+                      className="font-semibold text-[#181A1B] inline-flex items-center gap-1"
+                    >
+                      <CalendarDays size={13} className="text-[#1B5E3F]" />
+                      <span>Monthly debit day:</span>
+                    </label>
+                    <select
+                      id="dash-billing-day"
+                      value={subBillingDay}
+                      onChange={(e) => setSubBillingDay(Number(e.target.value))}
+                      className="min-h-[36px] px-2.5 rounded-lg border border-[#D4D0C5] bg-white font-semibold"
+                    >
+                      {Array.from({ length: 28 }, (_, idx) => idx + 1).map((dayNum) => (
+                        <option key={dayNum} value={dayNum}>
+                          Day {dayNum} of every month
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div
+              onClick={() => setSubPlanType('multi_month')}
+              className={`p-3.5 rounded-xl border space-y-2.5 cursor-pointer ${
+                subPlanType === 'multi_month'
+                  ? 'border-[#1B5E3F] bg-[#EEF5F0]/60'
+                  : 'border-[#E5E3DC] bg-white'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="subPlanType"
+                  checked={subPlanType === 'multi_month'}
+                  onChange={() => setSubPlanType('multi_month')}
+                  className="mt-1 accent-[#1B5E3F]"
+                />
+                <div className="flex-1 flex items-center justify-between gap-2 text-sm">
+                  <div>
+                    <span className="font-semibold text-[#181A1B]">
+                      Custom Advance Range (Upfront)
+                    </span>
+                    <span className="block text-xs text-[#5E6266]">
+                      Pay for {subMonths} months upfront at once.
+                    </span>
+                  </div>
+                  <strong className="text-[#1B5E3F] tabular-nums">
+                    R{monthlyPriceZar * subMonths}
+                  </strong>
+                </div>
+              </div>
+              {subPlanType === 'multi_month' && (
+                <div
+                  className="ml-6 p-2.5 rounded-lg bg-white border border-[#C6DFCD] space-y-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span>Months upfront: {subMonths}</span>
+                    <select
+                      value={subMonths}
+                      onChange={(e) => setSubMonths(Number(e.target.value))}
+                      className="min-h-[32px] px-2 rounded border border-[#D4D0C5]"
+                    >
+                      {Array.from({ length: 23 }, (_, i) => i + 2).map((m) => (
+                        <option key={m} value={m}>
+                          {m} months (R{m * monthlyPriceZar})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <input
+                    type="range"
+                    min={2}
+                    max={24}
+                    value={subMonths}
+                    onChange={(e) => setSubMonths(Number(e.target.value))}
+                    className="w-full accent-[#1B5E3F]"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="flex flex-wrap gap-3">
             <button
               type="button"
               disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                setErrorMsg('');
-                try {
-                  await onActivateCheckout(provider, 'auto');
-                  setFeedback('Subscription activated!');
-                } catch (err) {
-                  setErrorMsg(err instanceof Error ? err.message : 'Checkout failed.');
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              onClick={() => setShowSubTermsModal(true)}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-sm cursor-pointer"
             >
-              {provider.subscriptionStatus === 'expired'
-                ? `Pay R${monthlyPriceZar} & Renew Now`
-                : `Pay / Extend 1 Month (R${monthlyPriceZar})`}
+              Review Terms &amp; Pay R
+              {subPlanType === 'multi_month' ? monthlyPriceZar * subMonths : monthlyPriceZar}
             </button>
 
             {provider.subscriptionStatus === 'active' && (
@@ -1449,6 +1981,51 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
           </div>
         </div>
       )}
+
+      {/* Crop & Terms Modals for Dashboard */}
+      {cropSession && draft && (
+        <ImageCropModal
+          imageSrc={cropSession.imageSrc}
+          mode={cropSession.mode}
+          businessName={draft.businessName || draft.ownerName}
+          onCancel={() => setCropSession(null)}
+          onApply={handleApplyCroppedImage}
+        />
+      )}
+
+      <PaymentTermsModal
+        open={showSubTermsModal}
+        businessName={provider.businessName}
+        planType={subPlanType}
+        months={subPlanType === 'multi_month' ? subMonths : 1}
+        billingDayOfMonth={subBillingDay}
+        monthlyPriceZar={monthlyPriceZar}
+        totalAmountZar={
+          subPlanType === 'multi_month' ? monthlyPriceZar * subMonths : monthlyPriceZar
+        }
+        onCancel={() => setShowSubTermsModal(false)}
+        onAcceptAndPay={async () => {
+          setShowSubTermsModal(false);
+          const months = subPlanType === 'multi_month' ? subMonths : 1;
+          const billingPlan: SubscriptionBillingPlan = {
+            planType: subPlanType,
+            months,
+            ...(subPlanType === 'monthly_recurring' ? { billingDayOfMonth: subBillingDay } : {}),
+            totalAmountZar: monthlyPriceZar * months,
+            acceptedTermsAt: new Date().toISOString(),
+          };
+          setBusy(true);
+          setErrorMsg('');
+          try {
+            await onActivateCheckout(provider, 'auto', billingPlan);
+            setFeedback('Subscription activated!');
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : 'Checkout failed.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
         </div>
       )}
 
@@ -1559,6 +2136,17 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                       </span>
 
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {onEditProduct && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => onEditProduct(prod)}
+                            className="min-h-[36px] px-3 rounded-lg border border-[#181A1B] bg-[#181A1B] hover:bg-[#1B5E3F] hover:border-[#1B5E3F] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Pencil size={12} />
+                            <span>Edit Ad</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={isBusy}
@@ -1641,6 +2229,56 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* LIVE DRAFT PUBLIC PROFILE PREVIEW MODAL */}
+      {showPublicPreview && draft && (
+        <div
+          className="fixed inset-0 z-50 bg-[#F9F9F7] overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Preview public profile"
+        >
+          <div className="sticky top-0 z-20 bg-[#181A1B] text-white px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm">
+              <Eye size={18} className="text-[#6EE7B7] shrink-0" />
+              <span>
+                <strong>Public Profile Preview</strong> — Hidden and empty sections are removed
+                automatically. Remember to save when finished.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPublicPreview(false)}
+              className="min-h-[40px] px-4 py-1.5 rounded-xl bg-white text-[#181A1B] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <X size={16} />
+              <span>Back to Editor</span>
+            </button>
+          </div>
+
+          <div className="p-4 sm:p-8">
+            <ProviderProfilePage
+              isPreview={true}
+              provider={draft}
+              reviews={reviews}
+              requests={requests}
+              customer={{
+                id: 'preview-visitor',
+                uid: 'preview-visitor',
+                name: 'Postmasburg Visitor',
+                area: 'Postmasburg Town Centre',
+                phone: '',
+                email: '',
+              }}
+              onBack={() => setShowPublicPreview(false)}
+              onContactInApp={() => {}}
+              onSendRequest={async () => {}}
+              onReportReview={async () => {}}
+              onFlagProvider={() => {}}
+            />
+          </div>
         </div>
       )}
     </div>

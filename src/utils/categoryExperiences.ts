@@ -648,7 +648,12 @@ export function getCategoryExperience(category: string): CategoryExperience {
     quoteActionLabel: 'Book Selected Services',
     subCategorySelectLabel: 'Choose category',
     defaultUnitLabel: 'item',
-    suggestedSubCategories: ['Core Services', 'Custom Packages', 'Call-Outs & Quotes'],
+    suggestedSubCategories: [
+      'Core Services',
+      'Custom Packages',
+      'Call-Outs & Inspections',
+      'Quotes on Request',
+    ],
     quickQuantities: [1, 2, 4],
     headerBg: '#FAF9F6',
     headerBorder: '#E5E3DC',
@@ -740,20 +745,64 @@ export function inferPhotoSubCategory(photo: PortfolioPhoto, category: string): 
   return inferServiceSubCategory(fakeService, category);
 }
 
+/**
+ * Live-normalizes price text typed by business owners so South African Rand
+ * prices always start cleanly with "R " and duplicate prefixes like "RR 150"
+ * or "r r150" collapse to a single "R 150".
+ */
+export function normalizeZarPriceInput(raw: string): string {
+  const cleanedDupes = raw.replace(/\b[rR]\s*[rR]+(?=\s*\d)/g, 'R ');
+  const trimmedStart = cleanedDupes.replace(/^\s+/, '');
+  if (!trimmedStart) return '';
+
+  // Collapse leading duplicate R prefixes (e.g. "RR150", "R r 150", "r150")
+  if (/^[rR]+[\s]*\d/.test(trimmedStart)) {
+    return trimmedStart.replace(/^[rR]+\s*/, 'R ');
+  }
+  if (/^\d/.test(trimmedStart)) {
+    return `R ${trimmedStart}`;
+  }
+  if (/^[rR]{2,}\b/.test(trimmedStart)) {
+    return trimmedStart.replace(/^[rR]+\s*/, 'R ');
+  }
+  return cleanedDupes;
+}
+
+/**
+ * Formats a final display price or typed price line so currency is always R
+ * without double R prefixes.
+ */
+export function ensureZarCurrencyText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  // Replace repeated R prefixes before numbers (e.g., RR 150 or R R150 -> R 150)
+  let out = trimmed.replace(/\b[rR]+(?:\s+[rR]+)*\s*(\d)/g, 'R $1');
+  // Prefix standalone numbers that do not already have R before them (e.g., "150 - 300" -> "R 150 - R 300")
+  out = out.replace(/(^|[\s\-–—(/])(\d[\d,\s]*(?:\.\d{1,2})?)/g, (match, prefix: string, num: string, offset: number, full: string) => {
+    const before = full.slice(0, offset + prefix.length);
+    if (/[rR]\s*$/.test(before)) {
+      return match;
+    }
+    return `${prefix}R ${num.trim()}`;
+  });
+  return out.replace(/\b[rR]\s+[rR]\s*/g, 'R ').replace(/\s{2,}/g, ' ').trim();
+}
+
 export function formatServicePriceDisplay(item: ServiceItem): string {
   if (item.pricingMode === 'per_unit' && typeof item.unitPriceZar === 'number' && item.unitPriceZar > 0) {
     const unit = (item.unitLabel || 'unit').trim();
-    return `R${item.unitPriceZar.toLocaleString('en-ZA')} / ${unit}`;
+    return `R ${item.unitPriceZar.toLocaleString('en-ZA')} / ${unit}`;
   }
   if (item.priceRange && item.priceRange.trim().length > 0) {
-    return item.priceRange;
+    return ensureZarCurrencyText(item.priceRange);
   }
   if (typeof item.unitPriceZar === 'number' && item.unitPriceZar > 0) {
-    return `R${item.unitPriceZar.toLocaleString('en-ZA')} fixed`;
+    return `R ${item.unitPriceZar.toLocaleString('en-ZA')} fixed`;
   }
   return 'Quote on request';
 }
 
 export function formatZarAmount(amount: number): string {
-  return `R${Math.round(amount).toLocaleString('en-ZA')}`;
+  return `R ${Math.round(amount).toLocaleString('en-ZA')}`;
 }
+

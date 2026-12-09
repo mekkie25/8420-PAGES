@@ -1,0 +1,29 @@
+{
+  "dailyTraffic": {
+    "2026-12-09": {
+      "date": "2026-12-09",
+      "visits": 1,
+      "visitorHashes": [
+        "38f60fbef78cc05b749f8ea7"
+      ],
+      "apiErrors": 0
+    }
+  },
+  "crashes": [
+    {
+      "id": "crash_c93235191d3d",
+      "source": "client",
+      "severity": "error",
+      "message": "WebSocket closed without opened.",
+      "stack": "Error: WebSocket closed without opened.\n    at WebSocket.<anonymous> (https://ais-dev-syu6k2uo4seywsf3faw6o3-129076315862.europe-west3.run.app/@vite/client:234:30)",
+      "path": "/",
+      "resolved": false,
+      "timestamp": "2026-12-09T08:15:12.478Z",
+      "timestampMs": 1796804112478,
+      "count": 1
+    }
+  ],
+  "totalRequests": 4,
+  "apiErrorCount": 0,
+  "lastVisitAt": "2026-12-09T08:13:42.798Z"
+}

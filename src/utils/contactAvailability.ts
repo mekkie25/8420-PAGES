@@ -1,9 +1,20 @@
+import { PublicHolidayPolicy, SpecialOccasionItem, WorkingSchedule } from '../types';
+import {
+  getActiveSpecialOccasionForDate,
+  getDayKeyFromDate,
+  getSouthAfricanPublicHolidayName,
+  SPECIAL_OCCASION_REASON_LABELS,
+} from './workingSchedule';
+
 export interface ContactTargetProfile {
   displayName: string;
   phone?: string;
   email?: string;
   websiteUrl?: string;
   workingHours?: string;
+  workingSchedule?: WorkingSchedule;
+  specialOccasions?: SpecialOccasionItem[];
+  publicHolidayPolicy?: PublicHolidayPolicy;
   contactStartTime?: string;
   contactEndTime?: string;
   allowInAppChat?: boolean;
@@ -17,6 +28,7 @@ export interface ScheduleEvaluation {
   hasRestrictedHours: boolean;
   isWithinHours: boolean;
   hoursLabel: string;
+  unavailableReason?: string | null;
 }
 
 export interface ChannelStatus {
@@ -54,7 +66,6 @@ function isMinutesInWindow(nowMinutes: number, startMinutes: number, endMinutes:
   if (endMinutes > startMinutes) {
     return nowMinutes >= startMinutes && nowMinutes <= endMinutes;
   }
-  // Overnight window (e.g. 18:00 - 06:00)
   return nowMinutes >= startMinutes || nowMinutes <= endMinutes;
 }
 
@@ -74,7 +85,6 @@ function expandDayTokens(segmentLower: string): Set<number> | null {
   }
   const days = new Set<number>();
 
-  // Match ranges like "mon–fri", "mon-sat", "tue to sat"
   const rangeRegex = /\b(sun|mon|tue|wed|thu|fri|sat)\s*(?:–|-|to)\s*(sun|mon|tue|wed|thu|fri|sat)\b/g;
   let match: RegExpExecArray | null;
   let foundExplicitDay = false;
@@ -90,7 +100,6 @@ function expandDayTokens(segmentLower: string): Set<number> | null {
     }
   }
 
-  // Also match standalone day names like "Sat & Sun" or "Weekend"
   if (segmentLower.includes('weekend')) {
     foundExplicitDay = true;
     days.add(0);
@@ -110,12 +119,101 @@ export function evaluateScheduleWindow(
     contactStartTime?: string;
     contactEndTime?: string;
     workingHours?: string;
+    workingSchedule?: WorkingSchedule;
+    specialOccasions?: SpecialOccasionItem[];
+    publicHolidayPolicy?: PublicHolidayPolicy;
   },
   now: Date = new Date()
 ): ScheduleEvaluation {
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+  // 1. Check Special Occasion / Unavailable Date today first
+  const activeOccasion = getActiveSpecialOccasionForDate(options.specialOccasions, now);
+  if (activeOccasion) {
+    const occasionTypeLabel =
+      SPECIAL_OCCASION_REASON_LABELS[activeOccasion.reasonType] || 'Special Occasion';
+    const titlePart = activeOccasion.title?.trim() || occasionTypeLabel;
+    if (activeOccasion.status === 'closed') {
+      return {
+        hasRestrictedHours: true,
+        isWithinHours: false,
+        hoursLabel: `Closed today (${titlePart})`,
+        unavailableReason: `Unavailable today (${titlePart}${
+          activeOccasion.note ? `: ${activeOccasion.note}` : ''
+        }). Please use In-App Chat or check back after ${activeOccasion.endDate || activeOccasion.startDate}.`,
+      };
+    }
+    const occOpen = parseHHMMToMinutes(activeOccasion.openTime);
+    const occClose = parseHHMMToMinutes(activeOccasion.closeTime);
+    if (occOpen !== null && occClose !== null) {
+      const occLabel = `${activeOccasion.openTime} – ${activeOccasion.closeTime} (${titlePart})`;
+      const openNow = isMinutesInWindow(nowMinutes, occOpen, occClose);
+      return {
+        hasRestrictedHours: true,
+        isWithinHours: openNow,
+        hoursLabel: occLabel,
+        unavailableReason: openNow
+          ? null
+          : `Special hours today (${titlePart}): ${activeOccasion.openTime} – ${activeOccasion.closeTime}.`,
+      };
+    }
+  }
+
+  // 2. Check South African Public Holiday Policy if today is a public holiday
+  const holidayName = getSouthAfricanPublicHolidayName(now);
+  if (holidayName && options.publicHolidayPolicy?.enabled) {
+    const policy = options.publicHolidayPolicy;
+    if (policy.mode === 'closed') {
+      return {
+        hasRestrictedHours: true,
+        isWithinHours: false,
+        hoursLabel: `Closed today (${holidayName})`,
+        unavailableReason: `Closed today for ${holidayName} (Public Holiday)${
+          policy.note ? `: ${policy.note}` : '.'
+        }`,
+      };
+    }
+    if (policy.mode === 'by_appointment') {
+      return {
+        hasRestrictedHours: true,
+        isWithinHours: true,
+        hoursLabel: `${holidayName}: By appointment / emergency`,
+      };
+    }
+    if (policy.mode === 'reduced_hours') {
+      const holStart = parseHHMMToMinutes(policy.openTime || '09:00');
+      const holEnd = parseHHMMToMinutes(policy.closeTime || '13:00');
+      if (holStart !== null && holEnd !== null) {
+        const label = `${policy.openTime || '09:00'} – ${policy.closeTime || '13:00'} (${holidayName})`;
+        const openNow = isMinutesInWindow(nowMinutes, holStart, holEnd);
+        return {
+          hasRestrictedHours: true,
+          isWithinHours: openNow,
+          hoursLabel: label,
+          unavailableReason: openNow
+            ? null
+            : `Public holiday hours today (${holidayName}) are ${policy.openTime || '09:00'} – ${policy.closeTime || '13:00'}.`,
+        };
+      }
+    }
+  }
+
+  // 3. Explicit Call & WhatsApp time window takes precedence for phone contact if set
   const startExplicit = parseHHMMToMinutes(options.contactStartTime);
   const endExplicit = parseHHMMToMinutes(options.contactEndTime);
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+  if (options.workingSchedule) {
+    const todayKey = getDayKeyFromDate(now);
+    const todayRule = options.workingSchedule[todayKey];
+    if (todayRule?.closed) {
+      return {
+        hasRestrictedHours: true,
+        isWithinHours: false,
+        hoursLabel: options.workingHours || 'Closed today',
+        unavailableReason: `Closed today. Standard hours: ${options.workingHours || 'see profile'}.`,
+      };
+    }
+  }
 
   if (startExplicit !== null && endExplicit !== null) {
     const label = `${options.contactStartTime!.trim()} – ${options.contactEndTime!.trim()}`;
@@ -126,6 +224,24 @@ export function evaluateScheduleWindow(
     };
   }
 
+  if (options.workingSchedule) {
+    const todayKey = getDayKeyFromDate(now);
+    const todayRule = options.workingSchedule[todayKey];
+    if (todayRule && !todayRule.closed) {
+      const startMin = parseHHMMToMinutes(todayRule.openTime);
+      const endMin = parseHHMMToMinutes(todayRule.closeTime);
+      if (startMin !== null && endMin !== null) {
+        const label = `${todayRule.openTime} – ${todayRule.closeTime}`;
+        return {
+          hasRestrictedHours: true,
+          isWithinHours: isMinutesInWindow(nowMinutes, startMin, endMin),
+          hoursLabel: label,
+        };
+      }
+    }
+  }
+
+  // 4. Legacy workingHours text fallback
   const rawHours = (options.workingHours || '').trim();
   if (!rawHours) {
     return {
@@ -217,6 +333,9 @@ export function evaluateContactChannels(
       contactStartTime: target.contactStartTime,
       contactEndTime: target.contactEndTime,
       workingHours: target.workingHours,
+      workingSchedule: target.workingSchedule,
+      specialOccasions: target.specialOccasions,
+      publicHolidayPolicy: target.publicHolidayPolicy,
     },
     now
   );
@@ -241,7 +360,9 @@ export function evaluateContactChannels(
     call = {
       availableNow: false,
       configured: true,
-      reason: `User is unavailable at this moment. Available hours are ${schedule.hoursLabel}.`,
+      reason:
+        schedule.unavailableReason ||
+        `User is unavailable at this moment. Available hours are ${schedule.hoursLabel}.`,
       href: null,
     };
   } else {
@@ -267,7 +388,9 @@ export function evaluateContactChannels(
     whatsapp = {
       availableNow: false,
       configured: true,
-      reason: `User is unavailable at this moment. Available hours are ${schedule.hoursLabel}.`,
+      reason:
+        schedule.unavailableReason ||
+        `User is unavailable at this moment. Available hours are ${schedule.hoursLabel}.`,
       href: null,
     };
   } else {

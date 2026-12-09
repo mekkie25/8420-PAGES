@@ -27,6 +27,134 @@ export interface PortfolioPhoto {
   subCategory?: string;
 }
 
+export type ProfileSectionKind =
+  | 'services'
+  | 'products'
+  | 'prices'
+  | 'contact'
+  | 'reviews'
+  | 'qualifications'
+  | 'portfolio'
+  | 'hours'
+  | 'custom';
+
+export interface ProfileSectionEntry {
+  id: string;
+  heading: string;
+  detail?: string;
+  badge?: string;
+}
+
+export interface ProfileSectionConfig {
+  id: string;
+  kind: ProfileSectionKind;
+  title: string;
+  enabled: boolean;
+  content?: string;
+  entries: ProfileSectionEntry[];
+}
+
+export type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export interface DayScheduleEntry {
+  closed: boolean;
+  openTime: string;
+  closeTime: string;
+}
+
+export type WorkingSchedule = Record<DayKey, DayScheduleEntry>;
+
+export type SpecialOccasionReason =
+  | 'illness'
+  | 'important_function'
+  | 'holiday_leave'
+  | 'special_hours'
+  | 'other';
+
+export interface SpecialOccasionItem {
+  id: string;
+  startDate: string;
+  endDate?: string;
+  reasonType: SpecialOccasionReason;
+  title: string;
+  status: 'closed' | 'custom_hours';
+  openTime?: string;
+  closeTime?: string;
+  note?: string;
+}
+
+export type PublicHolidayMode =
+  | 'closed'
+  | 'open_standard'
+  | 'reduced_hours'
+  | 'by_appointment';
+
+export interface PublicHolidayPolicy {
+  enabled: boolean;
+  mode: PublicHolidayMode;
+  openTime?: string;
+  closeTime?: string;
+  note?: string;
+}
+
+export type AvatarShape =
+  | 'square'
+  | 'circle'
+  | 'rounded'
+  | 'pentagon'
+  | 'hexagon'
+  | 'octagon'
+  | 'star'
+  | 'shield';
+
+export type CoverFitMode = 'cover' | 'contain_border';
+
+export type CoverAspectPreset = 'facebook' | 'instagram' | 'wide' | 'free';
+
+export interface AttachmentDoc {
+  id: string;
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+  sizeBytes?: number;
+  uploadedAt?: string;
+}
+
+export interface QualificationItem {
+  id: string;
+  name: string;
+  level: string;
+  institution: string;
+  year?: string;
+  attachment?: AttachmentDoc;
+}
+
+export type SubscriptionBillingPlanType =
+  | 'one_off'
+  | 'monthly_recurring'
+  | 'multi_month';
+
+export interface SubscriptionBillingPlan {
+  planType: SubscriptionBillingPlanType;
+  months: number;
+  billingDayOfMonth?: number;
+  totalAmountZar?: number;
+  acceptedTermsAt?: string;
+}
+
+export interface TermsConsentRecord {
+  accepted: boolean;
+  acceptedAt: string;
+  version: string;
+  signerName: string;
+  businessName: string;
+  planType: SubscriptionBillingPlanType;
+  months: number;
+  billingDayOfMonth?: number;
+  totalAmountZar: number;
+  summary: string;
+}
+
 export interface ProviderProfile {
   id: string;
   ownerUid: string;
@@ -37,18 +165,30 @@ export interface ProviderProfile {
   services: ServiceItem[];
   serviceArea: string;
   workingHours: string;
+  workingSchedule?: WorkingSchedule;
+  specialOccasions?: SpecialOccasionItem[];
+  publicHolidayPolicy?: PublicHolidayPolicy;
   phone: string;
   phoneVerified: boolean;
   email: string;
   profilePhoto: string;
+  avatarShape?: AvatarShape;
   coverPhoto?: string;
+  coverFitMode?: CoverFitMode;
+  coverAspectPreset?: CoverAspectPreset;
   workPhotos: PortfolioPhoto[];
+  typedPriceList?: string;
+  priceListAttachments?: AttachmentDoc[];
   yearsExperience: number;
   qualifications: string;
+  qualificationsList?: QualificationItem[];
+  profileSections?: ProfileSectionConfig[];
   approvalStatus: ApprovalStatus;
   rejectionReason?: string;
   subscriptionStatus: SubscriptionStatus;
   subscriptionEndsAt: string;
+  subscriptionPlan?: SubscriptionBillingPlan;
+  termsConsent?: TermsConsentRecord;
   profileViews: number;
   requestsReceived: number;
   joinedAt: string;
@@ -270,6 +410,7 @@ export interface PaymentRecord {
   amountZar: number;
   status: 'completed' | 'pending' | 'failed';
   checkoutId?: string;
+  termsConsent?: TermsConsentRecord;
   createdAt: string;
   createdAtMs: number;
 }
@@ -354,5 +495,7 @@ export interface MarketplaceState {
   users: AdminUserSummary[];
   sellerReviews: SellerReview[];
   subscriptionMonthlyPriceZar: number;
+  autoApproveListings?: boolean;
+  autoApproveUpdatedAt?: string;
 }
 

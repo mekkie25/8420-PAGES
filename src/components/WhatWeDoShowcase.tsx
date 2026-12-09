@@ -5,20 +5,24 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Eye,
+  FileText,
   Layers,
   MessageSquare,
   Minus,
   Plus,
   RotateCcw,
 } from 'lucide-react';
-import { ProviderProfile, ServiceItem } from '../types';
+import { AttachmentDoc, ProviderProfile, ServiceItem } from '../types';
 import {
+  ensureZarCurrencyText,
   formatServicePriceDisplay,
   formatZarAmount,
   getCategoryExperience,
   inferServiceSubCategory,
 } from '../utils/categoryExperiences';
 import { extractPricesFromRange } from '../utils/profileCompleteness';
+import { AttachmentViewerModal } from './AttachmentViewerModal';
 
 interface WhatWeDoShowcaseProps {
   provider: ProviderProfile;
@@ -67,6 +71,10 @@ export const WhatWeDoShowcase: React.FC<WhatWeDoShowcaseProps> = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [unitQuantities, setUnitQuantities] = useState<Record<string, number>>({});
   const [selectedFixedIds, setSelectedFixedIds] = useState<Record<string, boolean>>({});
+  const [viewingAttachment, setViewingAttachment] = useState<AttachmentDoc | null>(null);
+
+  const hasTypedPriceList = Boolean(provider.typedPriceList?.trim());
+  const priceAttachments = provider.priceListAttachments || [];
 
   const visibleGroups = useMemo(() => {
     if (selectedSubCategory === 'ALL') return groupedServices;
@@ -269,8 +277,65 @@ export const WhatWeDoShowcase: React.FC<WhatWeDoShowcaseProps> = ({
         )}
       </div>
 
+      {/* Typed Free-Form Price List & Visual Price List Files */}
+      {(hasTypedPriceList || priceAttachments.length > 0) && (
+        <div className="bg-white rounded-2xl border border-[#E5E3DC] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F0EEE8] pb-3">
+            <div>
+              <h3 className="font-display text-lg sm:text-xl font-bold text-[#181A1B]">
+                Published Price List &amp; Rates
+              </h3>
+              <p className="text-xs text-[#5E6266]">
+                Full rates and custom packages shared by {provider.businessName}.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onBookWithQuote('Price list / custom quote', '')}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#181A1B] hover:bg-[#1B5E3F] text-white text-xs sm:text-sm font-semibold cursor-pointer"
+            >
+              Request Custom Quote
+            </button>
+          </div>
+
+          {hasTypedPriceList && (
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] text-sm sm:text-base text-[#181A1B] leading-relaxed whitespace-pre-line font-medium">
+              {provider.typedPriceList!
+                .split('\n')
+                .map((line) => ensureZarCurrencyText(line))
+                .join('\n')}
+            </div>
+          )}
+
+          {priceAttachments.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
+                Download / Inspect Visual Price Lists
+              </p>
+              <div className="flex flex-wrap gap-2.5">
+                {priceAttachments.map((doc) => (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => setViewingAttachment(doc)}
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#C6DFCD] bg-[#EEF5F0] hover:bg-[#E1EFE6] text-[#1B5E3F] text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <FileText size={15} />
+                    <span className="truncate max-w-[200px]">{doc.name}</span>
+                    <span className="inline-flex items-center gap-1 text-[#181A1B] bg-white px-2 py-0.5 rounded-md text-xs">
+                      <Eye size={12} />
+                      View
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Empty Fallback */}
-      {groupedServices.length === 0 && (
+      {groupedServices.length === 0 && !hasTypedPriceList && priceAttachments.length === 0 && (
         <div className="bg-white rounded-2xl border border-[#E5E3DC] p-8 text-center space-y-3">
           <p className="text-base text-[#42464A]">
             {provider.businessName} hasn’t added specific menu items yet. You can request a custom
@@ -593,6 +658,12 @@ export const WhatWeDoShowcase: React.FC<WhatWeDoShowcaseProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {viewingAttachment && (
+        <AttachmentViewerModal
+          attachment={viewingAttachment}
+          onClose={() => setViewingAttachment(null)}
+        />
       )}
     </section>
   );

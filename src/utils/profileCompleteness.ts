@@ -4,6 +4,8 @@ export interface CompletenessCheckItem {
   key: string;
   label: string;
   done: boolean;
+  stepHint?: 1 | 2 | 3 | 4;
+  fieldId?: string;
 }
 
 export interface CompletenessResult {
@@ -14,63 +16,87 @@ export interface CompletenessResult {
 }
 
 export function evaluateProfileCompleteness(provider: ProviderProfile): CompletenessResult {
+  const hasWorkingScheduleHours = Boolean(
+    provider.workingSchedule &&
+      Object.values(provider.workingSchedule).some((d) => !d.closed)
+  );
+  const hasStructuredServices =
+    provider.services.length >= 1 &&
+    provider.services.every((s) => s.name.trim().length > 0 && s.priceRange.trim().length > 0);
+  const hasTypedPriceList = (provider.typedPriceList || '').trim().length >= 5;
+  const hasPriceListFiles =
+    Array.isArray(provider.priceListAttachments) && provider.priceListAttachments.length >= 1;
+
   const items: CompletenessCheckItem[] = [
     {
       key: 'businessName',
       label: 'Business or personal name',
       done: provider.businessName.trim().length >= 2,
+      stepHint: 1,
+      fieldId: 'businessName',
     },
     {
       key: 'category',
       label: 'Service category',
       done: provider.category.trim().length > 0,
-    },
-    {
-      key: 'description',
-      label: 'Short description',
-      done: provider.description.trim().length >= 20,
-    },
-    {
-      key: 'services',
-      label: 'Services offered with prices',
-      done:
-        provider.services.length >= 1 &&
-        provider.services.every((s) => s.name.trim().length > 0 && s.priceRange.trim().length > 0),
-    },
-    {
-      key: 'serviceArea',
-      label: 'Service area in & around Postmasburg',
-      done: provider.serviceArea.trim().length >= 3,
-    },
-    {
-      key: 'workingHours',
-      label: 'Working hours',
-      done: provider.workingHours.trim().length >= 3,
+      stepHint: 1,
+      fieldId: 'category',
     },
     {
       key: 'phone',
-      label: 'Verified phone number',
+      label: 'Verified phone number (SMS OTP)',
       done: provider.phone.trim().length >= 7 && provider.phoneVerified,
+      stepHint: 1,
+      fieldId: 'phone',
     },
     {
       key: 'email',
       label: 'Email address',
       done: provider.email.trim().includes('@'),
+      stepHint: 1,
+      fieldId: 'email',
+    },
+    {
+      key: 'description',
+      label: 'Short business description (20+ characters)',
+      done: provider.description.trim().length >= 20,
+      stepHint: 2,
+      fieldId: 'description',
+    },
+    {
+      key: 'serviceArea',
+      label: 'Service area in & around Postmasburg',
+      done: provider.serviceArea.trim().length >= 3,
+      stepHint: 2,
+      fieldId: 'serviceArea',
+    },
+    {
+      key: 'workingHours',
+      label: 'Working hours selection',
+      done: provider.workingHours.trim().length >= 3 || hasWorkingScheduleHours,
+      stepHint: 2,
+      fieldId: 'workingHours',
+    },
+    {
+      key: 'experienceAndQualifications',
+      label: 'Years of experience',
+      done: provider.yearsExperience >= 0,
+      stepHint: 2,
+      fieldId: 'experienceAndQualifications',
+    },
+    {
+      key: 'services',
+      label: 'What We Do: menu item, typed price list, or price list file',
+      done: hasStructuredServices || hasTypedPriceList || hasPriceListFiles,
+      stepHint: 3,
+      fieldId: 'services',
     },
     {
       key: 'profilePhoto',
       label: 'Profile photo or business logo',
       done: provider.profilePhoto.trim().length > 0,
-    },
-    {
-      key: 'workPhotos',
-      label: 'At least 3 photos of past work',
-      done: provider.workPhotos.length >= 3,
-    },
-    {
-      key: 'experienceAndQualifications',
-      label: 'Years of experience & qualifications',
-      done: provider.yearsExperience >= 0 && provider.qualifications.trim().length >= 3,
+      stepHint: 4,
+      fieldId: 'profilePhoto',
     },
   ];
 
@@ -134,7 +160,11 @@ export function getProviderMinPrice(provider: ProviderProfile): number | null {
     }
     prices.push(...extractPricesFromRange(service.priceRange));
   }
+  if (prices.length === 0 && provider.typedPriceList) {
+    prices.push(...extractPricesFromRange(provider.typedPriceList));
+  }
   if (prices.length === 0) return null;
   return Math.min(...prices);
 }
+
 

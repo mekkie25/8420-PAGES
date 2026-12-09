@@ -3,6 +3,10 @@ import { ArrowRight, MapPin, Star } from 'lucide-react';
 import { ProviderProfile } from '../types';
 import { getCategoryIcon, ProviderAvatar, SVG_PRESETS } from './PortfolioVisual';
 import { formatServicePriceDisplay } from '../utils/categoryExperiences';
+import {
+  getActiveSpecialOccasionForDate,
+  SPECIAL_OCCASION_REASON_LABELS,
+} from '../utils/workingSchedule';
 
 interface ProviderCardProps {
   provider: ProviderProfile;
@@ -70,6 +74,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
   const previewServices = provider.services.slice(0, 2);
   const remainingServicesCount = Math.max(0, provider.services.length - previewServices.length);
   const primaryArea = provider.serviceArea.split(',')[0]?.trim() || provider.serviceArea;
+  const activeSpecialOccasion = getActiveSpecialOccasionForDate(provider.specialOccasions, new Date());
 
   return (
     <article
@@ -84,19 +89,42 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
         {/* Visual Showcase Header */}
         <div className="relative h-28 sm:h-36 md:h-40 w-full overflow-hidden bg-[#F3F2EE] border-b border-[#EFECE6]">
           {heroImageUrl && !imgFailed ? (
-            <>
-              <img
-                src={heroImageUrl}
-                alt={`${provider.businessName} featured work`}
-                referrerPolicy="no-referrer"
-                onError={() => setImgFailed(true)}
-                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-              />
-              <div
-                className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/50 via-black/15 to-transparent"
-                aria-hidden="true"
-              />
-            </>
+            provider.coverFitMode === 'contain_border' && heroImageUrl === provider.coverPhoto ? (
+              <div className="relative w-full h-full bg-[#181A1B] flex items-center justify-center">
+                <img
+                  src={heroImageUrl}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-55"
+                />
+                <img
+                  src={heroImageUrl}
+                  alt={`${provider.businessName} featured work`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  className="relative z-10 max-w-full max-h-full object-contain p-1.5"
+                />
+                <div
+                  className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/50 via-black/15 to-transparent z-20 pointer-events-none"
+                  aria-hidden="true"
+                />
+              </div>
+            ) : (
+              <>
+                <img
+                  src={heroImageUrl}
+                  alt={`${provider.businessName} featured work`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                />
+                <div
+                  className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/50 via-black/15 to-transparent"
+                  aria-hidden="true"
+                />
+              </>
+            )
           ) : (
             <div
               className="w-full h-full p-3.5 md:p-4 flex flex-col justify-between relative"
@@ -162,6 +190,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
               src={provider.profilePhoto}
               name={provider.businessName}
               sizeClass="w-9 h-9 md:w-11 md:h-11"
+              shape={provider.avatarShape}
             />
             <div className="min-w-0 flex-1">
               <h3 className="font-display font-bold text-base md:text-[17px] text-[#181A1B] group-hover:text-[#1B5E3F] transition-colors leading-tight truncate">
@@ -170,6 +199,15 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
               <p className="text-xs text-[#5E6266] truncate">{provider.ownerName}</p>
             </div>
           </div>
+
+          {/* Today's Special Occasion Notice (e.g. Illness / Function) */}
+          {activeSpecialOccasion && (
+            <p className="text-[11px] font-medium text-[#78350F] bg-[#FEF9EC] border border-[#F5E0A3] rounded-lg px-2.5 py-1.5 leading-snug">
+              Today:{' '}
+              {activeSpecialOccasion.title ||
+                SPECIAL_OCCASION_REASON_LABELS[activeSpecialOccasion.reasonType]}
+            </p>
+          )}
 
           {/* Smart Search Match Reason */}
           {matchReason && (

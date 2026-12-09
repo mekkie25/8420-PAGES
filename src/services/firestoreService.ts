@@ -30,6 +30,7 @@ import type {
   Conversation,
   ConversationContextType,
   CustomerAccount,
+  DayKey,
   ListingFlag,
   ListingFlagReason,
   ListingFlagTargetType,
@@ -37,11 +38,19 @@ import type {
   OpenTownRequest,
   PaymentRecord,
   ProductCondition,
+  ProfileSectionConfig,
   ProviderProfile,
+  PublicHolidayPolicy,
+  QualificationItem,
   RequestStatus,
   Review,
   ReviewReport,
+  SellerReview,
+  ServiceItem,
   ServiceRequest,
+  SpecialOccasionItem,
+  SubscriptionBillingPlan,
+  WorkingSchedule,
 } from '../types';
 
 function tsToDateStr(val: unknown, fallback?: string): string {
@@ -59,7 +68,426 @@ function makeSlugId(prefix: string): string {
   return `${prefix}-${Date.now()}-${rand}`;
 }
 
+const PROVIDER_SECTIONS_STORAGE_KEY = '8420_provider_sections_v1';
+const PROVIDER_EXTENDED_STORAGE_KEY = '8420_provider_extended_v1';
+
+const LEGACY_PROVIDER_CORE_KEYS = new Set([
+  'id',
+  'ownerUid',
+  'businessName',
+  'ownerName',
+  'category',
+  'description',
+  'services',
+  'serviceArea',
+  'workingHours',
+  'phone',
+  'phoneVerified',
+  'email',
+  'profilePhoto',
+  'workPhotos',
+  'yearsExperience',
+  'qualifications',
+  'approvalStatus',
+  'rejectionReason',
+  'subscriptionStatus',
+  'subscriptionEndsAt',
+  'profileViews',
+  'requestsReceived',
+  'joinedAt',
+  'createdAt',
+  'updatedAt',
+]);
+
+const STRUCTURED_V2_PROVIDER_KEYS = [
+  'workingSchedule',
+  'specialOccasions',
+  'publicHolidayPolicy',
+  'qualificationsList',
+  'subscriptionPlan',
+] as const;
+
+interface MirroredProviderExtras {
+  profileSections?: ProfileSectionConfig[];
+  coverPhoto?: string;
+  workingSchedule?: WorkingSchedule;
+  specialOccasions?: SpecialOccasionItem[];
+  publicHolidayPolicy?: PublicHolidayPolicy;
+  qualificationsList?: QualificationItem[];
+  subscriptionPlan?: SubscriptionBillingPlan;
+  contactStartTime?: string;
+  contactEndTime?: string;
+  allowInAppChat?: boolean;
+  allowCall?: boolean;
+  allowWhatsApp?: boolean;
+  allowEmail?: boolean;
+  websiteUrl?: string;
+}
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
+  const proto = Object.getPrototypeOf(val);
+  return proto === Object.prototype || proto === null;
+}
+
+function stripUndefined<T>(val: T): T {
+  if (Array.isArray(val)) {
+    return val.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (isPlainObject(val)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return val;
+}
+
+function sanitizeServicesList(raw?: ProviderProfile['services']): ServiceItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 40).map((s, idx) => {
+    const item: ServiceItem = {
+      id: String(s?.id || `srv-${idx + 1}`).slice(0, 80),
+      name: String(s?.name || 'Service').trim().slice(0, 120) || 'Service',
+      priceRange: String(s?.priceRange || 'Quote on request').trim().slice(0, 80) || 'Quote on request',
+    };
+    if (typeof s?.subCategory === 'string' && s.subCategory.trim()) {
+      item.subCategory = s.subCategory.trim().slice(0, 60);
+    }
+    if (s?.pricingMode === 'fixed' || s?.pricingMode === 'per_unit') {
+      item.pricingMode = s.pricingMode;
+    }
+    if (typeof s?.unitPriceZar === 'number' && Number.isFinite(s.unitPriceZar)) {
+      item.unitPriceZar = Math.max(0, Math.round(s.unitPriceZar));
+    }
+    if (typeof s?.unitLabel === 'string' && s.unitLabel.trim()) {
+      item.unitLabel = s.unitLabel.trim().slice(0, 40);
+    }
+    if (typeof s?.minQty === 'number' && Number.isFinite(s.minQty)) {
+      item.minQty = Math.max(1, Math.round(s.minQty));
+    }
+    if (typeof s?.maxQty === 'number' && Number.isFinite(s.maxQty)) {
+      item.maxQty = Math.max(1, Math.round(s.maxQty));
+    }
+    if (typeof s?.packSummary === 'string' && s.packSummary.trim()) {
+      item.packSummary = s.packSummary.trim().slice(0, 80);
+    }
+    if (typeof s?.description === 'string' && s.description.trim()) {
+      item.description = s.description.trim().slice(0, 400);
+    }
+    return item;
+  });
+}
+
+function sanitizeWorkPhotosList(raw?: ProviderProfile['workPhotos']): ProviderProfile['workPhotos'] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((p) => p && typeof p.url === 'string' && p.url.trim().length > 0)
+    .slice(0, 24)
+    .map((p, idx) => ({
+      id: String(p.id || `photo-${idx + 1}`).slice(0, 80),
+      url: String(p.url).slice(0, 145000),
+      caption: String(p.caption || 'Work sample').trim().slice(0, 160),
+      ...(typeof p.subCategory === 'string' && p.subCategory.trim()
+        ? { subCategory: p.subCategory.trim().slice(0, 60) }
+        : {}),
+    }));
+}
+
+function sanitizeWorkingSchedule(raw?: WorkingSchedule): WorkingSchedule | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const days: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  const cleaned = {} as WorkingSchedule;
+  for (const day of days) {
+    const entry = raw[day];
+    cleaned[day] = {
+      closed: Boolean(entry?.closed),
+      openTime: String(entry?.openTime || '08:00').slice(0, 10),
+      closeTime: String(entry?.closeTime || '17:00').slice(0, 10),
+    };
+  }
+  return cleaned;
+}
+
+function sanitizeSpecialOccasions(raw?: SpecialOccasionItem[]): SpecialOccasionItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const validReasons = ['illness', 'important_function', 'holiday_leave', 'special_hours', 'other'];
+  return raw.slice(0, 30).map((item, idx) => {
+    const out: SpecialOccasionItem = {
+      id: String(item?.id || `occ-${idx + 1}`).slice(0, 80),
+      startDate: String(item?.startDate || '').slice(0, 16),
+      reasonType: validReasons.includes(String(item?.reasonType))
+        ? item.reasonType
+        : 'other',
+      title: String(item?.title || 'Special notice').trim().slice(0, 100) || 'Special notice',
+      status: item?.status === 'custom_hours' ? 'custom_hours' : 'closed',
+    };
+    if (typeof item?.endDate === 'string' && item.endDate.trim()) {
+      out.endDate = item.endDate.trim().slice(0, 16);
+    }
+    if (out.status === 'custom_hours') {
+      out.openTime = String(item?.openTime || '08:00').slice(0, 10);
+      out.closeTime = String(item?.closeTime || '13:00').slice(0, 10);
+    }
+    if (typeof item?.note === 'string' && item.note.trim()) {
+      out.note = item.note.trim().slice(0, 240);
+    }
+    return out;
+  });
+}
+
+function sanitizePublicHolidayPolicy(raw?: PublicHolidayPolicy): PublicHolidayPolicy | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const validModes = ['closed', 'open_standard', 'reduced_hours', 'by_appointment'];
+  const out: PublicHolidayPolicy = {
+    enabled: Boolean(raw.enabled),
+    mode: validModes.includes(String(raw.mode)) ? raw.mode : 'closed',
+  };
+  if (typeof raw.openTime === 'string' && raw.openTime.trim()) {
+    out.openTime = raw.openTime.trim().slice(0, 10);
+  }
+  if (typeof raw.closeTime === 'string' && raw.closeTime.trim()) {
+    out.closeTime = raw.closeTime.trim().slice(0, 10);
+  }
+  if (typeof raw.note === 'string' && raw.note.trim()) {
+    out.note = raw.note.trim().slice(0, 240);
+  }
+  return out;
+}
+
+function sanitizeQualificationsList(raw?: QualificationItem[]): QualificationItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((q) => q && (String(q.name || '').trim() || String(q.institution || '').trim()))
+    .slice(0, 20)
+    .map((q, idx) => {
+      const out: QualificationItem = {
+        id: String(q.id || `qual-${idx + 1}`).slice(0, 80),
+        name: String(q.name || '').trim().slice(0, 120),
+        level: String(q.level || 'Certificate').trim().slice(0, 80),
+        institution: String(q.institution || '').trim().slice(0, 120),
+      };
+      if (typeof q.year === 'string' && q.year.trim()) {
+        out.year = q.year.trim().slice(0, 10);
+      }
+      return out;
+    });
+}
+
+function sanitizeSubscriptionPlan(
+  raw?: SubscriptionBillingPlan
+): SubscriptionBillingPlan | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const planType =
+    raw.planType === 'monthly_recurring' || raw.planType === 'multi_month'
+      ? raw.planType
+      : 'one_off';
+  const months =
+    planType === 'multi_month'
+      ? Math.max(2, Math.min(24, Math.round(Number(raw.months) || 3)))
+      : 1;
+  const out: SubscriptionBillingPlan = {
+    planType,
+    months,
+  };
+  if (planType === 'monthly_recurring' && typeof raw.billingDayOfMonth === 'number') {
+    out.billingDayOfMonth = Math.max(1, Math.min(28, Math.round(raw.billingDayOfMonth)));
+  }
+  if (typeof raw.totalAmountZar === 'number' && Number.isFinite(raw.totalAmountZar)) {
+    out.totalAmountZar = Math.max(0, Math.min(100000, Math.round(raw.totalAmountZar)));
+  }
+  if (typeof raw.acceptedTermsAt === 'string' && raw.acceptedTermsAt.trim()) {
+    out.acceptedTermsAt = raw.acceptedTermsAt.trim().slice(0, 40);
+  }
+  return out;
+}
+
+function sanitizeProfileSections(
+  rawSections?: ProfileSectionConfig[]
+): ProfileSectionConfig[] | undefined {
+  if (!Array.isArray(rawSections)) return undefined;
+  return rawSections.slice(0, 20).map((sec, idx) => ({
+    id: String(sec.id || `sec-${idx + 1}`).slice(0, 80),
+    kind: sec.kind || 'custom',
+    title: String(sec.title || 'Section').trim().slice(0, 60) || 'Section',
+    enabled: Boolean(sec.enabled),
+    content: typeof sec.content === 'string' ? sec.content.slice(0, 2000) : '',
+    entries: Array.isArray(sec.entries)
+      ? sec.entries.slice(0, 30).map((e, eIdx) => ({
+          id: String(e.id || `entry-${eIdx + 1}`).slice(0, 80),
+          heading: String(e.heading || '').slice(0, 140),
+          detail: typeof e.detail === 'string' ? e.detail.slice(0, 500) : '',
+          badge: typeof e.badge === 'string' ? e.badge.slice(0, 60) : '',
+        }))
+      : [],
+  }));
+}
+
+function readMirroredSectionsMap(): Record<string, ProfileSectionConfig[]> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(PROVIDER_SECTIONS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getMirroredProfileSections(providerId: string): ProfileSectionConfig[] | undefined {
+  const map = readMirroredSectionsMap();
+  return Array.isArray(map[providerId]) ? sanitizeProfileSections(map[providerId]) : undefined;
+}
+
+function setMirroredProfileSections(
+  providerId: string,
+  sections?: ProfileSectionConfig[]
+): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage || !Array.isArray(sections)) return;
+    const map = readMirroredSectionsMap();
+    const cleaned = sanitizeProfileSections(sections);
+    if (cleaned) {
+      map[providerId] = cleaned;
+      window.localStorage.setItem(PROVIDER_SECTIONS_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore localStorage quota issues
+  }
+}
+
+function readMirroredExtrasMap(): Record<string, MirroredProviderExtras> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(PROVIDER_EXTENDED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getMirroredProviderExtras(providerId: string): MirroredProviderExtras {
+  const map = readMirroredExtrasMap();
+  const entry = map[providerId];
+  return entry && typeof entry === 'object' ? entry : {};
+}
+
+function setMirroredProviderExtras(providerId: string, patch: MirroredProviderExtras): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const map = readMirroredExtrasMap();
+    const existing = map[providerId] && typeof map[providerId] === 'object' ? map[providerId] : {};
+    map[providerId] = stripUndefined({ ...existing, ...patch });
+    window.localStorage.setItem(PROVIDER_EXTENDED_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore localStorage quota issues
+  }
+}
+
+function isFirestorePermissionError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    code === 'permission-denied' ||
+    msg.toLowerCase().includes('missing or insufficient permissions') ||
+    msg.toLowerCase().includes('permission-denied')
+  );
+}
+
+function buildTier2Payload(payload: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...payload };
+  for (const key of STRUCTURED_V2_PROVIDER_KEYS) {
+    delete next[key];
+  }
+  return next;
+}
+
+function buildTier3CorePayload(payload: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(payload)) {
+    if (LEGACY_PROVIDER_CORE_KEYS.has(k)) {
+      next[k] = v;
+    }
+  }
+  return next;
+}
+
+async function writeProviderDocWithFallback(
+  mode: 'set' | 'update',
+  providerRef: ReturnType<typeof doc>,
+  payload: Record<string, unknown>
+): Promise<void> {
+  const execWrite = (data: Record<string, unknown>) =>
+    mode === 'set' ? setDoc(providerRef, data) : updateDoc(providerRef, data);
+
+  try {
+    await execWrite(payload);
+  } catch (err1) {
+    if (!isFirestorePermissionError(err1)) {
+      throw err1;
+    }
+    const tier2 = buildTier2Payload(payload);
+    try {
+      await execWrite(tier2);
+    } catch (err2) {
+      if (!isFirestorePermissionError(err2)) {
+        throw err2;
+      }
+      const tier3 = buildTier3CorePayload(tier2);
+      if (Object.keys(tier3).length === 0) {
+        throw err2;
+      }
+      await execWrite(tier3);
+    }
+  }
+}
+
 function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfile {
+  const extras = getMirroredProviderExtras(id);
+  const cloudSections = Array.isArray(raw.profileSections)
+    ? sanitizeProfileSections(raw.profileSections as ProfileSectionConfig[])
+    : undefined;
+  const mirroredSections = cloudSections ?? extras.profileSections ?? getMirroredProfileSections(id);
+
+  const workingSchedule =
+    sanitizeWorkingSchedule(raw.workingSchedule as WorkingSchedule | undefined) ??
+    extras.workingSchedule;
+  const specialOccasions =
+    sanitizeSpecialOccasions(raw.specialOccasions as SpecialOccasionItem[] | undefined) ??
+    extras.specialOccasions;
+  const publicHolidayPolicy =
+    sanitizePublicHolidayPolicy(raw.publicHolidayPolicy as PublicHolidayPolicy | undefined) ??
+    extras.publicHolidayPolicy;
+  const qualificationsList =
+    sanitizeQualificationsList(raw.qualificationsList as QualificationItem[] | undefined) ??
+    extras.qualificationsList;
+  const subscriptionPlan =
+    sanitizeSubscriptionPlan(raw.subscriptionPlan as SubscriptionBillingPlan | undefined) ??
+    extras.subscriptionPlan;
+
+  const coverPhoto =
+    typeof raw.coverPhoto === 'string' && raw.coverPhoto.length > 0
+      ? raw.coverPhoto
+      : extras.coverPhoto;
+  const contactStartTime =
+    typeof raw.contactStartTime === 'string' && raw.contactStartTime.length > 0
+      ? raw.contactStartTime
+      : extras.contactStartTime;
+  const contactEndTime =
+    typeof raw.contactEndTime === 'string' && raw.contactEndTime.length > 0
+      ? raw.contactEndTime
+      : extras.contactEndTime;
+  const websiteUrl =
+    typeof raw.websiteUrl === 'string' && raw.websiteUrl.length > 0
+      ? raw.websiteUrl
+      : extras.websiteUrl;
+
   return {
     id,
     ownerUid: String(raw.ownerUid || ''),
@@ -70,43 +498,50 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     services: Array.isArray(raw.services) ? (raw.services as ProviderProfile['services']) : [],
     serviceArea: String(raw.serviceArea || ''),
     workingHours: String(raw.workingHours || ''),
+    ...(workingSchedule ? { workingSchedule } : {}),
+    ...(specialOccasions ? { specialOccasions } : {}),
+    ...(publicHolidayPolicy ? { publicHolidayPolicy } : {}),
     phone: String(raw.phone || ''),
     phoneVerified: Boolean(raw.phoneVerified),
     email: String(raw.email || ''),
     profilePhoto: String(raw.profilePhoto || ''),
-    ...(typeof raw.coverPhoto === 'string' && raw.coverPhoto.length > 0
-      ? { coverPhoto: raw.coverPhoto }
-      : {}),
+    ...(coverPhoto ? { coverPhoto } : {}),
     workPhotos: Array.isArray(raw.workPhotos)
       ? (raw.workPhotos as ProviderProfile['workPhotos'])
       : [],
     yearsExperience: Number(raw.yearsExperience) || 0,
     qualifications: String(raw.qualifications || ''),
+    ...(qualificationsList ? { qualificationsList } : {}),
+    ...(mirroredSections ? { profileSections: mirroredSections } : {}),
     approvalStatus: (raw.approvalStatus as ProviderProfile['approvalStatus']) || 'pending',
     ...(typeof raw.rejectionReason === 'string' ? { rejectionReason: raw.rejectionReason } : {}),
     subscriptionStatus:
       (raw.subscriptionStatus as ProviderProfile['subscriptionStatus']) || 'expired',
     subscriptionEndsAt: String(raw.subscriptionEndsAt || ''),
+    ...(subscriptionPlan ? { subscriptionPlan } : {}),
     profileViews: Number(raw.profileViews) || 0,
     requestsReceived: Number(raw.requestsReceived) || 0,
     joinedAt: String(raw.joinedAt || tsToDateStr(raw.createdAt)),
-    ...(typeof raw.contactStartTime === 'string' && raw.contactStartTime.length > 0
-      ? { contactStartTime: raw.contactStartTime }
-      : {}),
-    ...(typeof raw.contactEndTime === 'string' && raw.contactEndTime.length > 0
-      ? { contactEndTime: raw.contactEndTime }
-      : {}),
-    allowInAppChat: raw.allowInAppChat !== false,
-    allowCall: raw.allowCall !== false,
-    allowWhatsApp: raw.allowWhatsApp !== false,
-    allowEmail: raw.allowEmail !== false,
-    ...(typeof raw.websiteUrl === 'string' && raw.websiteUrl.length > 0
-      ? { websiteUrl: raw.websiteUrl }
-      : {}),
+    ...(contactStartTime ? { contactStartTime } : {}),
+    ...(contactEndTime ? { contactEndTime } : {}),
+    allowInAppChat:
+      raw.allowInAppChat !== undefined ? raw.allowInAppChat !== false : extras.allowInAppChat !== false,
+    allowCall: raw.allowCall !== undefined ? raw.allowCall !== false : extras.allowCall !== false,
+    allowWhatsApp:
+      raw.allowWhatsApp !== undefined ? raw.allowWhatsApp !== false : extras.allowWhatsApp !== false,
+    allowEmail:
+      raw.allowEmail !== undefined ? raw.allowEmail !== false : extras.allowEmail !== false,
+    ...(websiteUrl ? { websiteUrl } : {}),
   };
 }
 
 function buildProviderSeedPayload(p: ProviderProfile): Record<string, unknown> {
+  const cleanSchedule = sanitizeWorkingSchedule(p.workingSchedule);
+  const cleanOccasions = sanitizeSpecialOccasions(p.specialOccasions);
+  const cleanHoliday = sanitizePublicHolidayPolicy(p.publicHolidayPolicy);
+  const cleanQuals = sanitizeQualificationsList(p.qualificationsList);
+  const cleanPlan = sanitizeSubscriptionPlan(p.subscriptionPlan);
+
   const payload: Record<string, unknown> = {
     id: p.id,
     ownerUid: p.ownerUid,
@@ -114,20 +549,28 @@ function buildProviderSeedPayload(p: ProviderProfile): Record<string, unknown> {
     ownerName: (p.ownerName || 'Business Owner').slice(0, 80),
     category: (p.category || 'Other Services').slice(0, 60),
     description: (p.description || '').slice(0, 1000),
-    services: (p.services || []).slice(0, 40),
+    services: sanitizeServicesList(p.services),
     serviceArea: (p.serviceArea || '').slice(0, 160),
     workingHours: (p.workingHours || '').slice(0, 160),
+    ...(cleanSchedule ? { workingSchedule: cleanSchedule } : {}),
+    ...(cleanOccasions ? { specialOccasions: cleanOccasions } : {}),
+    ...(cleanHoliday ? { publicHolidayPolicy: cleanHoliday } : {}),
     phone: (p.phone || '').slice(0, 30),
     phoneVerified: Boolean(p.phoneVerified),
     email: (p.email || '').slice(0, 160),
     profilePhoto: (p.profilePhoto || 'avatar:84:#1B5E3F').slice(0, 145000),
     ...(p.coverPhoto ? { coverPhoto: p.coverPhoto.slice(0, 145000) } : {}),
-    workPhotos: (p.workPhotos || []).slice(0, 24),
+    workPhotos: sanitizeWorkPhotosList(p.workPhotos),
     yearsExperience: Math.max(0, Math.min(80, Math.round(Number(p.yearsExperience) || 0))),
     qualifications: (p.qualifications || '').slice(0, 240),
+    ...(cleanQuals ? { qualificationsList: cleanQuals } : {}),
+    ...(Array.isArray(p.profileSections)
+      ? { profileSections: sanitizeProfileSections(p.profileSections) }
+      : {}),
     approvalStatus: p.approvalStatus || 'approved',
     subscriptionStatus: p.subscriptionStatus || 'active',
     subscriptionEndsAt: (p.subscriptionEndsAt || '').slice(0, 32),
+    ...(cleanPlan ? { subscriptionPlan: cleanPlan } : {}),
     profileViews: Math.max(0, Math.round(Number(p.profileViews) || 0)),
     requestsReceived: Math.max(0, Math.round(Number(p.requestsReceived) || 0)),
     joinedAt: (p.joinedAt || new Date().toISOString().slice(0, 10)).slice(0, 32),
@@ -183,10 +626,10 @@ function buildMissingProviderFieldDefaults(
     }
   }
   if (Array.isArray(existingData.services) && existingData.services.length > 40 && cleanUpdates.services === undefined) {
-    cleanUpdates.services = existingData.services.slice(0, 40);
+    cleanUpdates.services = sanitizeServicesList(existingData.services as ProviderProfile['services']);
   }
   if (Array.isArray(existingData.workPhotos) && existingData.workPhotos.length > 24 && cleanUpdates.workPhotos === undefined) {
-    cleanUpdates.workPhotos = existingData.workPhotos.slice(0, 24);
+    cleanUpdates.workPhotos = sanitizeWorkPhotosList(existingData.workPhotos as ProviderProfile['workPhotos']);
   }
 }
 
@@ -368,6 +811,32 @@ function mapUserSummaryDoc(raw: Record<string, unknown>, id: string): AdminUserS
     area: String(raw.area || 'Postmasburg'),
     createdAt: tsToDateStr(raw.createdAt),
     updatedAt: tsToDateStr(raw.updatedAt),
+  };
+}
+
+function mapSellerReviewDoc(raw: Record<string, unknown>, id: string): SellerReview {
+  return {
+    id,
+    sellerUid: String(raw.sellerUid || ''),
+    sellerName: String(raw.sellerName || 'Postmasburg Seller'),
+    ...(typeof raw.productId === 'string' && raw.productId.length > 0
+      ? { productId: raw.productId }
+      : {}),
+    ...(typeof raw.productTitle === 'string' && raw.productTitle.length > 0
+      ? { productTitle: raw.productTitle }
+      : {}),
+    reviewerUid: String(raw.reviewerUid || ''),
+    reviewerName: String(raw.reviewerName || 'Postmasburg Resident'),
+    rating: Math.max(1, Math.min(5, Math.round(Number(raw.rating) || 5))),
+    comment: String(raw.comment || ''),
+    ...(typeof raw.sellerReply === 'string' && raw.sellerReply.length > 0
+      ? { sellerReply: raw.sellerReply }
+      : {}),
+    ...(typeof raw.sellerRepliedAt === 'string' && raw.sellerRepliedAt.length > 0
+      ? { sellerRepliedAt: raw.sellerRepliedAt }
+      : {}),
+    hiddenByAdmin: Boolean(raw.hiddenByAdmin),
+    createdAt: tsToDateStr(raw.createdAt),
   };
 }
 
@@ -609,6 +1078,28 @@ export async function seedSampleDirectoryToCloud(forceReset = false): Promise<vo
       });
     }
 
+    for (const srev of INITIAL_MARKETPLACE_STATE.sellerReviews) {
+      const payload: Record<string, unknown> = {
+        id: srev.id,
+        sellerUid: srev.sellerUid,
+        sellerName: srev.sellerName.slice(0, 80),
+        ...(srev.productId ? { productId: srev.productId } : {}),
+        ...(srev.productTitle ? { productTitle: srev.productTitle.slice(0, 120) } : {}),
+        reviewerUid: srev.reviewerUid,
+        reviewerName: srev.reviewerName.slice(0, 80),
+        rating: srev.rating,
+        comment: srev.comment.slice(0, 1000),
+        hiddenByAdmin: srev.hiddenByAdmin,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (srev.sellerReply) {
+        payload.sellerReply = srev.sellerReply.slice(0, 600);
+        payload.sellerRepliedAt = srev.sellerRepliedAt || srev.createdAt;
+      }
+      batch2.set(doc(db, 'sellerReviews', srev.id), payload);
+    }
+
     batch2.set(doc(db, 'settings', 'marketplace'), {
       id: 'marketplace',
       seeded: true,
@@ -638,6 +1129,7 @@ export async function loadMarketplaceFromCloud(options: {
   listingFlags: ListingFlag[];
   payments: PaymentRecord[];
   users: AdminUserSummary[];
+  sellerReviews: SellerReview[];
   monthlyPriceZar: number;
 }> {
   const { uid, isAdmin } = options;
@@ -661,6 +1153,25 @@ export async function loadMarketplaceFromCloud(options: {
           ]
         : INITIAL_MARKETPLACE_STATE.products;
 
+    const preSeedSellerReviews: SellerReview[] = [];
+    try {
+      const srevSnap = await getDocs(
+        query(collection(db, 'sellerReviews'), where('hiddenByAdmin', '==', false), limit(120))
+      );
+      srevSnap.forEach((d) => preSeedSellerReviews.push(mapSellerReviewDoc(d.data(), d.id)));
+    } catch {
+      // Fallback to initial seller reviews if rules/collection not yet published
+    }
+    const mergedSellerReviews =
+      preSeedSellerReviews.length > 0
+        ? [
+            ...preSeedSellerReviews.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+            ...INITIAL_MARKETPLACE_STATE.sellerReviews.filter(
+              (ir) => !preSeedSellerReviews.some((cr) => cr.id === ir.id)
+            ),
+          ]
+        : INITIAL_MARKETPLACE_STATE.sellerReviews;
+
     const preSeedUsers: AdminUserSummary[] = [];
     const preSeedFlags: ListingFlag[] = [];
     const preSeedPayments: PaymentRecord[] = [];
@@ -683,7 +1194,17 @@ export async function loadMarketplaceFromCloud(options: {
       seeded: false,
       categories: INITIAL_MARKETPLACE_STATE.categories,
       categoryDocs: [],
-      providers: INITIAL_MARKETPLACE_STATE.providers,
+      providers: INITIAL_MARKETPLACE_STATE.providers.map((p) => {
+        const mirrored = getMirroredProfileSections(p.id);
+        const extras = getMirroredProviderExtras(p.id);
+        return stripUndefined({
+          ...p,
+          ...extras,
+          ...(mirrored || extras.profileSections
+            ? { profileSections: extras.profileSections ?? mirrored }
+            : {}),
+        });
+      }),
       reviews: INITIAL_MARKETPLACE_STATE.reviews,
       requests: INITIAL_MARKETPLACE_STATE.requests,
       reports: INITIAL_MARKETPLACE_STATE.reports,
@@ -692,6 +1213,7 @@ export async function loadMarketplaceFromCloud(options: {
       listingFlags: preSeedFlags,
       payments: preSeedPayments.sort((a, b) => b.createdAtMs - a.createdAtMs),
       users: preSeedUsers.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      sellerReviews: mergedSellerReviews,
       monthlyPriceZar: 149,
     };
   }
@@ -868,6 +1390,18 @@ export async function loadMarketplaceFromCloud(options: {
     }
   }
 
+  // Seller Reviews (Buy & Sell sellers)
+  const sellerReviews: SellerReview[] = [];
+  try {
+    const srevQ = isAdmin
+      ? query(collection(db, 'sellerReviews'), limit(150))
+      : query(collection(db, 'sellerReviews'), where('hiddenByAdmin', '==', false), limit(150));
+    const srevSnap = await getDocs(srevQ);
+    srevSnap.forEach((d) => sellerReviews.push(mapSellerReviewDoc(d.data(), d.id)));
+  } catch (err) {
+    console.warn('Could not fetch sellerReviews collection, using sample reviews:', err);
+  }
+
   const providersList = Array.from(providerMap.values());
   const mergedCategories = mergeCategoryLists(
     categoryDocs.map((c) => c.name),
@@ -891,6 +1425,10 @@ export async function loadMarketplaceFromCloud(options: {
     listingFlags: listingFlags.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     payments: payments.sort((a, b) => b.createdAtMs - a.createdAtMs),
     users: users.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    sellerReviews:
+      sellerReviews.length > 0
+        ? sellerReviews.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        : INITIAL_MARKETPLACE_STATE.sellerReviews,
     monthlyPriceZar: settingInfo.monthlyPriceZar,
   };
 }
@@ -899,16 +1437,38 @@ export async function createProviderInCloud(
   ownerUid: string,
   data: Partial<ProviderProfile>
 ): Promise<ProviderProfile> {
+  const qualsText = (data.qualificationsList || [])
+    .map((q) => `${q.name || ''} ${q.level || ''} ${q.institution || ''}`)
+    .join(' ');
+  const occasionsText = (data.specialOccasions || [])
+    .map((o) => `${o.title || ''} ${o.note || ''}`)
+    .join(' ');
+  const holidayText = data.publicHolidayPolicy?.note || '';
+  const photosText = (data.workPhotos || []).map((p) => `${p.caption || ''} ${p.subCategory || ''}`).join(' ');
+  const sectionText = (data.profileSections || [])
+    .map(
+      (s) =>
+        `${s.title || ''} ${s.content || ''} ${(s.entries || [])
+          .map((e) => `${e.heading} ${e.detail || ''} ${e.badge || ''}`)
+          .join(' ')}`
+    )
+    .join(' ');
+
   const mod = checkProhibitedContent([
     { label: 'businessName', text: data.businessName || '' },
     { label: 'ownerName', text: data.ownerName || '' },
     { label: 'category', text: data.category || '' },
     { label: 'description', text: data.description || '' },
-    { label: 'qualifications', text: data.qualifications || '' },
+    { label: 'serviceArea', text: data.serviceArea || '' },
+    { label: 'qualifications', text: `${data.qualifications || ''} ${qualsText}` },
+    { label: 'specialOccasions', text: `${occasionsText} ${holidayText}` },
+    { label: 'workPhotos', text: photosText },
+    { label: 'profileSections', text: sectionText },
+    { label: 'websiteUrl', text: data.websiteUrl || '' },
     {
       label: 'services',
       text: (data.services || [])
-        .map((s) => `${s.name || ''} ${s.subCategory || ''}`)
+        .map((s) => `${s.name || ''} ${s.subCategory || ''} ${s.description || ''}`)
         .join(' '),
     },
   ]);
@@ -923,45 +1483,85 @@ export async function createProviderInCloud(
       ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
       : today;
 
-  const docData = {
+  const cleanBusinessName = ((data.businessName || '').trim() || 'Local Business').slice(0, 100);
+  const cleanOwnerName = ((data.ownerName || '').trim() || 'Business Owner').slice(0, 80);
+  const cleanCategory = ((data.category || '').trim() || 'Plumbing').slice(0, 60);
+  const cleanSections = sanitizeProfileSections(data.profileSections);
+  const cleanSchedule = sanitizeWorkingSchedule(data.workingSchedule);
+  const cleanOccasions = sanitizeSpecialOccasions(data.specialOccasions);
+  const cleanHoliday = sanitizePublicHolidayPolicy(data.publicHolidayPolicy);
+  const cleanQuals = sanitizeQualificationsList(data.qualificationsList);
+  const cleanPlan = sanitizeSubscriptionPlan(data.subscriptionPlan);
+  const cleanCover = data.coverPhoto ? data.coverPhoto.slice(0, 145000) : undefined;
+  const cleanContactStart = data.contactStartTime ? data.contactStartTime.slice(0, 10) : undefined;
+  const cleanContactEnd = data.contactEndTime ? data.contactEndTime.slice(0, 10) : undefined;
+  const cleanWebsite = data.websiteUrl ? data.websiteUrl.trim().slice(0, 240) : undefined;
+
+  const docData: Record<string, unknown> = stripUndefined({
     id,
     ownerUid,
-    businessName: (data.businessName || '').trim().slice(0, 100),
-    ownerName: ((data.ownerName || '').trim() || 'Business Owner').slice(0, 80),
-    category: ((data.category || '').trim() || 'Plumbing').slice(0, 60),
+    businessName: cleanBusinessName.length >= 2 ? cleanBusinessName : `${cleanBusinessName} `.padEnd(2, '.'),
+    ownerName: cleanOwnerName,
+    category: cleanCategory.length >= 2 ? cleanCategory : 'General Services',
     description: (data.description || '').trim().slice(0, 1000),
-    services: (data.services || []).slice(0, 40),
+    services: sanitizeServicesList(data.services),
     serviceArea: (data.serviceArea || '').trim().slice(0, 160),
     workingHours: (data.workingHours || '').trim().slice(0, 160),
+    ...(cleanSchedule ? { workingSchedule: cleanSchedule } : {}),
+    ...(cleanOccasions ? { specialOccasions: cleanOccasions } : {}),
+    ...(cleanHoliday ? { publicHolidayPolicy: cleanHoliday } : {}),
     phone: (data.phone || '').trim().slice(0, 30),
     phoneVerified: Boolean(data.phoneVerified),
     email: (data.email || '').trim().slice(0, 160),
     profilePhoto: (data.profilePhoto || 'avatar:84:#1B5E3F').slice(0, 145000),
-    ...(data.coverPhoto ? { coverPhoto: data.coverPhoto.slice(0, 145000) } : {}),
-    workPhotos: (data.workPhotos || []).slice(0, 24),
+    ...(cleanCover ? { coverPhoto: cleanCover } : {}),
+    workPhotos: sanitizeWorkPhotosList(data.workPhotos),
     yearsExperience: Math.max(0, Math.min(80, Math.round(Number(data.yearsExperience) || 0))),
     qualifications: (data.qualifications || '').trim().slice(0, 240),
+    ...(cleanQuals ? { qualificationsList: cleanQuals } : {}),
+    ...(cleanSections ? { profileSections: cleanSections } : {}),
     approvalStatus: 'pending' as const,
     subscriptionStatus: (data.subscriptionStatus === 'active' ? 'active' : 'expired') as
       | 'active'
       | 'expired',
     subscriptionEndsAt: subEnd,
+    ...(cleanPlan ? { subscriptionPlan: cleanPlan } : {}),
     profileViews: 0,
     requestsReceived: 0,
     joinedAt: today,
-    ...(data.contactStartTime ? { contactStartTime: data.contactStartTime.slice(0, 10) } : {}),
-    ...(data.contactEndTime ? { contactEndTime: data.contactEndTime.slice(0, 10) } : {}),
+    ...(cleanContactStart ? { contactStartTime: cleanContactStart } : {}),
+    ...(cleanContactEnd ? { contactEndTime: cleanContactEnd } : {}),
     allowInAppChat: data.allowInAppChat !== false,
     allowCall: data.allowCall !== false,
     allowWhatsApp: data.allowWhatsApp !== false,
     allowEmail: data.allowEmail !== false,
-    ...(data.websiteUrl ? { websiteUrl: data.websiteUrl.trim().slice(0, 240) } : {}),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
+    ...(cleanWebsite ? { websiteUrl: cleanWebsite } : {}),
+  });
+  docData.createdAt = serverTimestamp();
+  docData.updatedAt = serverTimestamp();
+
+  if (cleanSections) {
+    setMirroredProfileSections(id, cleanSections);
+  }
+  setMirroredProviderExtras(id, {
+    ...(cleanSections ? { profileSections: cleanSections } : {}),
+    ...(cleanCover ? { coverPhoto: cleanCover } : {}),
+    ...(cleanSchedule ? { workingSchedule: cleanSchedule } : {}),
+    ...(cleanOccasions ? { specialOccasions: cleanOccasions } : {}),
+    ...(cleanHoliday ? { publicHolidayPolicy: cleanHoliday } : {}),
+    ...(cleanQuals ? { qualificationsList: cleanQuals } : {}),
+    ...(cleanPlan ? { subscriptionPlan: cleanPlan } : {}),
+    ...(cleanContactStart ? { contactStartTime: cleanContactStart } : {}),
+    ...(cleanContactEnd ? { contactEndTime: cleanContactEnd } : {}),
+    allowInAppChat: data.allowInAppChat !== false,
+    allowCall: data.allowCall !== false,
+    allowWhatsApp: data.allowWhatsApp !== false,
+    allowEmail: data.allowEmail !== false,
+    ...(cleanWebsite ? { websiteUrl: cleanWebsite } : {}),
+  });
 
   try {
-    await setDoc(doc(db, 'providers', id), docData);
+    await writeProviderDocWithFallback('set', doc(db, 'providers', id), docData);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `providers/${id}`);
   }
@@ -973,16 +1573,38 @@ export async function updateProviderInCloud(
   providerId: string,
   updates: Partial<ProviderProfile>
 ): Promise<void> {
+  const qualsText = (updates.qualificationsList || [])
+    .map((q) => `${q.name || ''} ${q.level || ''} ${q.institution || ''}`)
+    .join(' ');
+  const occasionsText = (updates.specialOccasions || [])
+    .map((o) => `${o.title || ''} ${o.note || ''}`)
+    .join(' ');
+  const holidayText = updates.publicHolidayPolicy?.note || '';
+  const photosText = (updates.workPhotos || []).map((p) => `${p.caption || ''} ${p.subCategory || ''}`).join(' ');
+  const sectionText = (updates.profileSections || [])
+    .map(
+      (s) =>
+        `${s.title || ''} ${s.content || ''} ${(s.entries || [])
+          .map((e) => `${e.heading} ${e.detail || ''} ${e.badge || ''}`)
+          .join(' ')}`
+    )
+    .join(' ');
+
   const mod = checkProhibitedContent([
     { label: 'businessName', text: updates.businessName || '' },
     { label: 'ownerName', text: updates.ownerName || '' },
     { label: 'category', text: updates.category || '' },
     { label: 'description', text: updates.description || '' },
-    { label: 'qualifications', text: updates.qualifications || '' },
+    { label: 'serviceArea', text: updates.serviceArea || '' },
+    { label: 'qualifications', text: `${updates.qualifications || ''} ${qualsText}` },
+    { label: 'specialOccasions', text: `${occasionsText} ${holidayText}` },
+    { label: 'workPhotos', text: photosText },
+    { label: 'profileSections', text: sectionText },
+    { label: 'websiteUrl', text: updates.websiteUrl || '' },
     {
       label: 'services',
       text: (updates.services || [])
-        .map((s) => `${s.name || ''} ${s.subCategory || ''}`)
+        .map((s) => `${s.name || ''} ${s.subCategory || ''} ${s.description || ''}`)
         .join(' '),
     },
   ]);
@@ -990,35 +1612,71 @@ export async function updateProviderInCloud(
     throw new Error(mod.reason || 'This profile update contains prohibited content.');
   }
 
-  const clean: Record<string, unknown> = {
-    updatedAt: serverTimestamp(),
-  };
-  if (updates.businessName !== undefined) clean.businessName = updates.businessName.slice(0, 100);
-  if (updates.ownerName !== undefined) clean.ownerName = updates.ownerName.slice(0, 80);
-  if (updates.category !== undefined) clean.category = updates.category.slice(0, 60);
-  if (updates.description !== undefined) clean.description = updates.description.slice(0, 1000);
-  if (updates.services !== undefined) clean.services = updates.services.slice(0, 40);
-  if (updates.serviceArea !== undefined) clean.serviceArea = updates.serviceArea.slice(0, 160);
-  if (updates.workingHours !== undefined) clean.workingHours = updates.workingHours.slice(0, 160);
-  if (updates.phone !== undefined) clean.phone = updates.phone.slice(0, 30);
-  if (updates.phoneVerified !== undefined) clean.phoneVerified = Boolean(updates.phoneVerified);
-  if (updates.email !== undefined) clean.email = updates.email.slice(0, 160);
-  if (updates.profilePhoto !== undefined) clean.profilePhoto = updates.profilePhoto.slice(0, 145000);
-  if (updates.coverPhoto !== undefined) clean.coverPhoto = updates.coverPhoto.slice(0, 145000);
-  if (updates.workPhotos !== undefined) clean.workPhotos = updates.workPhotos.slice(0, 24);
+  const rawClean: Record<string, unknown> = {};
+  if (updates.businessName !== undefined) rawClean.businessName = updates.businessName.trim().slice(0, 100);
+  if (updates.ownerName !== undefined) rawClean.ownerName = updates.ownerName.trim().slice(0, 80);
+  if (updates.category !== undefined) rawClean.category = updates.category.trim().slice(0, 60);
+  if (updates.description !== undefined) rawClean.description = updates.description.trim().slice(0, 1000);
+  if (updates.services !== undefined) rawClean.services = sanitizeServicesList(updates.services);
+  if (updates.serviceArea !== undefined) rawClean.serviceArea = updates.serviceArea.trim().slice(0, 160);
+  if (updates.workingHours !== undefined) rawClean.workingHours = updates.workingHours.trim().slice(0, 160);
+  const cleanSchedule = sanitizeWorkingSchedule(updates.workingSchedule);
+  if (cleanSchedule !== undefined) rawClean.workingSchedule = cleanSchedule;
+  const cleanOccasions = sanitizeSpecialOccasions(updates.specialOccasions);
+  if (cleanOccasions !== undefined) rawClean.specialOccasions = cleanOccasions;
+  const cleanHoliday = sanitizePublicHolidayPolicy(updates.publicHolidayPolicy);
+  if (cleanHoliday !== undefined) rawClean.publicHolidayPolicy = cleanHoliday;
+
+  if (updates.phone !== undefined) rawClean.phone = updates.phone.trim().slice(0, 30);
+  if (updates.phoneVerified !== undefined) rawClean.phoneVerified = Boolean(updates.phoneVerified);
+  if (updates.email !== undefined) rawClean.email = updates.email.trim().slice(0, 160);
+  if (updates.profilePhoto !== undefined) rawClean.profilePhoto = updates.profilePhoto.slice(0, 145000);
+  if (updates.coverPhoto !== undefined) rawClean.coverPhoto = updates.coverPhoto.slice(0, 145000);
+  if (updates.workPhotos !== undefined) rawClean.workPhotos = sanitizeWorkPhotosList(updates.workPhotos);
   if (updates.yearsExperience !== undefined) {
-    clean.yearsExperience = Math.max(0, Math.min(80, Math.round(updates.yearsExperience)));
+    rawClean.yearsExperience = Math.max(0, Math.min(80, Math.round(Number(updates.yearsExperience) || 0)));
   }
-  if (updates.qualifications !== undefined) clean.qualifications = updates.qualifications.slice(0, 240);
-  if (updates.subscriptionStatus !== undefined) clean.subscriptionStatus = updates.subscriptionStatus;
-  if (updates.subscriptionEndsAt !== undefined) clean.subscriptionEndsAt = updates.subscriptionEndsAt;
-  if (updates.contactStartTime !== undefined) clean.contactStartTime = updates.contactStartTime.slice(0, 10);
-  if (updates.contactEndTime !== undefined) clean.contactEndTime = updates.contactEndTime.slice(0, 10);
-  if (updates.allowInAppChat !== undefined) clean.allowInAppChat = Boolean(updates.allowInAppChat);
-  if (updates.allowCall !== undefined) clean.allowCall = Boolean(updates.allowCall);
-  if (updates.allowWhatsApp !== undefined) clean.allowWhatsApp = Boolean(updates.allowWhatsApp);
-  if (updates.allowEmail !== undefined) clean.allowEmail = Boolean(updates.allowEmail);
-  if (updates.websiteUrl !== undefined) clean.websiteUrl = updates.websiteUrl.trim().slice(0, 240);
+  if (updates.qualifications !== undefined) rawClean.qualifications = updates.qualifications.trim().slice(0, 240);
+  const cleanQuals = sanitizeQualificationsList(updates.qualificationsList);
+  if (cleanQuals !== undefined) rawClean.qualificationsList = cleanQuals;
+
+  const cleanSections = sanitizeProfileSections(updates.profileSections);
+  if (cleanSections !== undefined) {
+    rawClean.profileSections = cleanSections;
+    setMirroredProfileSections(providerId, cleanSections);
+  }
+  if (updates.subscriptionStatus !== undefined) rawClean.subscriptionStatus = updates.subscriptionStatus;
+  if (updates.subscriptionEndsAt !== undefined) rawClean.subscriptionEndsAt = updates.subscriptionEndsAt.slice(0, 32);
+  const cleanPlan = sanitizeSubscriptionPlan(updates.subscriptionPlan);
+  if (cleanPlan !== undefined) rawClean.subscriptionPlan = cleanPlan;
+
+  if (updates.contactStartTime !== undefined) rawClean.contactStartTime = updates.contactStartTime.slice(0, 10);
+  if (updates.contactEndTime !== undefined) rawClean.contactEndTime = updates.contactEndTime.slice(0, 10);
+  if (updates.allowInAppChat !== undefined) rawClean.allowInAppChat = Boolean(updates.allowInAppChat);
+  if (updates.allowCall !== undefined) rawClean.allowCall = Boolean(updates.allowCall);
+  if (updates.allowWhatsApp !== undefined) rawClean.allowWhatsApp = Boolean(updates.allowWhatsApp);
+  if (updates.allowEmail !== undefined) rawClean.allowEmail = Boolean(updates.allowEmail);
+  if (updates.websiteUrl !== undefined) rawClean.websiteUrl = updates.websiteUrl.trim().slice(0, 240);
+
+  setMirroredProviderExtras(providerId, {
+    ...(cleanSections !== undefined ? { profileSections: cleanSections } : {}),
+    ...(updates.coverPhoto !== undefined ? { coverPhoto: updates.coverPhoto.slice(0, 145000) } : {}),
+    ...(cleanSchedule !== undefined ? { workingSchedule: cleanSchedule } : {}),
+    ...(cleanOccasions !== undefined ? { specialOccasions: cleanOccasions } : {}),
+    ...(cleanHoliday !== undefined ? { publicHolidayPolicy: cleanHoliday } : {}),
+    ...(cleanQuals !== undefined ? { qualificationsList: cleanQuals } : {}),
+    ...(cleanPlan !== undefined ? { subscriptionPlan: cleanPlan } : {}),
+    ...(updates.contactStartTime !== undefined ? { contactStartTime: updates.contactStartTime.slice(0, 10) } : {}),
+    ...(updates.contactEndTime !== undefined ? { contactEndTime: updates.contactEndTime.slice(0, 10) } : {}),
+    ...(updates.allowInAppChat !== undefined ? { allowInAppChat: Boolean(updates.allowInAppChat) } : {}),
+    ...(updates.allowCall !== undefined ? { allowCall: Boolean(updates.allowCall) } : {}),
+    ...(updates.allowWhatsApp !== undefined ? { allowWhatsApp: Boolean(updates.allowWhatsApp) } : {}),
+    ...(updates.allowEmail !== undefined ? { allowEmail: Boolean(updates.allowEmail) } : {}),
+    ...(updates.websiteUrl !== undefined ? { websiteUrl: updates.websiteUrl.trim().slice(0, 240) } : {}),
+  });
+
+  const clean: Record<string, unknown> = stripUndefined(rawClean);
+  clean.updatedAt = serverTimestamp();
 
   const providerRef = doc(db, 'providers', providerId);
   try {
@@ -1028,16 +1686,17 @@ export async function updateProviderInCloud(
       if (!sample) {
         throw new Error('Business listing does not exist in Cloud Firestore yet.');
       }
-      await setDoc(providerRef, {
+      const setPayload: Record<string, unknown> = stripUndefined({
         ...buildProviderSeedPayload(sample),
-        ...clean,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        ...rawClean,
       });
+      setPayload.createdAt = serverTimestamp();
+      setPayload.updatedAt = serverTimestamp();
+      await writeProviderDocWithFallback('set', providerRef, setPayload);
       return;
     }
     buildMissingProviderFieldDefaults(providerId, existingSnap.data(), clean);
-    await updateDoc(providerRef, clean);
+    await writeProviderDocWithFallback('update', providerRef, clean);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `providers/${providerId}`);
   }
@@ -1451,6 +2110,88 @@ export async function createProductInCloud(
   return mapProductDoc(docData, id);
 }
 
+export async function updateProductInCloud(
+  productId: string,
+  data: {
+    sellerName: string;
+    sellerPhone: string;
+    sellerEmail?: string;
+    title: string;
+    priceZar: number;
+    category: string;
+    condition: ProductCondition;
+    area: string;
+    description: string;
+    photos: string[];
+    contactStartTime?: string;
+    contactEndTime?: string;
+    allowInAppChat?: boolean;
+    allowCall?: boolean;
+    allowWhatsApp?: boolean;
+    allowEmail?: boolean;
+  }
+): Promise<Partial<MarketplaceProduct>> {
+  const mod = checkProhibitedContent([
+    { label: 'title', text: data.title },
+    { label: 'category', text: data.category },
+    { label: 'description', text: data.description },
+    { label: 'sellerName', text: data.sellerName },
+  ]);
+  if (!mod.allowed) {
+    throw new Error(mod.reason || 'This item cannot be saved under Restriction Mode.');
+  }
+
+  const cleanPhotos = data.photos
+    .filter((p) => typeof p === 'string' && p.length > 0)
+    .slice(0, 4)
+    .map((p) => p.slice(0, 145000));
+
+  const patch: Record<string, unknown> = {
+    sellerName: (data.sellerName.trim() || 'Postmasburg Resident').slice(0, 80),
+    sellerPhone: data.sellerPhone.trim().slice(0, 30),
+    sellerEmail: (data.sellerEmail || '').trim().slice(0, 160),
+    title: data.title.trim().slice(0, 120),
+    priceZar: Math.max(0, Math.min(10000000, Math.round(Number(data.priceZar) || 0))),
+    category: (data.category.trim() || 'Other').slice(0, 60),
+    condition: data.condition,
+    area: (data.area.trim() || 'Postmasburg').slice(0, 80),
+    description: data.description.trim().slice(0, 1000),
+    photos: cleanPhotos,
+    contactStartTime: (data.contactStartTime || '').slice(0, 10),
+    contactEndTime: (data.contactEndTime || '').slice(0, 10),
+    allowInAppChat: data.allowInAppChat !== false,
+    allowCall: data.allowCall !== false,
+    allowWhatsApp: data.allowWhatsApp !== false,
+    allowEmail: data.allowEmail !== false,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await updateDoc(doc(db, 'products', productId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `products/${productId}`);
+  }
+
+  return {
+    sellerName: String(patch.sellerName),
+    sellerPhone: String(patch.sellerPhone),
+    sellerEmail: String(patch.sellerEmail || ''),
+    title: String(patch.title),
+    priceZar: Number(patch.priceZar),
+    category: String(patch.category),
+    condition: data.condition,
+    area: String(patch.area),
+    description: String(patch.description),
+    photos: cleanPhotos,
+    contactStartTime: String(patch.contactStartTime || ''),
+    contactEndTime: String(patch.contactEndTime || ''),
+    allowInAppChat: Boolean(patch.allowInAppChat),
+    allowCall: Boolean(patch.allowCall),
+    allowWhatsApp: Boolean(patch.allowWhatsApp),
+    allowEmail: Boolean(patch.allowEmail),
+  };
+}
+
 export async function updateProductStatusInCloud(
   productId: string,
   status: 'available' | 'sold'
@@ -1830,7 +2571,7 @@ export async function createPaymentRecordInCloud(payload: {
     businessName: (payload.businessName.trim() || 'Local Business').slice(0, 100),
     providerOwnerUid: sanitizeIdPart(payload.providerOwnerUid, 128),
     gateway: payload.gateway,
-    amountZar: Math.max(0, Math.min(10000, Math.round(payload.amountZar))),
+    amountZar: Math.max(0, Math.min(100000, Math.round(payload.amountZar))),
     status: payload.status,
     ...(payload.checkoutId ? { checkoutId: payload.checkoutId.slice(0, 128) } : {}),
     createdAt: serverTimestamp(),
@@ -1860,5 +2601,72 @@ export async function adminUpdateSubscriptionPriceInCloud(newPriceZar: number): 
     );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, 'settings/marketplace');
+  }
+}
+
+export async function createSellerReviewInCloud(payload: {
+  sellerUid: string;
+  sellerName: string;
+  productId?: string;
+  productTitle?: string;
+  reviewerUid: string;
+  reviewerName: string;
+  rating: number;
+  comment: string;
+}): Promise<SellerReview> {
+  const mod = checkProhibitedContent([
+    { label: 'comment', text: payload.comment },
+    { label: 'reviewerName', text: payload.reviewerName },
+  ]);
+  if (!mod.allowed) {
+    throw new Error(mod.reason || 'This review contains prohibited language.');
+  }
+
+  const cleanComment = payload.comment.trim();
+  if (cleanComment.length < 5) {
+    throw new Error('Please write at least 5 characters for your seller review.');
+  }
+
+  const id = makeSlugId('srev');
+  const cleanSellerUid = sanitizeIdPart(payload.sellerUid, 128);
+  const cleanProductId = payload.productId ? sanitizeIdPart(payload.productId, 128) : undefined;
+  const docData: Record<string, unknown> = {
+    id,
+    sellerUid: cleanSellerUid,
+    sellerName: (payload.sellerName.trim() || 'Postmasburg Seller').slice(0, 80),
+    ...(cleanProductId ? { productId: cleanProductId } : {}),
+    ...(payload.productTitle ? { productTitle: payload.productTitle.trim().slice(0, 120) } : {}),
+    reviewerUid: payload.reviewerUid,
+    reviewerName: (payload.reviewerName.trim() || 'Postmasburg Resident').slice(0, 80),
+    rating: Math.max(1, Math.min(5, Math.round(Number(payload.rating) || 5))),
+    comment: cleanComment.slice(0, 1000),
+    hiddenByAdmin: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'sellerReviews', id), docData);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `sellerReviews/${id}`);
+  }
+
+  return mapSellerReviewDoc(docData, id);
+}
+
+export async function replyToSellerReviewInCloud(reviewId: string, reply: string): Promise<void> {
+  const trimmed = reply.trim();
+  if (trimmed.length < 2) {
+    throw new Error('Reply must be at least 2 characters.');
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    await updateDoc(doc(db, 'sellerReviews', reviewId), {
+      sellerReply: trimmed.slice(0, 600),
+      sellerRepliedAt: today,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `sellerReviews/${reviewId}`);
   }
 }

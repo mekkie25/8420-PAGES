@@ -29,25 +29,89 @@ import {
   Zap,
 } from 'lucide-react';
 
+import { AvatarShape, CoverFitMode } from '../types';
+
+export const AVATAR_SHAPE_OPTIONS: Array<{ id: AvatarShape; label: string }> = [
+  { id: 'square', label: 'Square' },
+  { id: 'rounded', label: 'Rounded' },
+  { id: 'circle', label: 'Circle' },
+  { id: 'pentagon', label: 'Pentagon' },
+  { id: 'hexagon', label: 'Hexagon' },
+  { id: 'octagon', label: 'Octagon' },
+  { id: 'star', label: 'Star' },
+  { id: 'shield', label: 'Shield' },
+];
+
+export function getAvatarShapeStyle(shape: AvatarShape = 'rounded'): {
+  className: string;
+  style?: React.CSSProperties;
+} {
+  switch (shape) {
+    case 'square':
+      return { className: 'rounded-sm' };
+    case 'circle':
+      return { className: 'rounded-full' };
+    case 'pentagon':
+      return {
+        className: 'rounded-none',
+        style: { clipPath: 'polygon(50% 0%, 100% 38%, 82% 100%, 18% 100%, 0% 38%)' },
+      };
+    case 'hexagon':
+      return {
+        className: 'rounded-none',
+        style: { clipPath: 'polygon(25% 4%, 75% 4%, 100% 50%, 75% 96%, 25% 96%, 0% 50%)' },
+      };
+    case 'octagon':
+      return {
+        className: 'rounded-none',
+        style: {
+          clipPath:
+            'polygon(30% 0%, 70% 0%, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0% 70%, 0% 30%)',
+        },
+      };
+    case 'star':
+      return {
+        className: 'rounded-none',
+        style: {
+          clipPath:
+            'polygon(50% 0%, 62% 35%, 98% 35%, 69% 57%, 80% 93%, 50% 72%, 20% 93%, 31% 57%, 2% 35%, 38% 35%)',
+        },
+      };
+    case 'shield':
+      return {
+        className: 'rounded-none',
+        style: {
+          clipPath: 'polygon(50% 0%, 96% 16%, 88% 72%, 50% 100%, 12% 72%, 4% 16%)',
+        },
+      };
+    case 'rounded':
+    default:
+      return { className: 'rounded-xl' };
+  }
+}
+
 interface AvatarProps {
   src: string;
   name: string;
   sizeClass?: string;
+  shape?: AvatarShape;
 }
 
 export const ProviderAvatar: React.FC<AvatarProps> = ({
   src,
   name,
   sizeClass = 'w-14 h-14',
+  shape = 'rounded',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const shapeInfo = getAvatarShapeStyle(shape);
 
   if (src.startsWith('avatar:')) {
     const [, initials = '84', bg = '#1B5E3F'] = src.split(':');
     return (
       <div
-        className={`${sizeClass} rounded-xl flex items-center justify-center text-white font-display font-semibold tracking-tight shrink-0 select-none`}
-        style={{ backgroundColor: bg }}
+        className={`${sizeClass} ${shapeInfo.className} flex items-center justify-center text-white font-display font-semibold tracking-tight shrink-0 select-none`}
+        style={{ backgroundColor: bg, ...shapeInfo.style }}
         aria-label={name}
       >
         <span className="text-sm md:text-lg">{initials.slice(0, 2).toUpperCase()}</span>
@@ -65,7 +129,8 @@ export const ProviderAvatar: React.FC<AvatarProps> = ({
       .toUpperCase();
     return (
       <div
-        className={`${sizeClass} rounded-xl bg-[#1B5E3F] text-white flex items-center justify-center font-display font-semibold shrink-0 select-none`}
+        className={`${sizeClass} ${shapeInfo.className} bg-[#1B5E3F] text-white flex items-center justify-center font-display font-semibold shrink-0 select-none`}
+        style={shapeInfo.style}
         aria-label={name}
       >
         <span className="text-sm md:text-lg">{initials || '84'}</span>
@@ -79,7 +144,8 @@ export const ProviderAvatar: React.FC<AvatarProps> = ({
       alt={name}
       referrerPolicy="no-referrer"
       onError={() => setImgFailed(true)}
-      className={`${sizeClass} rounded-xl object-cover bg-[#EFECE6] shrink-0 border border-black/8`}
+      className={`${sizeClass} ${shapeInfo.className} object-cover bg-[#EFECE6] shrink-0 border border-black/8`}
+      style={shapeInfo.style}
     />
   );
 };
@@ -88,6 +154,7 @@ interface WorkPhotoProps {
   url: string;
   caption: string;
   aspectClass?: string;
+  fitMode?: CoverFitMode;
 }
 
 export const SVG_PRESETS: Record<
@@ -331,6 +398,7 @@ export const WorkPhotoTile: React.FC<WorkPhotoProps> = ({
   url,
   caption,
   aspectClass = 'aspect-[4/3]',
+  fitMode = 'cover',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -364,6 +432,29 @@ export const WorkPhotoTile: React.FC<WorkPhotoProps> = ({
             {caption}
           </p>
         </div>
+      </div>
+    );
+  }
+
+  if (fitMode === 'contain_border') {
+    return (
+      <div
+        className={`${aspectClass} w-full rounded-xl overflow-hidden border border-black/8 bg-[#181A1B] relative flex items-center justify-center`}
+      >
+        <img
+          src={url}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-55"
+        />
+        <img
+          src={url}
+          alt={caption}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="relative z-10 max-w-full max-h-full object-contain p-1.5"
+        />
       </div>
     );
   }

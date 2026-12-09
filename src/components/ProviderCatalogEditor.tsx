@@ -1,24 +1,55 @@
-import React, { useMemo, useState } from 'react';
-import { Calculator, Layers, Plus, Sparkles, Tag, Trash2, Upload } from 'lucide-react';
-import { PortfolioPhoto, ServiceItem, ServicePricingMode } from '../types';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
+  Calculator,
+  Eye,
+  FileText,
+  GripVertical,
+  Layers,
+  Paperclip,
+  Plus,
+  Sparkles,
+  Tag,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  AttachmentDoc,
+  PortfolioPhoto,
+  ServiceItem,
+  ServicePricingMode,
+} from '../types';
+import {
+  ensureZarCurrencyText,
   formatServicePriceDisplay,
   getCategoryExperience,
   inferPhotoSubCategory,
   inferServiceSubCategory,
+  normalizeZarPriceInput,
 } from '../utils/categoryExperiences';
+import { processUploadedAttachment } from '../utils/attachmentHelpers';
 import { WorkPhotoTile } from './PortfolioVisual';
+import { AttachmentViewerModal } from './AttachmentViewerModal';
 
 interface ServiceCatalogEditorProps {
   category: string;
   services: ServiceItem[];
   onChange: (nextServices: ServiceItem[]) => void;
+  typedPriceList?: string;
+  onChangeTypedPriceList?: (next: string) => void;
+  priceListAttachments?: AttachmentDoc[];
+  onChangePriceListAttachments?: (next: AttachmentDoc[]) => void;
 }
 
 export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
   category,
   services,
   onChange,
+  typedPriceList = '',
+  onChangeTypedPriceList,
+  priceListAttachments = [],
+  onChangePriceListAttachments,
 }) => {
   const experience = useMemo(() => getCategoryExperience(category), [category]);
 
@@ -26,7 +57,15 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
     const fromExisting = services
       .map((s) => s.subCategory?.trim())
       .filter((x): x is string => Boolean(x));
-    return Array.from(new Set([...experience.suggestedSubCategories, ...fromExisting]));
+    return Array.from(
+      new Set([
+        ...experience.suggestedSubCategories,
+        'Custom Packages',
+        'Call-Outs & Inspections',
+        'Quotes on Request',
+        ...fromExisting,
+      ])
+    );
   }, [experience.suggestedSubCategories, services]);
 
   const [subCategoryChoice, setSubCategoryChoice] = useState<string>(
@@ -43,18 +82,38 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
   const [maxQty, setMaxQty] = useState('100');
   const [description, setDescription] = useState('');
 
+  const [addAttemptError, setAddAttemptError] = useState('');
+  const [shakeFields, setShakeFields] = useState<{ name?: boolean; price?: boolean }>({});
+  const [attachError, setAttachError] = useState('');
+  const [viewingAttachment, setViewingAttachment] = useState<AttachmentDoc | null>(null);
+  const priceFileInputRef = useRef<HTMLInputElement>(null);
+
   const resolvedSubCategory =
     subCategoryChoice === '__custom__'
       ? customSubCategory.trim() || 'Other'
       : subCategoryChoice || experience.suggestedSubCategories[0] || 'Core Services';
 
+  const triggerShake = (fields: { name?: boolean; price?: boolean }, msg: string) => {
+    setShakeFields(fields);
+    setAddAttemptError(msg);
+    setTimeout(() => {
+      setShakeFields({});
+    }, 650);
+  };
+
   const handleAddItem = () => {
     const cleanName = itemName.trim();
-    if (!cleanName) return;
+    if (!cleanName) {
+      triggerShake({ name: true }, 'Please type the service or item name first.');
+      return;
+    }
 
     if (pricingMode === 'per_unit') {
-      const unitNum = Math.max(1, Math.round(Number(unitPriceZar) || 0));
-      if (unitNum <= 0) return;
+      const unitNum = Math.max(0, Math.round(Number(unitPriceZar) || 0));
+      if (unitNum <= 0) {
+        triggerShake({ price: true }, 'Please enter a valid Rand amount per unit.');
+        return;
+      }
       const cleanUnit = unitLabel.trim() || experience.defaultUnitLabel || 'unit';
       const parsedMin = Math.max(1, Math.round(Number(minQty) || 1));
       const parsedMax = Math.max(parsedMin, Math.round(Number(maxQty) || 100));
@@ -67,20 +126,22 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
         unitLabel: cleanUnit,
         minQty: parsedMin,
         maxQty: parsedMax,
-        priceRange: `R${unitNum.toLocaleString('en-ZA')} / ${cleanUnit}`,
+        priceRange: `R ${unitNum.toLocaleString('en-ZA')} / ${cleanUnit}`,
         ...(description.trim() ? { description: description.trim() } : {}),
       };
       onChange([...services, next]);
     } else {
       const cleanRange = fixedPriceRange.trim();
-      if (!cleanRange) return;
-      const numericOnly = /^\d[\d,\s]*$/.test(cleanRange)
-        ? Number(cleanRange.replace(/[^\d]/g, ''))
-        : null;
-      const formattedRange =
-        numericOnly !== null && !cleanRange.toLowerCase().includes('r')
-          ? `R${numericOnly.toLocaleString('en-ZA')}`
-          : cleanRange;
+      if (!cleanRange) {
+        triggerShake({ price: true }, 'Please enter a Rand price or price range (e.g. R 250).');
+        return;
+      }
+      const formattedRange = ensureZarCurrencyText(cleanRange);
+      const digitsOnly = cleanRange.replace(/[^\d]/g, '');
+      const numericOnly =
+        /^(?:r\s*)?\d[\d,\s]*$/i.test(cleanRange) && digitsOnly
+          ? Number(digitsOnly)
+          : null;
       const next: ServiceItem = {
         id: `srv-${Date.now()}`,
         name: cleanName,
@@ -94,6 +155,8 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
       onChange([...services, next]);
     }
 
+    setAddAttemptError('');
+    setShakeFields({});
     setItemName('');
     setFixedPriceRange('');
     setPackSummary('');
@@ -111,7 +174,7 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
         name: st.name,
         subCategory: st.subCategory,
         pricingMode: st.pricingMode,
-        priceRange: st.priceRange,
+        priceRange: ensureZarCurrencyText(st.priceRange),
         ...(st.unitPriceZar ? { unitPriceZar: st.unitPriceZar } : {}),
         ...(st.unitLabel ? { unitLabel: st.unitLabel } : {}),
         ...(st.minQty ? { minQty: st.minQty } : {}),
@@ -124,17 +187,37 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
     }
   };
 
+  const handleUploadPriceSheetFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0 || !onChangePriceListAttachments) return;
+    setAttachError('');
+    const nextDocs = [...priceListAttachments];
+    for (const file of files) {
+      if (nextDocs.length >= 4) {
+        setAttachError('You can attach up to 4 price list files (PDF or images).');
+        break;
+      }
+      try {
+        const doc = await processUploadedAttachment(file);
+        nextDocs.push(doc);
+      } catch (err) {
+        setAttachError(err instanceof Error ? err.message : 'Could not attach price list file.');
+      }
+    }
+    onChangePriceListAttachments(nextDocs);
+    e.target.value = '';
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="font-display font-semibold text-lg text-[#181A1B]">
-            “What We Do” Menu &amp; Pricing ({services.length})
+            “What We Do” Menu &amp; ZAR Pricing ({services.length} structured items)
           </h3>
           <p className="text-xs text-[#5E6266]">
-            Group what you offer into categories (e.g. Cakes, Cupcakes, Bread). Choose whether each
-            item sells at a <strong>fixed preset price</strong> or <strong>per quantity</strong>{' '}
-            for instant customer quotes.
+            Build an itemised Rand menu, paste/type an open price list, or upload your price sheet
+            PDF/photo. All Rand prices automatically start with <strong>R</strong> (no double R).
           </p>
         </div>
         {experience.starterItems.length > 0 && (
@@ -198,11 +281,11 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => onChange(services.filter((s) => s.id !== srv.id))}
-                  className="min-h-[36px] min-w-[36px] px-2.5 rounded-lg border border-[#E5E3DC] bg-white text-[#6B7075] hover:text-[#B91C1C] hover:border-[#FECACA] inline-flex items-center gap-1 text-xs font-medium cursor-pointer shrink-0"
-                  aria-label={`Remove ${srv.name}`}
+                  className="min-h-[36px] min-w-[36px] px-2.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] inline-flex items-center justify-center cursor-pointer shrink-0"
+                  aria-label={`Delete ${srv.name}`}
+                  title={`Delete ${srv.name}`}
                 >
-                  <Trash2 size={14} />
-                  <span>Remove</span>
+                  <Trash2 size={15} />
                 </button>
               </div>
             );
@@ -219,7 +302,10 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
           <div className="inline-flex rounded-lg border border-[#D4D0C5] bg-white p-0.5 text-xs">
             <button
               type="button"
-              onClick={() => setPricingMode('fixed')}
+              onClick={() => {
+                setPricingMode('fixed');
+                setAddAttemptError('');
+              }}
               className={`px-3 py-1.5 rounded-md font-semibold inline-flex items-center gap-1 cursor-pointer ${
                 pricingMode === 'fixed'
                   ? 'bg-[#181A1B] text-white'
@@ -231,7 +317,10 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setPricingMode('per_unit')}
+              onClick={() => {
+                setPricingMode('per_unit');
+                setAddAttemptError('');
+              }}
               className={`px-3 py-1.5 rounded-md font-semibold inline-flex items-center gap-1 cursor-pointer ${
                 pricingMode === 'per_unit'
                   ? 'bg-[#1B5E3F] text-white'
@@ -279,13 +368,20 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
             <input
               type="text"
               value={itemName}
-              onChange={(e) => setItemName(e.target.value)}
+              onChange={(e) => {
+                setItemName(e.target.value);
+                if (addAttemptError) setAddAttemptError('');
+              }}
               placeholder={
                 category.toLowerCase().includes('bak')
                   ? 'e.g. Red Velvet Cupcakes or Jalapeño Bread'
                   : 'e.g. Geyser element replacement or Tap fitment'
               }
-              className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+              className={`w-full min-h-[42px] px-3.5 rounded-xl border bg-white text-sm transition-colors ${
+                shakeFields.name
+                  ? 'border-[#DC2626] bg-[#FEF2F2]/60 ring-2 ring-[#FECACA] animate-shake-field'
+                  : 'border-[#D4D0C5]'
+              }`}
             />
           </div>
         </div>
@@ -294,16 +390,30 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5">
             <div className="col-span-1 sm:col-span-4">
               <label className="block text-xs font-medium text-[#5E6266] mb-1">
-                Price per unit (ZAR) *
+                Price per unit (R) *
               </label>
-              <input
-                type="number"
-                min={1}
-                value={unitPriceZar}
-                onChange={(e) => setUnitPriceZar(e.target.value)}
-                placeholder="e.g. 25"
-                className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
-              />
+              <div
+                className={`flex items-center rounded-xl border bg-white overflow-hidden ${
+                  shakeFields.price
+                    ? 'border-[#DC2626] bg-[#FEF2F2]/60 ring-2 ring-[#FECACA] animate-shake-field'
+                    : 'border-[#D4D0C5]'
+                }`}
+              >
+                <span className="px-3 py-2 bg-[#FAF9F6] border-r border-[#ECEAE3] text-sm font-bold text-[#1B5E3F]">
+                  R
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  value={unitPriceZar}
+                  onChange={(e) => {
+                    setUnitPriceZar(e.target.value);
+                    if (addAttemptError) setAddAttemptError('');
+                  }}
+                  placeholder="25"
+                  className="w-full min-h-[42px] px-3 bg-transparent text-sm focus:outline-none"
+                />
+              </div>
             </div>
             <div className="col-span-1 sm:col-span-4">
               <label className="block text-xs font-medium text-[#5E6266] mb-1">
@@ -342,14 +452,26 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
             <div className="sm:col-span-5">
               <label className="block text-xs font-medium text-[#5E6266] mb-1">
-                Fixed price or range *
+                Fixed price or range (ZAR) *
               </label>
               <input
                 type="text"
                 value={fixedPriceRange}
-                onChange={(e) => setFixedPriceRange(e.target.value)}
-                placeholder="e.g. R160 or R450 – R650"
-                className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                onChange={(e) => {
+                  setFixedPriceRange(normalizeZarPriceInput(e.target.value));
+                  if (addAttemptError) setAddAttemptError('');
+                }}
+                onBlur={() => {
+                  if (fixedPriceRange.trim()) {
+                    setFixedPriceRange(ensureZarCurrencyText(fixedPriceRange));
+                  }
+                }}
+                placeholder="e.g. R 160 or R 450 – R 650"
+                className={`w-full min-h-[42px] px-3.5 rounded-xl border bg-white text-sm transition-colors ${
+                  shakeFields.price
+                    ? 'border-[#DC2626] bg-[#FEF2F2]/60 ring-2 ring-[#FECACA] animate-shake-field'
+                    : 'border-[#D4D0C5]'
+                }`}
               />
             </div>
             <div className="sm:col-span-7">
@@ -389,59 +511,293 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
             <span>Add to menu</span>
           </button>
         </div>
+
+        {addAttemptError && (
+          <p className="text-xs font-semibold text-[#DC2626]">{addAttemptError}</p>
+        )}
       </div>
+
+      {/* Typed Free-Form Price List & Visual Price Sheet Attachments */}
+      {(onChangeTypedPriceList || onChangePriceListAttachments) && (
+        <div className="p-4 rounded-xl bg-white border border-[#E5E3DC] space-y-4">
+          <div>
+            <p className="text-sm font-semibold text-[#181A1B]">
+              Or Drop a Typed Price List / Visual Price Sheet (Optional)
+            </p>
+            <p className="text-xs text-[#5E6266] mt-0.5">
+              Prefer not to add items one by one? Type or paste your full packages, callout fees, or
+              custom quotes below, or upload your PDF/image price list.
+            </p>
+          </div>
+
+          {onChangeTypedPriceList && (
+            <div>
+              <label className="block text-xs font-medium text-[#5E6266] mb-1">
+                Typed open price list (ZAR)
+              </label>
+              <textarea
+                rows={4}
+                value={typedPriceList}
+                onChange={(e) => onChangeTypedPriceList(e.target.value)}
+                onBlur={() => {
+                  if (typedPriceList.trim()) {
+                    const normalized = typedPriceList
+                      .split('\n')
+                      .map((line) => ensureZarCurrencyText(line))
+                      .join('\n');
+                    if (normalized !== typedPriceList) {
+                      onChangeTypedPriceList(normalized);
+                    }
+                  }
+                }}
+                placeholder={`Example:\n• Standard Call-Out in Postmasburg: R 350\n• Weekend Birthday Package: From R 850\n• Quotes on Request for Industrial Work`}
+                className="w-full p-3 rounded-xl border border-[#D4D0C5] bg-[#FAF9F6] focus:bg-white text-sm leading-relaxed"
+              />
+            </div>
+          )}
+
+          {onChangePriceListAttachments && (
+            <div className="space-y-2.5 pt-2 border-t border-[#F0EEE8]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#181A1B]">
+                  Visual price list files (PDF or Image flyer — max 4)
+                </span>
+                <input
+                  ref={priceFileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,.pdf,application/pdf"
+                  onChange={handleUploadPriceSheetFiles}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => priceFileInputRef.current?.click()}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-[#1B5E3F] bg-[#EEF5F0] text-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Paperclip size={13} />
+                  <span>Upload Price List (PDF / Image)</span>
+                </button>
+              </div>
+
+              {priceListAttachments.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {priceListAttachments.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FAF9F6] border border-[#D4D0C5] text-xs"
+                    >
+                      <FileText size={14} className="text-[#1B5E3F] shrink-0" />
+                      <span className="font-semibold text-[#181A1B] truncate max-w-[180px]">
+                        {doc.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setViewingAttachment(doc)}
+                        className="text-[#1B5E3F] font-semibold inline-flex items-center gap-1 underline cursor-pointer"
+                      >
+                        <Eye size={12} />
+                        <span>View</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangePriceListAttachments(
+                            priceListAttachments.filter((d) => d.id !== doc.id)
+                          )
+                        }
+                        aria-label={`Remove ${doc.name}`}
+                        className="text-[#B91C1C] font-bold px-1 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {attachError && <p className="text-xs font-medium text-[#B91C1C]">{attachError}</p>}
+            </div>
+          )}
+        </div>
+      )}
+
+      {viewingAttachment && (
+        <AttachmentViewerModal
+          attachment={viewingAttachment}
+          onClose={() => setViewingAttachment(null)}
+        />
+      )}
     </div>
   );
 };
 
 interface CategorizedPhotosEditorProps {
   category: string;
+  services?: ServiceItem[];
   workPhotos: PortfolioPhoto[];
   samplePresets: Array<{ url: string; label: string }>;
   onUpdatePhotos: (nextPhotos: PortfolioPhoto[]) => void;
   onUploadWorkFile: (file: File, caption: string, photoSubCategory: string) => Promise<void>;
+  onCropWorkPhoto?: (photoId: string, currentUrl: string) => void;
 }
 
 export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = ({
   category,
+  services = [],
   workPhotos,
   samplePresets,
   onUpdatePhotos,
   onUploadWorkFile,
+  onCropWorkPhoto,
 }) => {
   const experience = useMemo(() => getCategoryExperience(category), [category]);
   const photoSubCategoryOptions = useMemo(() => {
+    const serviceSubCats = services
+      .map((s) => s.subCategory?.trim())
+      .filter((x): x is string => Boolean(x));
+    const serviceNames = services
+      .map((s) => s.name?.trim())
+      .filter((x): x is string => Boolean(x));
     const existingCats = workPhotos
       .map((wp) => wp.subCategory?.trim())
       .filter((x): x is string => Boolean(x));
-    return Array.from(new Set([...experience.suggestedSubCategories, ...existingCats]));
-  }, [experience.suggestedSubCategories, workPhotos]);
+    return Array.from(
+      new Set([
+        ...serviceSubCats,
+        ...serviceNames,
+        ...experience.suggestedSubCategories,
+        ...existingCats,
+      ])
+    );
+  }, [services, experience.suggestedSubCategories, workPhotos]);
 
   const [newPhotoUrl, setNewPhotoUrl] = useState(samplePresets[0]?.url || 'svg:plumbing-pipes');
   const [newPhotoCaption, setNewPhotoCaption] = useState('');
   const [newPhotoCatChoice, setNewPhotoCatChoice] = useState(
-    experience.suggestedSubCategories[0] || 'Core Services'
+    photoSubCategoryOptions[0] || 'Core Services'
   );
   const [customPhotoCat, setCustomPhotoCat] = useState('');
+  const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
   const resolvedNewPhotoCat =
     newPhotoCatChoice === '__custom__'
       ? customPhotoCat.trim() || 'General Work'
-      : newPhotoCatChoice || experience.suggestedSubCategories[0] || 'General Work';
+      : newPhotoCatChoice || photoSubCategoryOptions[0] || 'General Work';
+
+  const movePhoto = (fromIdx: number, toIdx: number) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= workPhotos.length ||
+      toIdx >= workPhotos.length
+    ) {
+      return;
+    }
+    const next = [...workPhotos];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    onUpdatePhotos(next);
+  };
 
   return (
     <div className="space-y-4">
+      {workPhotos.length > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] text-xs text-[#1B5E3F] font-medium">
+          <span className="inline-flex items-center gap-1.5">
+            <GripVertical size={14} />
+            <span>
+              Drag and drop any photo card (or use the Left/Right buttons) to set display order.
+              Photo #1 features first on your gallery.
+            </span>
+          </span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         {workPhotos.map((wp, idx) => {
           const currentCat = inferPhotoSubCategory(wp, category);
+          const isRealPhoto = wp.url && !wp.url.startsWith('svg:');
+          const isDragged = draggedIdx === idx;
+          const isDropTarget = dragOverIdx === idx && draggedIdx !== idx;
+
           return (
             <div
               key={wp.id}
-              className="space-y-2 p-2.5 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3]"
+              draggable
+              onDragStart={(e) => {
+                setDraggedIdx(idx);
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', String(idx));
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverIdx !== idx) setDragOverIdx(idx);
+              }}
+              onDragLeave={() => {
+                if (dragOverIdx === idx) setDragOverIdx(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (draggedIdx !== null && draggedIdx !== idx) {
+                  movePhoto(draggedIdx, idx);
+                }
+                setDraggedIdx(null);
+                setDragOverIdx(null);
+              }}
+              onDragEnd={() => {
+                setDraggedIdx(null);
+                setDragOverIdx(null);
+              }}
+              className={`flex flex-col justify-between gap-2.5 p-2.5 rounded-xl bg-[#FAF9F6] border transition-all cursor-grab active:cursor-grabbing ${
+                isDragged
+                  ? 'opacity-50 border-[#1B5E3F]'
+                  : isDropTarget
+                  ? 'border-2 border-dashed border-[#1B5E3F] bg-[#EEF5F0]/60 scale-[1.01]'
+                  : 'border-[#ECEAE3] hover:border-[#BDB8AA]'
+              }`}
             >
-              <WorkPhotoTile url={wp.url} caption={wp.caption} />
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
+              {/* Drag header & order badge */}
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#5E6266]">
+                <span className="inline-flex items-center gap-1 text-[#181A1B]">
+                  <GripVertical size={13} className="text-[#7A7E82]" />
+                  <span>#{idx + 1} · Drag</span>
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => movePhoto(idx, idx - 1)}
+                    aria-label="Move photo earlier"
+                    className="w-6 h-6 rounded border border-[#D4D0C5] bg-white disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <ArrowLeft size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === workPhotos.length - 1}
+                    onClick={() => movePhoto(idx, idx + 1)}
+                    aria-label="Move photo later"
+                    className="w-6 h-6 rounded border border-[#D4D0C5] bg-white disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <ArrowRight size={11} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-hidden rounded-lg">
+                <WorkPhotoTile url={wp.url} caption={wp.caption} />
+              </div>
+
+              <div className="space-y-2 pt-1 border-t border-[#ECEAE3]">
+                <p className="text-xs font-medium text-[#2D3134] leading-snug line-clamp-2">
+                  {wp.caption}
+                </p>
+
+                <div className="flex items-center gap-1.5">
                   <select
                     value={
                       photoSubCategoryOptions.includes(currentCat)
@@ -453,8 +809,8 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
                       next[idx] = { ...wp, subCategory: e.target.value };
                       onUpdatePhotos(next);
                     }}
-                    aria-label={`Photo category for ${wp.caption}`}
-                    className="flex-1 min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs font-semibold text-[#1B5E3F]"
+                    aria-label={`Photo section for ${wp.caption}`}
+                    className="flex-1 min-w-0 min-h-[36px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs font-semibold text-[#1B5E3F]"
                   >
                     {photoSubCategoryOptions.map((cat) => (
                       <option key={cat} value={cat}>
@@ -462,15 +818,27 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
                       </option>
                     ))}
                   </select>
+
+                  {isRealPhoto && onCropWorkPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => onCropWorkPhoto(wp.id, wp.url)}
+                      className="min-h-[36px] px-2.5 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold text-[#181A1B] cursor-pointer shrink-0"
+                    >
+                      Adjust
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => onUpdatePhotos(workPhotos.filter((x) => x.id !== wp.id))}
-                    className="text-xs text-[#B91C1C] font-medium shrink-0 cursor-pointer"
+                    aria-label={`Delete photo ${wp.caption}`}
+                    title={`Delete photo ${wp.caption}`}
+                    className="min-h-[36px] min-w-[36px] rounded-lg bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] inline-flex items-center justify-center shrink-0 cursor-pointer"
                   >
-                    Remove
+                    <Trash2 size={15} />
                   </button>
                 </div>
-                <p className="text-xs text-[#5E6266] leading-snug">{wp.caption}</p>
               </div>
             </div>
           );
@@ -479,7 +847,7 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
 
       <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-2.5">
         <p className="text-xs font-semibold text-[#181A1B]">
-          Add a categorized photo (customers can filter your Photos tab by category)
+          Add past work / portfolio photos linked to your “What We Do” services
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start">
           <div className="sm:col-span-4">
@@ -490,10 +858,10 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
             >
               {photoSubCategoryOptions.map((cat) => (
                 <option key={cat} value={cat}>
-                  Album: {cat}
+                  Section: {cat}
                 </option>
               ))}
-              <option value="__custom__">+ Custom photo category...</option>
+              <option value="__custom__">+ Custom photo section...</option>
             </select>
             {newPhotoCatChoice === '__custom__' && (
               <input
@@ -543,14 +911,17 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
           </button>
           <label className="min-h-[42px] px-4 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer bg-white">
             <Upload size={14} />
-            <span>Upload real photo to {resolvedNewPhotoCat}</span>
+            <span>Upload real photo(s) to {resolvedNewPhotoCat}</span>
             <input
               type="file"
               accept="image/*"
+              multiple
               onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                await onUploadWorkFile(file, newPhotoCaption, resolvedNewPhotoCat);
+                const files = Array.from(e.target.files || []);
+                if (files.length === 0) return;
+                for (const file of files) {
+                  await onUploadWorkFile(file, newPhotoCaption, resolvedNewPhotoCat);
+                }
                 setNewPhotoCaption('');
                 e.target.value = '';
               }}

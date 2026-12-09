@@ -91,9 +91,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerUid', 'businessName', 'ownerName', 'category',
           'description', 'services', 'serviceArea', 'workingHours',
+          'workingSchedule', 'specialOccasions', 'publicHolidayPolicy',
           'phone', 'phoneVerified', 'email', 'profilePhoto', 'coverPhoto', 'workPhotos',
-          'yearsExperience', 'qualifications', 'approvalStatus', 'rejectionReason',
-          'subscriptionStatus', 'subscriptionEndsAt', 'profileViews',
+          'yearsExperience', 'qualifications', 'qualificationsList', 'profileSections',
+          'approvalStatus', 'rejectionReason',
+          'subscriptionStatus', 'subscriptionEndsAt', 'subscriptionPlan', 'profileViews',
           'requestsReceived', 'joinedAt',
           'contactStartTime', 'contactEndTime', 'allowInAppChat',
           'allowCall', 'allowWhatsApp', 'allowEmail', 'websiteUrl',
@@ -110,6 +112,9 @@ service cloud.firestore {
         && (data.services.size() == 0 || data.services[0] is map)
         && data.serviceArea is string && data.serviceArea.size() <= 160
         && data.workingHours is string && data.workingHours.size() <= 160
+        && (!('workingSchedule' in data) || (data.workingSchedule is map && data.workingSchedule.keys().hasOnly(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])))
+        && (!('specialOccasions' in data) || (data.specialOccasions is list && data.specialOccasions.size() <= 30 && (data.specialOccasions.size() == 0 || data.specialOccasions[0] is map)))
+        && (!('publicHolidayPolicy' in data) || (data.publicHolidayPolicy is map && data.publicHolidayPolicy.keys().hasOnly(['enabled', 'mode', 'openTime', 'closeTime', 'note'])))
         && data.phone is string && data.phone.size() <= 30
         && data.phoneVerified is bool
         && data.email is string && data.email.size() <= 160
@@ -119,10 +124,13 @@ service cloud.firestore {
         && (data.workPhotos.size() == 0 || data.workPhotos[0] is map)
         && data.yearsExperience is int && data.yearsExperience >= 0 && data.yearsExperience <= 80
         && data.qualifications is string && data.qualifications.size() <= 240
+        && (!('qualificationsList' in data) || (data.qualificationsList is list && data.qualificationsList.size() <= 20 && (data.qualificationsList.size() == 0 || data.qualificationsList[0] is map)))
+        && (!('profileSections' in data) || (data.profileSections is list && data.profileSections.size() <= 20 && (data.profileSections.size() == 0 || data.profileSections[0] is map)))
         && data.approvalStatus in ['pending', 'approved', 'rejected']
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
         && data.subscriptionStatus in ['active', 'expired']
         && data.subscriptionEndsAt is string && data.subscriptionEndsAt.size() <= 32
+        && (!('subscriptionPlan' in data) || (data.subscriptionPlan is map && data.subscriptionPlan.keys().hasOnly(['planType', 'months', 'billingDayOfMonth', 'totalAmountZar', 'acceptedTermsAt'])))
         && data.profileViews is int && data.profileViews >= 0
         && data.requestsReceived is int && data.requestsReceived >= 0
         && data.joinedAt is string && data.joinedAt.size() <= 32
@@ -390,9 +398,37 @@ service cloud.firestore {
         && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100
         && isValidId(data.providerOwnerUid)
         && data.gateway in ['payfast', 'yoco', 'demo', 'manual']
-        && data.amountZar is int && data.amountZar >= 0 && data.amountZar <= 10000
+        && data.amountZar is int && data.amountZar >= 0 && data.amountZar <= 100000
         && data.status in ['completed', 'pending', 'failed']
         && (!('checkoutId' in data) || (data.checkoutId is string && data.checkoutId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSellerReview(data, reviewId) {
+      return data.keys().hasAll([
+          'id', 'sellerUid', 'sellerName', 'reviewerUid', 'reviewerName',
+          'rating', 'comment', 'hiddenByAdmin', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'sellerUid', 'sellerName', 'productId', 'productTitle',
+          'reviewerUid', 'reviewerName', 'rating', 'comment',
+          'sellerReply', 'sellerRepliedAt', 'hiddenByAdmin',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == reviewId
+        && isValidId(data.sellerUid)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80
+        && (!('productId' in data) || isValidId(data.productId))
+        && (!('productTitle' in data) || (data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 120))
+        && isValidId(data.reviewerUid)
+        && data.reviewerName is string && data.reviewerName.size() >= 1 && data.reviewerName.size() <= 80
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 1000
+        && (!('sellerReply' in data) || (data.sellerReply is string && data.sellerReply.size() >= 2 && data.sellerReply.size() <= 600))
+        && (!('sellerRepliedAt' in data) || (data.sellerRepliedAt is string && data.sellerRepliedAt.size() <= 32))
+        && data.hiddenByAdmin is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -473,9 +509,11 @@ service cloud.firestore {
             && incoming().requestsReceived == existing().requestsReceived
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'businessName', 'ownerName', 'category', 'description', 'services',
-              'serviceArea', 'workingHours', 'phone', 'phoneVerified', 'email',
+              'serviceArea', 'workingHours', 'workingSchedule', 'specialOccasions', 'publicHolidayPolicy',
+              'phone', 'phoneVerified', 'email',
               'profilePhoto', 'coverPhoto', 'workPhotos', 'yearsExperience', 'qualifications',
-              'subscriptionStatus', 'subscriptionEndsAt',
+              'qualificationsList', 'profileSections',
+              'subscriptionStatus', 'subscriptionEndsAt', 'subscriptionPlan',
               'contactStartTime', 'contactEndTime', 'allowInAppChat',
               'allowCall', 'allowWhatsApp', 'allowEmail', 'websiteUrl',
               'updatedAt'
@@ -751,6 +789,45 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+    }
+
+    match /sellerReviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (
+        existing().hiddenByAdmin == false ||
+        (isVerifiedUser() && (existing().reviewerUid == request.auth.uid || existing().sellerUid == request.auth.uid || isAdmin()))
+      );
+      allow list: if existing().hiddenByAdmin == false
+        || (isVerifiedUser() && (existing().reviewerUid == request.auth.uid || existing().sellerUid == request.auth.uid || isAdmin()));
+      allow create: if isValidId(reviewId) && isVerifiedUser()
+        && isValidSellerReview(incoming(), reviewId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().reviewerUid == request.auth.uid
+            && incoming().sellerUid != request.auth.uid
+            && incoming().hiddenByAdmin == false
+            && !('sellerReply' in incoming())
+            && !('sellerRepliedAt' in incoming()))
+        );
+      allow update: if isValidId(reviewId) && isVerifiedUser()
+        && isValidSellerReview(incoming(), reviewId)
+        && incoming().id == existing().id
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().reviewerUid == existing().reviewerUid
+        && incoming().rating == existing().rating
+        && incoming().comment == existing().comment
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().sellerUid == request.auth.uid
+            && !('sellerReply' in existing())
+            && 'sellerReply' in incoming()
+            && incoming().hiddenByAdmin == existing().hiddenByAdmin
+            && incoming().diff(existing()).affectedKeys().hasOnly(['sellerReply', 'sellerRepliedAt', 'updatedAt']))
+        );
+      allow delete: if isValidId(reviewId) && isAdmin();
     }
   }
 }
