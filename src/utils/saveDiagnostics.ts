@@ -11,7 +11,12 @@ export interface SaveDiagnosticReport {
 
 export function collectProviderSaveValidationErrors(
   provider: Partial<ProviderProfile>,
-  options: { isSignedIn: boolean; resolvedCategory?: string }
+  options: {
+    isSignedIn: boolean;
+    resolvedCategory?: string;
+    requireSaId?: boolean;
+    saIdValid?: boolean;
+  }
 ): string[] {
   const reasons: string[] = [];
 
@@ -35,6 +40,12 @@ export function collectProviderSaveValidationErrors(
     reasons.push('Owner name cannot exceed 80 characters.');
   }
 
+  if (options.requireSaId && !options.saIdValid) {
+    reasons.push(
+      'A valid 13-digit South African ID number is required to register a new business.'
+    );
+  }
+
   const cat = (options.resolvedCategory ?? provider.category ?? '').trim();
   if (cat.length < 2) {
     reasons.push('Service category is required (at least 2 characters).');
@@ -45,6 +56,17 @@ export function collectProviderSaveValidationErrors(
     reasons.push(
       'Website / page URL is not formatted properly (must look like https://yourbusiness.co.za).'
     );
+  }
+
+  if (Array.isArray(provider.customLinks)) {
+    for (const item of provider.customLinks) {
+      const rawUrl = (item?.url || '').trim();
+      if (rawUrl && !sanitizeExternalWebsiteUrl(rawUrl)) {
+        reasons.push(
+          `Link "${(item?.label || '').trim() || rawUrl}" is not a valid URL (use https://...).`
+        );
+      }
+    }
   }
 
   if ((provider.profilePhoto || '').length > 148000) {
@@ -63,17 +85,18 @@ export function collectProviderSaveValidationErrors(
     (sum, q) => sum + (q.attachment?.dataUrl?.length || 0),
     0
   );
-  const priceDocBytes = (provider.priceListAttachments || []).reduce(
-    (sum, a) => sum + (a.dataUrl?.length || 0),
-    0
-  );
+  // Overflow price list files (> 450 KB or > 15 items) are stored cleanly in the chunked subcollection
+  const inlinePriceDocBytes = (provider.priceListAttachments || [])
+    .slice(0, 15)
+    .reduce((sum, a) => sum + (a.dataUrl?.length || 0), 0);
+  const cappedInlinePriceBytes = Math.min(inlinePriceDocBytes, 450000);
   const photosBytes = (provider.workPhotos || []).reduce(
     (sum, p) => sum + (p.url?.length || 0),
     0
   );
-  if (qualDocBytes + priceDocBytes + photosBytes > 750000) {
+  if (qualDocBytes + cappedInlinePriceBytes + photosBytes > 900000) {
     reasons.push(
-      'Combined uploaded documents and photos are too large for a single database record. Please remove or use smaller files (under ~200 KB per PDF/Word doc).'
+      'Combined uploaded qualification documents and gallery photos are too large for a single database record. Please remove or use smaller files.'
     );
   }
 

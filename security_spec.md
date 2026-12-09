@@ -9,6 +9,9 @@
 6. **Temporal Integrity & Path Guards**: All document IDs are validated with `isValidId()`, all strings enforce `.size()` bounds, all arrays enforce `.size() <= MAX`, and `createdAt`/`updatedAt` strictly enforce `request.time`.
 7. **Participant-Isolated Messaging**: `/conversations/{conversationId}` strictly limits `participantUids` to 2 valid UIDs, allows read/list/create only for verified participants or admins, and restricts `/conversations/{conversationId}/messages/{messageId}` via parent `get()` (`isConversationParticipant`) and `senderUid == request.auth.uid`.
 8. **Listing Legitimacy Flags & Subscription Payments Isolation**: `/listingFlags/{flagId}` allows any verified user to create an `'open'` flag against a `'provider'` or `'product'`, while only the reporter or an admin can read/list flags and only an admin can resolve them. `/payments/{paymentId}` allows creation only by the matching `providerOwnerUid` or an admin, and read/list strictly by the provider owner or an admin.
+9. **Business Deletion Audit & Subcollection Ownership**: `/providers/{providerId}` deletion is restricted to `existing().ownerUid == request.auth.uid` or admins, and requires a logged reason under `/deletedBusinesses/{recordId}`. Overflow price list attachments under `/providers/{providerId}/priceListFiles/{fileId}` allow writes strictly by the matching provider owner or admins, and public reads only when the parent listing is `'approved'` and `'active'`.
+10. **Non-Enumerable Hashed BanLocks**: Suspended accounts create deterministic SHA-256 locks under `/banLocks/{lockId}` containing zero PII (`email`, `phone`, `SA ID`), supporting exact `get()` checks without ever allowing `list()` enumeration. Plaintext 13-digit SA IDs are never stored in Firestore or browser storage; only `idNumberHash` and `idNumberMasked` are persisted on `/providers/{providerId}`.
+11. **Ban Appeal Progression**: Banned users can only create `/banAppeals/{appealId}` with `uid == request.auth.uid`, `status == 'open'`, and no `adminNote`. Only verified admins can resolve appeals (`'reinstated'` or `'rejected'`) and write/lift `/bans/{banId}` or `/banLocks/{lockId}`.
 
 ## 2. The "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
 1. **Shadow Admin Claim**: User writes `{ uid: auth.uid, displayName: "Betsie", area: "Newton", isAdmin: true, ... }` to `/users/{uid}`.
@@ -25,3 +28,7 @@
 12. **Unverified Email Bypass**: Attacker sends a token matching admin email with `email_verified: false`.
 13. **Cross-User Conversation Read / Message Injection**: User C attempts to list `/conversations` without `array-contains` on their UID or write to `/conversations/{convAB}/messages/{msg}` where they are not in `participantUids`.
 14. **Self-Resolved Listing Flag / Cross-User Payment Scrape**: Regular user attempts to update `/listingFlags/{flagId}` status to `'dismissed'` or list `/payments` belonging to another `providerOwnerUid`.
+15. **BanLock Enumeration**: Any user attempts `list()` on `/banLocks`.
+16. **Self-Reinstatement / Unauthorized Ban**: Suspended user updates `/banAppeals/{appealId}` setting `status: "reinstated"` or writes `/bans/{banId}`.
+17. **Non-Owner Price File Injection**: Signed-in User B attempts to write `/providers/provOwner/priceListFiles/{fileId}`.
+

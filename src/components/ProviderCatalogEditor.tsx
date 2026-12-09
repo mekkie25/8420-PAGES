@@ -21,6 +21,7 @@ import {
   ServicePricingMode,
 } from '../types';
 import {
+  ensureTypedPriceListCurrency,
   ensureZarCurrencyText,
   formatServicePriceDisplay,
   getCategoryExperience,
@@ -193,8 +194,8 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
     setAttachError('');
     const nextDocs = [...priceListAttachments];
     for (const file of files) {
-      if (nextDocs.length >= 4) {
-        setAttachError('You can attach up to 4 price list files (PDF or images).');
+      if (nextDocs.length >= 100) {
+        setAttachError('You can attach up to 100 price list files (PDF or images).');
         break;
       }
       try {
@@ -541,10 +542,7 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
                 onChange={(e) => onChangeTypedPriceList(e.target.value)}
                 onBlur={() => {
                   if (typedPriceList.trim()) {
-                    const normalized = typedPriceList
-                      .split('\n')
-                      .map((line) => ensureZarCurrencyText(line))
-                      .join('\n');
+                    const normalized = ensureTypedPriceListCurrency(typedPriceList);
                     if (normalized !== typedPriceList) {
                       onChangeTypedPriceList(normalized);
                     }
@@ -560,7 +558,8 @@ export const ServiceCatalogEditor: React.FC<ServiceCatalogEditorProps> = ({
             <div className="space-y-2.5 pt-2 border-t border-[#F0EEE8]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#181A1B]">
-                  Visual price list files (PDF or Image flyer — max 4)
+                  Visual price list files (PDF or Image flyer — max 100 ·{' '}
+                  {priceListAttachments.length}/100 added)
                 </span>
                 <input
                   ref={priceFileInputRef}
@@ -639,6 +638,11 @@ interface CategorizedPhotosEditorProps {
   samplePresets: Array<{ url: string; label: string }>;
   onUpdatePhotos: (nextPhotos: PortfolioPhoto[]) => void;
   onUploadWorkFile: (file: File, caption: string, photoSubCategory: string) => Promise<void>;
+  onUploadWorkFilesBatch?: (
+    files: File[],
+    caption: string,
+    photoSubCategory: string
+  ) => Promise<void>;
   onCropWorkPhoto?: (photoId: string, currentUrl: string) => void;
 }
 
@@ -649,6 +653,7 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
   samplePresets,
   onUpdatePhotos,
   onUploadWorkFile,
+  onUploadWorkFilesBatch,
   onCropWorkPhoto,
 }) => {
   const experience = useMemo(() => getCategoryExperience(category), [category]);
@@ -710,7 +715,7 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
             <GripVertical size={14} />
             <span>
               Drag and drop any photo card (or use the Left/Right buttons) to set display order.
-              Photo #1 features first on your gallery.
+              Number 1 position features first on your gallery.
             </span>
           </span>
         </div>
@@ -764,7 +769,7 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
               <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#5E6266]">
                 <span className="inline-flex items-center gap-1 text-[#181A1B]">
                   <GripVertical size={13} className="text-[#7A7E82]" />
-                  <span>#{idx + 1} · Drag</span>
+                  <span>Number {idx + 1} position · Drag</span>
                 </span>
                 <div className="flex items-center gap-1">
                   <button
@@ -789,7 +794,11 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
               </div>
 
               <div className="overflow-hidden rounded-lg">
-                <WorkPhotoTile url={wp.url} caption={wp.caption} />
+                <WorkPhotoTile
+                  url={wp.url}
+                  caption={wp.caption}
+                  aspectClass={isRealPhoto ? 'aspect-auto' : 'aspect-[4/3]'}
+                />
               </div>
 
               <div className="space-y-2 pt-1 border-t border-[#ECEAE3]">
@@ -918,12 +927,16 @@ export const CategorizedPhotosEditor: React.FC<CategorizedPhotosEditorProps> = (
               multiple
               onChange={async (e) => {
                 const files = Array.from(e.target.files || []);
+                e.target.value = '';
                 if (files.length === 0) return;
-                for (const file of files) {
-                  await onUploadWorkFile(file, newPhotoCaption, resolvedNewPhotoCat);
+                if (files.length > 1 && onUploadWorkFilesBatch) {
+                  await onUploadWorkFilesBatch(files, newPhotoCaption, resolvedNewPhotoCat);
+                } else {
+                  for (const file of files) {
+                    await onUploadWorkFile(file, newPhotoCaption, resolvedNewPhotoCat);
+                  }
                 }
                 setNewPhotoCaption('');
-                e.target.value = '';
               }}
               className="hidden"
             />

@@ -356,6 +356,7 @@ export function hasSectionPublishedContent(
           provider.phone.trim() ||
             provider.email.trim() ||
             (provider.websiteUrl || '').trim() ||
+            (provider.customLinks?.some((l) => Boolean(l.url.trim())) ?? false) ||
             provider.serviceArea.trim()
         )
       );

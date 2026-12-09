@@ -1,16 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  FlipHorizontal2,
   Maximize2,
   Move,
   RotateCcw,
+  RotateCw,
   Sparkles,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { AvatarShape, CoverAspectPreset, CoverFitMode } from '../types';
-import { AVATAR_SHAPE_OPTIONS, getAvatarShapeStyle } from './PortfolioVisual';
+import {
+  AVATAR_SHAPE_OPTIONS,
+  AvatarShapeCutoutOverlay,
+  AvatarShapePreviewIcon,
+} from './PortfolioVisual';
 
 export type ImageCropMode = 'profile' | 'cover' | 'work';
 
@@ -23,6 +29,7 @@ export interface ImageCropApplyMeta {
 interface ImageCropModalProps {
   imageSrc: string;
   mode: ImageCropMode;
+  businessName?: string;
   initialShape?: AvatarShape;
   initialCoverFitMode?: CoverFitMode;
   initialCoverPreset?: CoverAspectPreset;
@@ -47,7 +54,7 @@ const COVER_PRESET_MAP: Record<
 > = {
   facebook: { label: 'Facebook Cover', badge: '820×312', aspect: 820 / 312 },
   instagram: { label: 'Social / IG Banner', badge: '16:9', aspect: 16 / 9 },
-  directory: { label: 'Wide Directory', badge: '16:5', aspect: 16 / 5 },
+  wide: { label: 'Wide Directory', badge: '16:5', aspect: 16 / 5 },
   free: { label: 'Original Ratio', badge: 'Free', aspect: null },
 };
 
@@ -64,7 +71,7 @@ function getModeConfig(
       previewMaxH: 300,
       outputMaxW: 480,
       outputMaxH: 480,
-      helper: 'Drag to centre your logo or face and choose any frame shape below.',
+      helper: 'Drag to centre, flip or rotate if needed, and choose any frame shape below.',
     };
   }
   if (mode === 'cover') {
@@ -77,7 +84,7 @@ function getModeConfig(
       outputMaxW: 1120,
       outputMaxH: preset.aspect ? Math.round(1120 / preset.aspect) : 640,
       helper:
-        'Pick Facebook, Social 16:9, or Original ratio. Turn on Auto-Borders to fit the whole image without cutting anything off.',
+        'Rotate, flip L↔R, zoom, drag, or turn on Auto-Borders so your entire banner fits cleanly.',
     };
   }
 
@@ -91,19 +98,20 @@ function getModeConfig(
       : null;
 
   return {
-    label: workAspect ? `Work Artwork (${workPreset})` : 'Work Artwork (Any Size / Original)',
+    label: workAspect ? `Image Editor (${workPreset})` : 'Image Editor (Any Size / Original)',
     aspect: workAspect,
     previewMaxW: 480,
     previewMaxH: 340,
     outputMaxW: 960,
     outputMaxH: 960,
-    helper: 'Any image ratio is accepted! Crop freely, keep the original size, or click Auto-Adjust.',
+    helper: 'Rotate, flip left/right, zoom, drag to move, or click Auto-Adjust.',
   };
 }
 
 export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   imageSrc,
   mode,
+  businessName,
   initialShape = 'rounded',
   initialCoverFitMode = 'cover',
   initialCoverPreset = 'facebook',
@@ -118,6 +126,8 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   const [autoAdjusted, setAutoAdjusted] = useState(false);
   const [brightnessBoost, setBrightnessBoost] = useState(1);
   const [contrastBoost, setContrastBoost] = useState(1);
+  const [rotationDeg, setRotationDeg] = useState<0 | 90 | 180 | 270>(0);
+  const [flipX, setFlipX] = useState(false);
 
   const cfg = useMemo(
     () => getModeConfig(mode, coverPreset, workRatio),
@@ -145,6 +155,8 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       });
       setZoom(1);
       setOffset({ x: 0, y: 0 });
+      setRotationDeg(0);
+      setFlipX(false);
     };
     img.onerror = () => {
       if (!alive) return;
@@ -156,13 +168,21 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     };
   }, [imageSrc]);
 
+  const effectiveNatural = useMemo(() => {
+    if (!naturalSize) return null;
+    if (rotationDeg === 90 || rotationDeg === 270) {
+      return { w: naturalSize.h, h: naturalSize.w };
+    }
+    return naturalSize;
+  }, [naturalSize, rotationDeg]);
+
   const effectiveAspect = useMemo(() => {
     if (cfg.aspect !== null) return cfg.aspect;
-    if (naturalSize && naturalSize.w > 0 && naturalSize.h > 0) {
-      return Math.max(0.45, Math.min(3.5, naturalSize.w / naturalSize.h));
+    if (effectiveNatural && effectiveNatural.w > 0 && effectiveNatural.h > 0) {
+      return Math.max(0.45, Math.min(3.5, effectiveNatural.w / effectiveNatural.h));
     }
     return 4 / 3;
-  }, [cfg.aspect, naturalSize]);
+  }, [cfg.aspect, effectiveNatural]);
 
   const boxDimensions = useMemo(() => {
     let w = cfg.previewMaxW;
@@ -175,21 +195,21 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   }, [cfg.previewMaxW, cfg.previewMaxH, effectiveAspect]);
 
   const baseDisplayScale = useMemo(() => {
-    if (!naturalSize) return 1;
-    const scaleX = boxDimensions.w / naturalSize.w;
-    const scaleY = boxDimensions.h / naturalSize.h;
+    if (!effectiveNatural) return 1;
+    const scaleX = boxDimensions.w / effectiveNatural.w;
+    const scaleY = boxDimensions.h / effectiveNatural.h;
     if (mode === 'cover' && coverFitMode === 'contain_border') {
       return Math.min(scaleX, scaleY);
     }
     return Math.max(scaleX, scaleY);
-  }, [naturalSize, boxDimensions, mode, coverFitMode]);
+  }, [effectiveNatural, boxDimensions, mode, coverFitMode]);
 
   const totalScale = baseDisplayScale * zoom;
 
   const clampOffset = (nextX: number, nextY: number, scale = totalScale) => {
-    if (!naturalSize) return { x: 0, y: 0 };
-    const renderedW = naturalSize.w * scale;
-    const renderedH = naturalSize.h * scale;
+    if (!effectiveNatural) return { x: 0, y: 0 };
+    const renderedW = effectiveNatural.w * scale;
+    const renderedH = effectiveNatural.h * scale;
     const maxOffsetX = Math.max(0, (renderedW - boxDimensions.w) / 2);
     const maxOffsetY = Math.max(0, (renderedH - boxDimensions.h) / 2);
     return {
@@ -201,7 +221,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   useEffect(() => {
     setOffset((prev) => clampOffset(prev.x, prev.y, totalScale));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zoom, baseDisplayScale, boxDimensions.w, boxDimensions.h]);
+  }, [zoom, baseDisplayScale, boxDimensions.w, boxDimensions.h, rotationDeg]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -233,13 +253,21 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     dragStartRef.current = null;
   };
 
+  const rotateBy = (delta: -90 | 90) => {
+    setRotationDeg((prev) => {
+      const next = (((prev + delta) % 360) + 360) % 360;
+      return next as 0 | 90 | 180 | 270;
+    });
+    setOffset({ x: 0, y: 0 });
+  };
+
   const handleAutoAdjust = () => {
     setAutoAdjusted(true);
     setBrightnessBoost(1.06);
     setContrastBoost(1.08);
     setOffset({ x: 0, y: 0 });
     if (mode === 'cover') {
-      if (naturalSize && naturalSize.w / Math.max(1, naturalSize.h) < 1.9) {
+      if (effectiveNatural && effectiveNatural.w / Math.max(1, effectiveNatural.h) < 1.9) {
         // Vertical/square photo uploaded for a horizontal banner: auto-enable borders so nothing is clipped!
         setCoverFitMode('contain_border');
       }
@@ -258,13 +286,15 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     setAutoAdjusted(false);
     setBrightnessBoost(1);
     setContrastBoost(1);
+    setRotationDeg(0);
+    setFlipX(false);
     if (mode === 'cover') {
       setCoverFitMode('cover');
     }
   };
 
   const handleApply = async () => {
-    if (!naturalSize) {
+    if (!naturalSize || !effectiveNatural) {
       onApply(imageSrc, {
         avatarShape: mode === 'profile' ? avatarShape : undefined,
         coverFitMode: mode === 'cover' ? coverFitMode : undefined,
@@ -283,6 +313,35 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         el.src = imageSrc;
       });
 
+      // Step 1: Render rotated + flipped + tone-adjusted image into normalized intermediate canvas
+      const effW = effectiveNatural.w;
+      const effH = effectiveNatural.h;
+      const transCanvas = document.createElement('canvas');
+      transCanvas.width = effW;
+      transCanvas.height = effH;
+      const tCtx = transCanvas.getContext('2d');
+      if (!tCtx) {
+        onApply(imageSrc, {
+          avatarShape: mode === 'profile' ? avatarShape : undefined,
+          coverFitMode: mode === 'cover' ? coverFitMode : undefined,
+          coverAspectPreset: mode === 'cover' ? coverPreset : undefined,
+        });
+        return;
+      }
+
+      tCtx.save();
+      tCtx.translate(effW / 2, effH / 2);
+      if (flipX) {
+        tCtx.scale(-1, 1);
+      }
+      if (rotationDeg !== 0) {
+        tCtx.rotate((rotationDeg * Math.PI) / 180);
+      }
+      tCtx.filter = `brightness(${brightnessBoost}) contrast(${contrastBoost})`;
+      tCtx.drawImage(img, -naturalSize.w / 2, -naturalSize.h / 2, naturalSize.w, naturalSize.h);
+      tCtx.restore();
+
+      // Step 2: Crop or fit into final output canvas
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d');
       if (!ctx) {
@@ -294,7 +353,6 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         return;
       }
 
-      // Compute final canvas size
       let outW = cfg.outputMaxW;
       let outH = Math.round(outW / effectiveAspect);
       if (outH > cfg.outputMaxH && cfg.aspect === null) {
@@ -302,15 +360,13 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         outW = Math.round(outH * effectiveAspect);
       }
 
-      // If cover auto-border mode or free work mode with zoom === 1 and no crop distortion needed:
       if (mode === 'cover' && coverFitMode === 'contain_border') {
-        const ratio = naturalSize.w / naturalSize.h;
-        outW = Math.min(1120, Math.max(720, naturalSize.w));
+        const ratio = effW / effH;
+        outW = Math.min(1120, Math.max(720, effW));
         outH = Math.round(outW / ratio);
         canvas.width = outW;
         canvas.height = outH;
-        ctx.filter = `brightness(${brightnessBoost}) contrast(${contrastBoost})`;
-        ctx.drawImage(img, 0, 0, outW, outH);
+        ctx.drawImage(transCanvas, 0, 0, outW, outH);
       } else {
         canvas.width = Math.max(120, outW);
         canvas.height = Math.max(120, outH);
@@ -318,19 +374,18 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        const renderedW = naturalSize.w * totalScale;
-        const renderedH = naturalSize.h * totalScale;
-        const leftInBox = boxDimensions.w / 2 - renderedW / 2 + offset.x;
-        const topInBox = boxDimensions.h / 2 - renderedH / 2 + offset.y;
+        const renderedEffW = effW * totalScale;
+        const renderedEffH = effH * totalScale;
+        const leftInBox = boxDimensions.w / 2 - renderedEffW / 2 + offset.x;
+        const topInBox = boxDimensions.h / 2 - renderedEffH / 2 + offset.y;
 
         const srcX = Math.max(0, (0 - leftInBox) / totalScale);
         const srcY = Math.max(0, (0 - topInBox) / totalScale);
-        const srcW = Math.min(naturalSize.w - srcX, boxDimensions.w / totalScale);
-        const srcH = Math.min(naturalSize.h - srcY, boxDimensions.h / totalScale);
+        const srcW = Math.min(effW - srcX, boxDimensions.w / totalScale);
+        const srcH = Math.min(effH - srcY, boxDimensions.h / totalScale);
 
-        ctx.filter = `brightness(${brightnessBoost}) contrast(${contrastBoost})`;
         ctx.drawImage(
-          img,
+          transCanvas,
           srcX,
           srcY,
           Math.max(1, srcW),
@@ -367,8 +422,6 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
 
   const renderedWidth = naturalSize ? naturalSize.w * totalScale : boxDimensions.w;
   const renderedHeight = naturalSize ? naturalSize.h * totalScale : boxDimensions.h;
-  const frameShapeStyle =
-    mode === 'profile' ? getAvatarShapeStyle(avatarShape) : undefined;
 
   return (
     <div
@@ -384,7 +437,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               id="crop-modal-title"
               className="font-display text-lg sm:text-xl font-bold text-[#181A1B]"
             >
-              {title || cfg.label}
+              {title || (businessName ? `${businessName} · ${cfg.label}` : cfg.label)}
             </h3>
             <p className="text-xs sm:text-sm text-[#5E6266] mt-0.5">{cfg.helper}</p>
           </div>
@@ -501,7 +554,10 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                 alt=""
                 aria-hidden="true"
                 draggable={false}
-                className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-55 pointer-events-none"
+                style={{
+                  transform: `scaleX(${flipX ? -1 : 1}) rotate(${rotationDeg}deg) scale(1.12)`,
+                }}
+                className="absolute inset-0 w-full h-full object-cover blur-xl opacity-55 pointer-events-none"
               />
             )}
 
@@ -517,21 +573,14 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                 position: 'absolute',
                 left: '50%',
                 top: '50%',
-                transform: `translate(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px))`,
+                transform: `translate(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px)) scaleX(${flipX ? -1 : 1}) rotate(${rotationDeg}deg)`,
                 filter: `brightness(${brightnessBoost}) contrast(${contrastBoost})`,
               }}
               className="pointer-events-none select-none"
             />
 
-            {/* Profile Shape Preview Overlay */}
-            {mode === 'profile' && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <div
-                  className="w-[88%] h-[88%] border-2 border-white/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.42)]"
-                  style={frameShapeStyle}
-                />
-              </div>
-            )}
+            {/* Vector Profile Shape Preview Overlay */}
+            {mode === 'profile' && <AvatarShapeCutoutOverlay shape={avatarShape} />}
 
             {/* Subtle rule-of-thirds grid */}
             {mode !== 'profile' && !(mode === 'cover' && coverFitMode === 'contain_border') && (
@@ -575,13 +624,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                           : 'bg-white text-[#181A1B] border-[#D4D0C5] hover:border-[#181A1B]'
                       }`}
                     >
-                      <span
-                        aria-hidden="true"
-                        className={`w-3.5 h-3.5 inline-block ${
-                          active ? 'bg-white' : 'bg-[#1B5E3F]'
-                        }`}
-                        style={getAvatarShapeStyle(opt.id)}
-                      />
+                      <AvatarShapePreviewIcon shape={opt.id} active={active} />
                       <span>{opt.label}</span>
                     </button>
                   );
@@ -590,38 +633,38 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             </div>
           )}
 
-          {/* Zoom & Auto-Adjust Controls */}
-          <div className="w-full max-w-md flex flex-wrap items-center gap-3 pt-1">
-            {!(mode === 'cover' && coverFitMode === 'contain_border') && (
-              <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.max(1, Number((z - 0.15).toFixed(2))))}
-                  aria-label="Zoom out"
-                  className="p-2 rounded-lg border border-[#D4D0C5] bg-white text-[#181A1B] cursor-pointer"
-                >
-                  <ZoomOut size={16} />
-                </button>
-                <input
-                  type="range"
-                  min={1}
-                  max={2.6}
-                  step={0.05}
-                  value={zoom}
-                  onChange={(e) => setZoom(Number(e.target.value))}
-                  aria-label="Zoom level"
-                  className="flex-1 accent-[#1B5E3F] cursor-pointer"
-                />
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.min(2.6, Number((z + 0.15).toFixed(2))))}
-                  aria-label="Zoom in"
-                  className="p-2 rounded-lg border border-[#D4D0C5] bg-white text-[#181A1B] cursor-pointer"
-                >
-                  <ZoomIn size={16} />
-                </button>
-              </div>
-            )}
+          {/* Flip, Rotate, Auto-Adjust & Reset Controls (Available for ALL Image Types) */}
+          <div className="w-full max-w-lg flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setFlipX((prev) => !prev)}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer ${
+                flipX
+                  ? 'bg-[#181A1B] text-white border-[#181A1B]'
+                  : 'bg-white text-[#181A1B] border-[#D4D0C5] hover:border-[#1B5E3F]'
+              }`}
+            >
+              <FlipHorizontal2 size={14} />
+              <span>Flip L↔R</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => rotateBy(-90)}
+              className="min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold text-[#181A1B] inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw size={13} />
+              <span>Rotate -90°</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => rotateBy(90)}
+              className="min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold text-[#181A1B] inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCw size={13} />
+              <span>Rotate +90°</span>
+            </button>
 
             <button
               type="button"
@@ -645,6 +688,38 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               <span>Reset</span>
             </button>
           </div>
+
+          {/* Zoom Controls */}
+          {!(mode === 'cover' && coverFitMode === 'contain_border') && (
+            <div className="w-full max-w-md flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(1, Number((z - 0.15).toFixed(2))))}
+                aria-label="Zoom out"
+                className="p-2 rounded-lg border border-[#D4D0C5] bg-white text-[#181A1B] cursor-pointer"
+              >
+                <ZoomOut size={16} />
+              </button>
+              <input
+                type="range"
+                min={1}
+                max={2.6}
+                step={0.05}
+                value={zoom}
+                onChange={(e) => setZoom(Number(e.target.value))}
+                aria-label="Zoom level"
+                className="flex-1 accent-[#1B5E3F] cursor-pointer"
+              />
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2.6, Number((z + 0.15).toFixed(2))))}
+                aria-label="Zoom in"
+                className="p-2 rounded-lg border border-[#D4D0C5] bg-white text-[#181A1B] cursor-pointer"
+              >
+                <ZoomIn size={16} />
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-3 pt-1">

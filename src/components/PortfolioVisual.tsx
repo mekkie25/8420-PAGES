@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   BookOpen,
   Briefcase,
@@ -42,6 +42,56 @@ export const AVATAR_SHAPE_OPTIONS: Array<{ id: AvatarShape; label: string }> = [
   { id: 'shield', label: 'Shield' },
 ];
 
+export function renderAvatarShapeVectorElement(
+  shape: AvatarShape = 'rounded',
+  props: React.SVGProps<SVGElement> = {}
+): React.ReactNode {
+  switch (shape) {
+    case 'square':
+      return <rect x={3} y={3} width={94} height={94} rx={5} {...(props as React.SVGProps<SVGRectElement>)} />;
+    case 'circle':
+      return <circle cx={50} cy={50} r={47} {...(props as React.SVGProps<SVGCircleElement>)} />;
+    case 'pentagon':
+      return (
+        <polygon
+          points="50,3.5 96.5,37.5 78.5,95 21.5,95 3.5,37.5"
+          {...(props as React.SVGProps<SVGPolygonElement>)}
+        />
+      );
+    case 'hexagon':
+      return (
+        <polygon
+          points="27,5.5 73,5.5 96.5,50 73,94.5 27,94.5 3.5,50"
+          {...(props as React.SVGProps<SVGPolygonElement>)}
+        />
+      );
+    case 'octagon':
+      return (
+        <polygon
+          points="30.5,3.5 69.5,3.5 96.5,30.5 96.5,69.5 69.5,96.5 30.5,96.5 3.5,69.5 3.5,30.5"
+          {...(props as React.SVGProps<SVGPolygonElement>)}
+        />
+      );
+    case 'star':
+      return (
+        <polygon
+          points="50,4 61.5,35.5 96,36 68,57 78,94 50,72 22,94 32,57 4,36 38.5,35.5"
+          {...(props as React.SVGProps<SVGPolygonElement>)}
+        />
+      );
+    case 'shield':
+      return (
+        <path
+          d="M50 3.5 L93.5 17.5 C93.5 55.5 79.5 78.5 50 96.5 C20.5 78.5 6.5 55.5 6.5 17.5 Z"
+          {...(props as React.SVGProps<SVGPathElement>)}
+        />
+      );
+    case 'rounded':
+    default:
+      return <rect x={3} y={3} width={94} height={94} rx={22} {...(props as React.SVGProps<SVGRectElement>)} />;
+  }
+}
+
 export function getAvatarShapeStyle(shape: AvatarShape = 'rounded'): {
   className: string;
   style?: React.CSSProperties;
@@ -54,19 +104,19 @@ export function getAvatarShapeStyle(shape: AvatarShape = 'rounded'): {
     case 'pentagon':
       return {
         className: 'rounded-none',
-        style: { clipPath: 'polygon(50% 0%, 100% 38%, 82% 100%, 18% 100%, 0% 38%)' },
+        style: { clipPath: 'polygon(50% 3.5%, 96.5% 37.5%, 78.5% 95%, 21.5% 95%, 3.5% 37.5%)' },
       };
     case 'hexagon':
       return {
         className: 'rounded-none',
-        style: { clipPath: 'polygon(25% 4%, 75% 4%, 100% 50%, 75% 96%, 25% 96%, 0% 50%)' },
+        style: { clipPath: 'polygon(27% 5.5%, 73% 5.5%, 96.5% 50%, 73% 94.5%, 27% 94.5%, 3.5% 50%)' },
       };
     case 'octagon':
       return {
         className: 'rounded-none',
         style: {
           clipPath:
-            'polygon(30% 0%, 70% 0%, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0% 70%, 0% 30%)',
+            'polygon(30.5% 3.5%, 69.5% 3.5%, 96.5% 30.5%, 96.5% 69.5%, 69.5% 96.5%, 30.5% 96.5%, 3.5% 69.5%, 3.5% 30.5%)',
         },
       };
     case 'star':
@@ -74,14 +124,14 @@ export function getAvatarShapeStyle(shape: AvatarShape = 'rounded'): {
         className: 'rounded-none',
         style: {
           clipPath:
-            'polygon(50% 0%, 62% 35%, 98% 35%, 69% 57%, 80% 93%, 50% 72%, 20% 93%, 31% 57%, 2% 35%, 38% 35%)',
+            'polygon(50% 4%, 61.5% 35.5%, 96% 36%, 68% 57%, 78% 94%, 50% 72%, 22% 94%, 32% 57%, 4% 36%, 38.5% 35.5%)',
         },
       };
     case 'shield':
       return {
         className: 'rounded-none',
         style: {
-          clipPath: 'polygon(50% 0%, 96% 16%, 88% 72%, 50% 100%, 12% 72%, 4% 16%)',
+          clipPath: 'polygon(50% 3.5%, 93.5% 17.5%, 86% 68%, 50% 96.5%, 14% 68%, 6.5% 17.5%)',
         },
       };
     case 'rounded':
@@ -89,6 +139,62 @@ export function getAvatarShapeStyle(shape: AvatarShape = 'rounded'): {
       return { className: 'rounded-xl' };
   }
 }
+
+export const AvatarShapePreviewIcon: React.FC<{
+  shape: AvatarShape;
+  active?: boolean;
+}> = ({ shape, active = false }) => (
+  <svg
+    viewBox="0 0 100 100"
+    className="w-4 h-4 shrink-0"
+    aria-hidden="true"
+  >
+    {renderAvatarShapeVectorElement(shape, {
+      fill: active ? '#FFFFFF' : '#1B5E3F',
+      stroke: active ? '#1B5E3F' : '#181A1B',
+      strokeWidth: 6,
+      strokeLinejoin: 'round',
+    })}
+  </svg>
+);
+
+export const AvatarShapeCutoutOverlay: React.FC<{ shape: AvatarShape }> = ({ shape }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const maskId = `avatar-mask-${uid}`;
+
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      className="pointer-events-none absolute inset-0 w-full h-full"
+      aria-hidden="true"
+    >
+      <defs>
+        <mask id={maskId}>
+          <rect x={0} y={0} width={100} height={100} fill="white" />
+          <g transform="translate(6, 6) scale(0.88)">
+            {renderAvatarShapeVectorElement(shape, { fill: 'black' })}
+          </g>
+        </mask>
+      </defs>
+      <rect
+        x={0}
+        y={0}
+        width={100}
+        height={100}
+        fill="rgba(0,0,0,0.45)"
+        mask={`url(#${maskId})`}
+      />
+      <g transform="translate(6, 6) scale(0.88)">
+        {renderAvatarShapeVectorElement(shape, {
+          fill: 'none',
+          stroke: 'rgba(255,255,255,0.95)',
+          strokeWidth: 2.8,
+          strokeLinejoin: 'round',
+        })}
+      </g>
+    </svg>
+  );
+};
 
 interface AvatarProps {
   src: string;
@@ -104,17 +210,33 @@ export const ProviderAvatar: React.FC<AvatarProps> = ({
   shape = 'rounded',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
-  const shapeInfo = getAvatarShapeStyle(shape);
+  const clipUid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const clipPathId = `avatar-clip-${clipUid}`;
 
   if (src.startsWith('avatar:')) {
     const [, initials = '84', bg = '#1B5E3F'] = src.split(':');
     return (
-      <div
-        className={`${sizeClass} ${shapeInfo.className} flex items-center justify-center text-white font-display font-semibold tracking-tight shrink-0 select-none`}
-        style={{ backgroundColor: bg, ...shapeInfo.style }}
-        aria-label={name}
-      >
-        <span className="text-sm md:text-lg">{initials.slice(0, 2).toUpperCase()}</span>
+      <div className={`${sizeClass} shrink-0 select-none relative`} aria-label={name}>
+        <svg viewBox="0 0 100 100" className="w-full h-full block">
+          {renderAvatarShapeVectorElement(shape, {
+            fill: bg,
+            stroke: 'rgba(24,26,27,0.28)',
+            strokeWidth: 3.5,
+            strokeLinejoin: 'round',
+          })}
+          <text
+            x="50"
+            y="54"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#FFFFFF"
+            fontSize="34"
+            fontWeight="700"
+            fontFamily="inherit"
+          >
+            {initials.slice(0, 2).toUpperCase()}
+          </text>
+        </svg>
       </div>
     );
   }
@@ -128,25 +250,59 @@ export const ProviderAvatar: React.FC<AvatarProps> = ({
       .join('')
       .toUpperCase();
     return (
-      <div
-        className={`${sizeClass} ${shapeInfo.className} bg-[#1B5E3F] text-white flex items-center justify-center font-display font-semibold shrink-0 select-none`}
-        style={shapeInfo.style}
-        aria-label={name}
-      >
-        <span className="text-sm md:text-lg">{initials || '84'}</span>
+      <div className={`${sizeClass} shrink-0 select-none relative`} aria-label={name}>
+        <svg viewBox="0 0 100 100" className="w-full h-full block">
+          {renderAvatarShapeVectorElement(shape, {
+            fill: '#1B5E3F',
+            stroke: 'rgba(24,26,27,0.28)',
+            strokeWidth: 3.5,
+            strokeLinejoin: 'round',
+          })}
+          <text
+            x="50"
+            y="54"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#FFFFFF"
+            fontSize="34"
+            fontWeight="700"
+            fontFamily="inherit"
+          >
+            {initials || '84'}
+          </text>
+        </svg>
       </div>
     );
   }
 
   return (
-    <img
-      src={src}
-      alt={name}
-      referrerPolicy="no-referrer"
-      onError={() => setImgFailed(true)}
-      className={`${sizeClass} ${shapeInfo.className} object-cover bg-[#EFECE6] shrink-0 border border-black/8`}
-      style={shapeInfo.style}
-    />
+    <div className={`${sizeClass} shrink-0 relative`} title={name}>
+      <svg viewBox="0 0 100 100" className="w-full h-full block" role="img" aria-label={name}>
+        <defs>
+          <clipPath id={clipPathId}>
+            {renderAvatarShapeVectorElement(shape, {})}
+          </clipPath>
+        </defs>
+        <g clipPath={`url(#${clipPathId})`}>
+          <rect x={0} y={0} width={100} height={100} fill="#EFECE6" />
+          <image
+            href={src}
+            x={0}
+            y={0}
+            width={100}
+            height={100}
+            preserveAspectRatio="xMidYMid slice"
+            onError={() => setImgFailed(true)}
+          />
+        </g>
+        {renderAvatarShapeVectorElement(shape, {
+          fill: 'none',
+          stroke: 'rgba(24,26,27,0.34)',
+          strokeWidth: 3.5,
+          strokeLinejoin: 'round',
+        })}
+      </svg>
+    </div>
   );
 };
 
@@ -439,7 +595,7 @@ export const WorkPhotoTile: React.FC<WorkPhotoProps> = ({
   if (fitMode === 'contain_border') {
     return (
       <div
-        className={`${aspectClass} w-full rounded-xl overflow-hidden border border-black/8 bg-[#181A1B] relative flex items-center justify-center`}
+        className={`${aspectClass === 'aspect-auto' ? 'min-h-[160px] max-h-[340px]' : aspectClass} w-full rounded-xl overflow-hidden border border-black/8 bg-[#181A1B] relative flex items-center justify-center`}
       >
         <img
           src={url}
@@ -468,7 +624,11 @@ export const WorkPhotoTile: React.FC<WorkPhotoProps> = ({
         alt={caption}
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
-        className="w-full h-full object-cover"
+        className={
+          aspectClass === 'aspect-auto'
+            ? 'w-full h-auto max-h-[340px] object-contain mx-auto'
+            : 'w-full h-full object-cover'
+        }
       />
     </div>
   );

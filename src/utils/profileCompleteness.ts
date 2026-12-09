@@ -1,10 +1,23 @@
 import { ProviderProfile, Review } from '../types';
 
+export type ProfileCheckKey =
+  | 'businessName'
+  | 'ownerName'
+  | 'category'
+  | 'phone'
+  | 'email'
+  | 'description'
+  | 'serviceArea'
+  | 'workingHours'
+  | 'experienceAndQualifications'
+  | 'services'
+  | 'profilePhoto';
+
 export interface CompletenessCheckItem {
-  key: string;
+  key: ProfileCheckKey;
   label: string;
   done: boolean;
-  stepHint?: 1 | 2 | 3 | 4;
+  stepHint?: 1 | 2 | 3 | 4 | 5;
   fieldId?: string;
 }
 

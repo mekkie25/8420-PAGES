@@ -22,15 +22,23 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  BanAppeal,
+  BanRecord,
   IntegrationStatus,
   PortfolioPhoto,
   ProviderProfile,
   QualificationItem,
   SubscriptionBillingPlan,
   SubscriptionBillingPlanType,
+  TermsConsentRecord,
 } from '../types';
-import { evaluateProfileCompleteness } from '../utils/profileCompleteness';
+import { sha256Hex, validateSouthAfricanId } from '../utils/saIdValidator';
+import {
+  evaluateProfileCompleteness,
+  ProfileCheckKey,
+} from '../utils/profileCompleteness';
 import { checkProhibitedContent } from '../utils/contentModeration';
+import { compressImageDataUrl, readFileAsDataUrl } from '../utils/attachmentHelpers';
 import {
   applyQualificationsToSections,
   formatQualificationSummary,
@@ -46,12 +54,15 @@ import {
   diagnoseCloudSaveError,
   SaveDiagnosticReport,
 } from '../utils/saveDiagnostics';
-import { ProviderAvatar } from './PortfolioVisual';
+import { AVATAR_SHAPE_OPTIONS, ProviderAvatar } from './PortfolioVisual';
 import { CategorizedPhotosEditor, ServiceCatalogEditor } from './ProviderCatalogEditor';
 import { WorkingHoursEditor } from './WorkingHoursEditor';
 import { QualificationsEditor } from './QualificationsEditor';
-import { ImageCropModal, ImageCropMode } from './ImageCropModal';
+import { CustomLinksEditor, resolveEditableLinks } from './CustomLinksEditor';
+import { BanNoticeCard } from './BanNoticeCard';
+import { ImageCropApplyMeta, ImageCropModal, ImageCropMode } from './ImageCropModal';
 import { PaymentTermsModal } from './PaymentTermsModal';
+import { WaveLoader } from './WaveLoader';
 
 interface ProviderOnboardingWizardProps {
   categories: string[];
@@ -61,13 +72,27 @@ interface ProviderOnboardingWizardProps {
   userEmail: string;
   userName: string;
   integrationStatus: IntegrationStatus;
+  activeBan?: BanRecord | null;
+  banAppeals?: BanAppeal[];
+  onSubmitBanAppeal?: (payload: {
+    ban: BanRecord;
+    message: string;
+    phone?: string;
+  }) => Promise<void>;
+  onCheckBanForSignup?: (opts: {
+    phone?: string;
+    email?: string;
+    idNumber?: string;
+  }) => Promise<BanRecord | null>;
   onSignIn: () => Promise<void>;
   onCancel: () => void;
+  onBackToHome?: () => void;
   onCompleteSignup: (providerData: Partial<ProviderProfile>) => Promise<ProviderProfile>;
   onActivateCheckout: (
     provider: ProviderProfile,
     gateway: 'payfast' | 'yoco' | 'auto',
-    billingPlan?: SubscriptionBillingPlan
+    billingPlan?: SubscriptionBillingPlan,
+    termsConsent?: TermsConsentRecord
   ) => Promise<void>;
 }
 
@@ -85,8 +110,10 @@ const DEMO_WORK_OPTIONS = [
   { url: 'svg:beauty-hair', label: 'Beauty / hair sample' },
 ];
 
+type WizardStep = 1 | 2 | 3 | 4 | 5;
+
 interface DraftSnapshot {
-  step: 1 | 2 | 3 | 4;
+  step: WizardStep;
   form: ProviderProfile;
   customCategory: string;
   billingPlanType: SubscriptionBillingPlanType;
@@ -96,15 +123,6 @@ interface DraftSnapshot {
 }
 
 const DRAFT_STORAGE_PREFIX = '8420_onboarding_draft_v2_';
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
-    reader.readAsDataURL(file);
-  });
-}
 
 function getDefaultInitialAvatar(businessName: string, ownerName: string): string {
   const letters = (businessName || ownerName || '84')
@@ -141,8 +159,13 @@ function createInitialForm(userName: string, userEmail: string, defaultCategory:
     phoneVerified: false,
     email: userEmail || '',
     profilePhoto: getDefaultInitialAvatar('', userName),
+    avatarShape: 'rounded',
     coverPhoto: '',
+    coverFitMode: 'cover',
+    coverAspectPreset: 'facebook',
     workPhotos: [],
+    typedPriceList: '',
+    priceListAttachments: [],
     yearsExperience: 3,
     qualifications: '',
     qualificationsList: [],
@@ -170,15 +193,20 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   userEmail,
   userName,
   integrationStatus,
+  activeBan = null,
+  banAppeals = [],
+  onSubmitBanAppeal,
+  onCheckBanForSignup,
   onSignIn,
   onCancel,
+  onBackToHome,
   onCompleteSignup,
   onActivateCheckout,
 }) => {
   const draftKey = `${DRAFT_STORAGE_PREFIX}${userUid || 'guest'}`;
   const guestDraftKey = `${DRAFT_STORAGE_PREFIX}guest`;
 
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<WizardStep>(1);
   const [smsSent, setSmsSent] = useState(false);
   const [smsDemoCode, setSmsDemoCode] = useState('');
   const [smsNotice, setSmsNotice] = useState('');
@@ -191,11 +219,19 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   const [createdProvider, setCreatedProvider] = useState<ProviderProfile | null>(null);
   const [copiedDetails, setCopiedDetails] = useState(false);
 
+  // Ephemeral plaintext SA ID (kept strictly in component memory, never saved to localStorage/Firestore)
+  const [saIdInput, setSaIdInput] = useState('');
+  const [signupBanBlock, setSignupBanBlock] = useState<BanRecord | null>(null);
+  const [checkingBan, setCheckingBan] = useState(false);
+
   const [form, setForm] = useState<ProviderProfile>(() =>
     createInitialForm(userName, userEmail, categories[0] || 'Plumbing')
   );
   const [customCategory, setCustomCategory] = useState('');
   const [stepError, setStepError] = useState('');
+  const [stepWarningAckStep, setStepWarningAckStep] = useState<WizardStep | null>(null);
+  const [highlightedMissingKeys, setHighlightedMissingKeys] = useState<ProfileCheckKey[]>([]);
+  const [shakeTrigger, setShakeTrigger] = useState(0);
 
   // Auto-save draft state
   const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => {
@@ -214,7 +250,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     useState<SubscriptionBillingPlanType>('monthly_recurring');
   const [billingMonths, setBillingMonths] = useState<number>(10);
   const [billingDayOfMonth, setBillingDayOfMonth] = useState<number>(() =>
-    Math.min(28, Math.max(1, new Date().getDate()))
+    Math.min(31, Math.max(1, new Date().getDate()))
   );
   const [showTermsModal, setShowTermsModal] = useState(false);
 
@@ -243,8 +279,8 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
             ownerName: parsed.form?.ownerName || userName || prev.ownerName,
             email: parsed.form?.email || userEmail || prev.email,
           }));
-          if (parsed.step && [1, 2, 3, 4].includes(parsed.step)) {
-            setStep(parsed.step);
+          if (parsed.step && [1, 2, 3, 4, 5].includes(parsed.step)) {
+            setStep(parsed.step as WizardStep);
           }
           if (typeof parsed.customCategory === 'string') {
             setCustomCategory(parsed.customCategory);
@@ -256,7 +292,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
             setBillingMonths(Math.max(2, Math.min(24, parsed.billingMonths)));
           }
           if (typeof parsed.billingDayOfMonth === 'number') {
-            setBillingDayOfMonth(Math.max(1, Math.min(28, parsed.billingDayOfMonth)));
+            setBillingDayOfMonth(Math.max(1, Math.min(31, parsed.billingDayOfMonth)));
           }
           if (parsed.updatedAt) {
             setLastDraftSavedAt(parsed.updatedAt);
@@ -278,6 +314,33 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
       email: prev.email || userEmail || '',
     }));
   }, [userName, userEmail]);
+
+  const saIdEval = useMemo(() => validateSouthAfricanId(saIdInput), [saIdInput]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const raw = saIdInput.trim();
+    if (!raw) return;
+    if (!saIdEval.valid) {
+      setForm((prev) =>
+        prev.idNumberHash || prev.idNumberMasked
+          ? { ...prev, idNumberHash: undefined, idNumberMasked: undefined }
+          : prev
+      );
+      return;
+    }
+    sha256Hex(saIdEval.digits).then((hash) => {
+      if (cancelled) return;
+      setForm((prev) => ({
+        ...prev,
+        idNumberHash: hash,
+        idNumberMasked: saIdEval.masked,
+      }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [saIdInput, saIdEval]);
 
   // Persist auto-save toggle preference
   useEffect(() => {
@@ -354,6 +417,8 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
 
   const handleResetAllFields = () => {
     clearSavedDraft();
+    setSaIdInput('');
+    setSignupBanBlock(null);
     setForm(createInitialForm(userName, userEmail, categories[0] || 'Plumbing'));
     setCustomCategory('');
     setStep(1);
@@ -367,6 +432,33 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
       ? customCategory.trim().slice(0, 60)
       : form.category;
 
+  const isFieldMissingHighlighted = (key: ProfileCheckKey): boolean => {
+    if (!highlightedMissingKeys.includes(key)) return false;
+    if (key === 'ownerName') return form.ownerName.trim().length < 1;
+    const item = completeness.items.find((i) => i.key === key);
+    return item ? !item.done : false;
+  };
+
+  const missingFieldClass = (key: ProfileCheckKey) =>
+    isFieldMissingHighlighted(key)
+      ? `border-[#DC2626] bg-[#FEF2F2]/65 ring-2 ring-[#FECACA] ${
+          shakeTrigger > 0 ? 'animate-shake-field' : ''
+        }`
+      : 'border-[#D4D0C5]';
+
+  const jumpToMissingField = (key: ProfileCheckKey, targetStep: WizardStep) => {
+    setHighlightedMissingKeys((prev) => Array.from(new Set([...prev, key])));
+    setShakeTrigger((t) => t + 1);
+    setStepError('');
+    setStep(targetStep);
+    window.setTimeout(() => {
+      const el = document.getElementById(`field-${key}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+  };
+
   const selectedMonthsCount =
     billingPlanType === 'multi_month' ? Math.max(2, Math.min(24, billingMonths)) : 1;
   const computedTotalZar = monthlyPriceZar * selectedMonthsCount;
@@ -376,8 +468,8 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
       planType: billingPlanType,
       months: selectedMonthsCount,
       ...(billingPlanType === 'monthly_recurring' ? { billingDayOfMonth } : {}),
-      amountZar: computedTotalZar,
-      termsAcceptedAt: new Date().toISOString(),
+      totalAmountZar: computedTotalZar,
+      acceptedTermsAt: new Date().toISOString(),
     }),
     [billingPlanType, selectedMonthsCount, billingDayOfMonth, computedTotalZar]
   );
@@ -470,12 +562,59 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     }
   };
 
-  const handleApplyCroppedImage = (croppedDataUrl: string) => {
+  const handleWorkFilesBatchUpload = async (
+    files: File[],
+    caption: string,
+    photoSubCategory: string
+  ) => {
+    setDiagnosticReport(null);
+    setStepError('');
+    const newPhotos: PortfolioPhoto[] = [];
+    for (let idx = 0; idx < files.length; idx += 1) {
+      const file = files[idx];
+      try {
+        const rawUrl = await readFileAsDataUrl(file);
+        const compressedUrl = await compressImageDataUrl(rawUrl, 960, 0.8);
+        const baseName = file.name.replace(/\.[^.]+$/, '');
+        newPhotos.push({
+          id: `wp-${Date.now()}-${idx}`,
+          url: compressedUrl,
+          caption: caption.trim()
+            ? files.length > 1
+              ? `${caption.trim()} (${idx + 1})`
+              : caption.trim()
+            : baseName || `${photoSubCategory || 'Completed'} work`,
+          subCategory: photoSubCategory,
+        });
+      } catch (err) {
+        setStepError(
+          err instanceof Error ? err.message : `Could not process image ${file.name}.`
+        );
+      }
+    }
+    if (newPhotos.length > 0) {
+      setForm((prev) => ({
+        ...prev,
+        workPhotos: [...prev.workPhotos, ...newPhotos],
+      }));
+    }
+  };
+
+  const handleApplyCroppedImage = (croppedDataUrl: string, meta?: ImageCropApplyMeta) => {
     if (!cropSession) return;
     if (cropSession.mode === 'profile') {
-      setForm((prev) => ({ ...prev, profilePhoto: croppedDataUrl }));
+      setForm((prev) => ({
+        ...prev,
+        profilePhoto: croppedDataUrl,
+        ...(meta?.avatarShape ? { avatarShape: meta.avatarShape } : {}),
+      }));
     } else if (cropSession.mode === 'cover') {
-      setForm((prev) => ({ ...prev, coverPhoto: croppedDataUrl }));
+      setForm((prev) => ({
+        ...prev,
+        coverPhoto: croppedDataUrl,
+        ...(meta?.coverFitMode ? { coverFitMode: meta.coverFitMode } : {}),
+        ...(meta?.coverAspectPreset ? { coverAspectPreset: meta.coverAspectPreset } : {}),
+      }));
     } else if (cropSession.mode === 'work') {
       if (cropSession.photoId) {
         setForm((prev) => ({
@@ -511,10 +650,14 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     });
   };
 
+  const hasValidSaId = Boolean(form.idNumberHash && form.idNumberMasked) || saIdEval.valid;
+
   const validateBeforeSaveOrPay = (): boolean => {
     const validationReasons = collectProviderSaveValidationErrors(form, {
       isSignedIn,
       resolvedCategory,
+      requireSaId: true,
+      saIdValid: hasValidSaId,
     });
     if (validationReasons.length > 0) {
       setDiagnosticReport({
@@ -531,7 +674,8 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   const handleFinishAndPay = async (
     payNow: boolean,
     gateway: 'payfast' | 'yoco' | 'auto' = 'auto',
-    billingPlan?: SubscriptionBillingPlan
+    billingPlan?: SubscriptionBillingPlan,
+    termsConsent?: TermsConsentRecord
   ) => {
     setDiagnosticReport(null);
     if (!validateBeforeSaveOrPay()) return;
@@ -556,10 +700,16 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         profileSections: syncedSections,
         subscriptionStatus: 'expired',
         ...(billingPlan ? { subscriptionPlan: billingPlan } : {}),
+        ...(termsConsent ? { termsConsent } : {}),
       });
 
       if (payNow) {
-        await onActivateCheckout(created, gateway, billingPlan || selectedBillingPlan);
+        await onActivateCheckout(
+          created,
+          gateway,
+          billingPlan || selectedBillingPlan,
+          termsConsent
+        );
       }
 
       clearSavedDraft();
@@ -572,6 +722,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   };
 
   if (createdProvider) {
+    const isAutoApproved = createdProvider.approvalStatus === 'approved';
     return (
       <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-[#E5E3DC] p-6 md:p-8 space-y-5">
         <div className="w-12 h-12 rounded-xl bg-[#EEF5F0] text-[#1B5E3F] flex items-center justify-center">
@@ -579,12 +730,16 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         </div>
         <div>
           <h1 className="font-display text-2xl font-bold text-[#181A1B]">
-            Application saved to cloud &amp; sent for Admin Approval
+            {isAutoApproved
+              ? 'Application saved & auto-approved on 8420 Pages!'
+              : 'Application saved to cloud & sent for Admin Approval'}
           </h1>
           <p className="text-sm text-[#42464A] mt-2 leading-relaxed">
             Thank you! <strong>{createdProvider.businessName}</strong> is saved to your account with{' '}
-            <strong>{completeness.percent}%</strong> profile completeness. Once an admin approves
-            your listing in the Admin Panel, Postmasburg residents will see it in search.
+            <strong>{completeness.percent}%</strong> profile completeness.{' '}
+            {isAutoApproved
+              ? 'Your listing passed automated safety checks and is approved. Ensure your monthly subscription is active so Postmasburg residents see it in search.'
+              : 'Please allow 0 to 3 business days for admin review and approval before officially going live in Postmasburg search.'}
           </p>
         </div>
         <button
@@ -598,13 +753,25 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     );
   }
 
+  const effectiveBan = activeBan || signupBanBlock;
+  if (effectiveBan && onSubmitBanAppeal) {
+    return (
+      <BanNoticeCard
+        ban={effectiveBan}
+        existingAppeals={banAppeals}
+        onSubmitAppeal={onSubmitBanAppeal}
+        onBack={onBackToHome || onCancel}
+      />
+    );
+  }
+
   return (
     <div className="max-w-3xl mx-auto space-y-5">
       {/* Header + Draft Auto-save Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-[#5E6266]">
-            Step {step} of 4 · New Business Sign-Up
+            Step {step} of 5 · New Business Sign-Up
           </p>
           <h1 className="font-display text-2xl md:text-3xl font-bold text-[#181A1B]">
             List your skill or business on 8420 Pages
@@ -709,7 +876,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               1. Who you are &amp; SMS phone verification
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              <div id="field-businessName">
                 <label className="block text-sm font-medium mb-1">
                   Business or personal name *
                 </label>
@@ -718,17 +885,21 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   value={form.businessName}
                   onChange={(e) => setForm({ ...form, businessName: e.target.value })}
                   placeholder="e.g. Karoo Handyman Services"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm transition-colors ${missingFieldClass(
+                    'businessName'
+                  )}`}
                 />
               </div>
-              <div>
+              <div id="field-ownerName">
                 <label className="block text-sm font-medium mb-1">Your full name *</label>
                 <input
                   type="text"
                   value={form.ownerName}
                   onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
                   placeholder="e.g. Johan van Zyl"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm transition-colors ${missingFieldClass(
+                    'ownerName'
+                  )}`}
                 />
               </div>
               <div>
@@ -760,20 +931,70 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   />
                 )}
               </div>
-              <div>
+              <div id="field-email">
                 <label className="block text-sm font-medium mb-1">Email address *</label>
                 <input
                   type="email"
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                   placeholder="name@example.co.za"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm transition-colors ${missingFieldClass(
+                    'email'
+                  )}`}
                 />
               </div>
             </div>
 
+            {/* 13-Digit South African ID Verification (hashed locally) */}
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-sm font-semibold text-[#181A1B] inline-flex items-center gap-1.5">
+                  <ShieldCheck size={16} className="text-[#1B5E3F]" />
+                  <span>13-Digit South African ID Number *</span>
+                </label>
+                {hasValidSaId && (
+                  <span className="text-xs font-semibold text-[#1B5E3F] inline-flex items-center gap-1">
+                    <CheckCircle2 size={14} />
+                    <span>
+                      ID verified ({saIdEval.valid ? saIdEval.masked : form.idNumberMasked})
+                    </span>
+                  </span>
+                )}
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={13}
+                value={saIdInput}
+                onChange={(e) => setSaIdInput(e.target.value.replace(/\D/g, '').slice(0, 13))}
+                placeholder={
+                  form.idNumberMasked && !saIdInput
+                    ? `Verified (${form.idNumberMasked}) — re-enter only to replace`
+                    : 'Enter 13-digit SA ID (e.g. YYMMDDSSSSCAZ)'
+                }
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm font-mono"
+              />
+              <p className="text-xs text-[#5E6266] leading-relaxed">
+                Required once per new business to prevent fake or suspended accounts. For your privacy,
+                only a one-way cryptographic SHA-256 verification hash and masked digits are saved —
+                your full ID number is never stored.
+              </p>
+              {saIdInput.trim().length > 0 && !saIdEval.valid && saIdEval.error && (
+                <p className="text-xs font-medium text-[#B91C1C]">{saIdEval.error}</p>
+              )}
+            </div>
+
             {/* Real SMS OTP Verification */}
-            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-3">
+            <div
+              id="field-phone"
+              className={`p-4 rounded-xl border space-y-3 transition-colors ${
+                isFieldMissingHighlighted('phone')
+                  ? `border-[#DC2626] bg-[#FEF2F2]/65 ring-2 ring-[#FECACA] ${
+                      shakeTrigger > 0 ? 'animate-shake-field' : ''
+                    }`
+                  : 'bg-[#FAF9F6] border-[#ECEAE3]'
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-semibold text-[#181A1B]">
                   <Phone size={16} className="text-[#1B5E3F]" />
@@ -850,14 +1071,14 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
           </div>
         )}
 
-        {/* STEP 2 */}
+        {/* STEP 2: DESCRIPTION, HOURS, QUALIFICATIONS & CONTACT CHANNELS */}
         {step === 2 && (
           <div className="space-y-5">
             <h2 className="font-display text-xl font-semibold text-[#181A1B]">
-              2. Services, schedule, qualifications &amp; contact channels
+              2. Business description, hours, qualifications &amp; contact channels
             </h2>
 
-            <div>
+            <div id="field-description">
               <label className="block text-sm font-medium mb-1">
                 Short description of what you do (20+ chars) *
               </label>
@@ -866,18 +1087,22 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
                 placeholder="Tell Postmasburg residents what work you specialise in and why they can trust you."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4D0C5] text-sm"
+                className={`w-full px-3.5 py-2.5 rounded-xl border text-sm transition-colors ${missingFieldClass(
+                  'description'
+                )}`}
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              <div id="field-serviceArea">
                 <label className="block text-sm font-medium mb-1">Service area *</label>
                 <input
                   type="text"
                   value={form.serviceArea}
                   onChange={(e) => setForm({ ...form, serviceArea: e.target.value })}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm transition-colors ${missingFieldClass(
+                    'serviceArea'
+                  )}`}
                 />
               </div>
               <div>
@@ -895,34 +1120,54 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
             </div>
 
             {/* Selection-based Working Hours + Public Holidays + Special Occasions */}
-            <WorkingHoursEditor
-              workingHours={form.workingHours}
-              workingSchedule={form.workingSchedule}
-              specialOccasions={form.specialOccasions}
-              publicHolidayPolicy={form.publicHolidayPolicy}
-              onChange={(patch) =>
-                setForm((prev) => ({
-                  ...prev,
-                  workingHours: patch.workingHours,
-                  workingSchedule: patch.workingSchedule,
-                  specialOccasions: patch.specialOccasions,
-                  publicHolidayPolicy: patch.publicHolidayPolicy,
-                }))
+            <div
+              id="field-workingHours"
+              className={
+                isFieldMissingHighlighted('workingHours')
+                  ? 'rounded-xl ring-2 ring-[#FECACA] bg-[#FEF2F2]/40 p-1'
+                  : ''
               }
-            />
+            >
+              <WorkingHoursEditor
+                workingHours={form.workingHours}
+                workingSchedule={form.workingSchedule}
+                specialOccasions={form.specialOccasions}
+                publicHolidayPolicy={form.publicHolidayPolicy}
+                onChange={(patch) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    workingHours: patch.workingHours,
+                    workingSchedule: patch.workingSchedule,
+                    specialOccasions: patch.specialOccasions,
+                    publicHolidayPolicy: patch.publicHolidayPolicy,
+                  }))
+                }
+              />
+            </div>
 
-            {/* Stackable 3-Part Qualifications */}
-            <QualificationsEditor
-              items={form.qualificationsList || []}
-              onChange={handleQualificationsChange}
-            />
+            {/* Stackable 3-Part Qualifications with Optional Document Attachment */}
+            <div
+              id="field-experienceAndQualifications"
+              className={
+                isFieldMissingHighlighted('experienceAndQualifications')
+                  ? `rounded-xl ring-2 ring-[#FECACA] bg-[#FEF2F2]/40 p-1 ${
+                      shakeTrigger > 0 ? 'animate-shake-field' : ''
+                    }`
+                  : ''
+              }
+            >
+              <QualificationsEditor
+                qualifications={form.qualificationsList || []}
+                onChange={handleQualificationsChange}
+              />
+            </div>
 
             {/* Contact Channels */}
             <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-3">
               <p className="text-xs font-semibold text-[#181A1B]">
                 Contact channels &amp; available hours (for Calls &amp; WhatsApp)
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-[#5E6266] mb-1">
                     Available from
@@ -945,20 +1190,19 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                     className="w-full min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#5E6266] mb-1">
-                    Website / Page URL (optional)
-                  </label>
-                  <input
-                    type="url"
-                    maxLength={240}
-                    value={form.websiteUrl || ''}
-                    onChange={(e) => setForm({ ...form, websiteUrl: e.target.value })}
-                    placeholder="https://..."
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
-                  />
-                </div>
               </div>
+
+              <CustomLinksEditor
+                customLinks={resolveEditableLinks(form.customLinks, form.websiteUrl)}
+                legacyWebsiteUrl={form.websiteUrl}
+                onChange={(nextLinks, primaryUrl) =>
+                  setForm({
+                    ...form,
+                    customLinks: nextLinks,
+                    websiteUrl: primaryUrl,
+                  })
+                }
+              />
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                 <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
                   <input
@@ -998,39 +1242,81 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 </label>
               </div>
             </div>
+          </div>
+        )}
 
-            <div className="pt-2 border-t border-[#F0EEE8]">
+        {/* STEP 3: DEDICATED "WHAT WE DO" MENU, PACKAGES & ZAR PRICE LISTS */}
+        {step === 3 && (
+          <div className="space-y-5">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-[#181A1B]">
+                3. “What We Do” — Services, Menu &amp; ZAR Pricing
+              </h2>
+              <p className="text-sm text-[#5E6266] mt-0.5">
+                Every service you add here also becomes selectable when tagging completed work photos
+                in Step 4. You can build itemised services, type a free-form price list, or upload
+                up to 100 PDF/image price flyers.
+              </p>
+            </div>
+
+            <div
+              id="field-services"
+              className={`rounded-2xl transition-colors ${
+                isFieldMissingHighlighted('services')
+                  ? `p-3 border-2 border-[#DC2626] bg-[#FEF2F2]/60 ${
+                      shakeTrigger > 0 ? 'animate-shake-field' : ''
+                    }`
+                  : ''
+              }`}
+            >
               <ServiceCatalogEditor
                 category={resolvedCategory}
                 services={form.services}
                 onChange={(nextServices) => setForm({ ...form, services: nextServices })}
+                typedPriceList={form.typedPriceList || ''}
+                onChangeTypedPriceList={(nextText) =>
+                  setForm({ ...form, typedPriceList: nextText })
+                }
+                priceListAttachments={form.priceListAttachments || []}
+                onChangePriceListAttachments={(nextDocs) =>
+                  setForm({ ...form, priceListAttachments: nextDocs })
+                }
               />
             </div>
           </div>
         )}
 
-        {/* STEP 3: DISTINCT PROFILE LOGO, COVER BANNER & OPTIONAL WORK GALLERY */}
-        {step === 3 && (
+        {/* STEP 4: DISTINCT PROFILE LOGO, COVER BANNER & OPTIONAL WORK GALLERY */}
+        {step === 4 && (
           <div className="space-y-6">
             <div>
               <h2 className="font-display text-xl font-semibold text-[#181A1B]">
-                3. Business Logo, Cover Image &amp; Optional Showcase Gallery
+                4. Business Logo, Cover Image &amp; Completed Work Visuals
               </h2>
               <p className="text-sm text-[#5E6266] mt-0.5">
-                Customize how your business looks on Postmasburg search cards and your public page.
-                Every image can be cropped and previewed before applying.
+                Customize your avatar shape, pick Facebook/Social/Original cover banner ratios with
+                Auto-Borders, and batch-upload completed work tagged to your Step 3 services.
               </p>
             </div>
 
             {/* Section A: Profile Photo / Business Logo */}
-            <div className="p-4 rounded-2xl bg-[#FAF9F6] border border-[#E5E3DC] space-y-3">
+            <div
+              id="field-profilePhoto"
+              className={`p-4 rounded-2xl border space-y-3 transition-colors ${
+                isFieldMissingHighlighted('profilePhoto')
+                  ? `border-[#DC2626] bg-[#FEF2F2]/65 ring-2 ring-[#FECACA] ${
+                      shakeTrigger > 0 ? 'animate-shake-field' : ''
+                    }`
+                  : 'bg-[#FAF9F6] border-[#E5E3DC]'
+              }`}
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wide text-[#1B5E3F]">
                     A. Business Logo / Profile Picture
                   </span>
                   <h3 className="font-display font-semibold text-base text-[#181A1B]">
-                    Square avatar shown beside your business name
+                    Custom shaped avatar shown beside your business name
                   </h3>
                 </div>
                 {form.profilePhoto && !form.profilePhoto.startsWith('avatar:') && (
@@ -1056,12 +1342,12 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                     src={form.profilePhoto}
                     name={form.businessName || form.ownerName || '8420'}
                     sizeClass="w-20 h-20"
+                    shape={form.avatarShape}
                   />
                 </div>
                 <div className="space-y-2.5 flex-1">
                   <p className="text-xs text-[#5E6266]">
-                    Upload your logo or headshot and crop/zoom it to fit cleanly inside the square
-                    avatar.
+                    Upload your logo or headshot, crop or Auto-Adjust, and pick any shape frame.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <label className="min-h-[42px] px-4 py-2 rounded-xl bg-[#181A1B] hover:bg-[#1B5E3F] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer">
@@ -1083,11 +1369,32 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                         className="min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <SlidersHorizontal size={14} />
-                        <span>Adjust crop</span>
+                        <span>Adjust &amp; shape</span>
                       </button>
                     )}
                   </div>
                 </div>
+              </div>
+
+              <div className="pt-2 border-t border-[#ECEAE3] flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-[#5E6266] mr-1">Avatar shape:</span>
+                {AVATAR_SHAPE_OPTIONS.map((opt) => {
+                  const active = (form.avatarShape || 'rounded') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setForm({ ...form, avatarShape: opt.id })}
+                      className={`min-h-[30px] px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        active
+                          ? 'bg-[#1B5E3F] text-white border-[#1B5E3F]'
+                          : 'bg-white text-[#181A1B] border-[#D4D0C5] hover:border-[#181A1B]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1096,7 +1403,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wide text-[#1B5E3F]">
-                    B. Cover Banner Image (Optional)
+                    B. Cover Banner Image (Optional · Facebook / Social / Auto-Borders)
                   </span>
                   <h3 className="font-display font-semibold text-base text-[#181A1B]">
                     Wide header banner at the top of your public page
@@ -1117,19 +1424,42 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
 
               {form.coverPhoto ? (
                 <div className="space-y-2.5">
-                  <div className="relative h-32 w-full rounded-xl overflow-hidden border border-[#D4D0C5] bg-[#181A1B]">
-                    <img
-                      src={form.coverPhoto}
-                      alt="Cover preview"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
-                    <div className="absolute bottom-3 left-4 right-4 text-white">
+                  <div className="relative h-36 w-full rounded-xl overflow-hidden border border-[#D4D0C5] bg-[#181A1B] flex items-center justify-center">
+                    {form.coverFitMode === 'contain_border' ? (
+                      <>
+                        <img
+                          src={form.coverPhoto}
+                          alt=""
+                          aria-hidden="true"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-55"
+                        />
+                        <img
+                          src={form.coverPhoto}
+                          alt="Cover preview"
+                          referrerPolicy="no-referrer"
+                          className="relative z-10 max-w-full max-h-full object-contain p-1.5"
+                        />
+                      </>
+                    ) : (
+                      <img
+                        src={form.coverPhoto}
+                        alt="Cover preview"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent z-20 pointer-events-none" />
+                    <div className="absolute bottom-3 left-4 right-4 text-white z-20 pointer-events-none">
                       <p className="font-display font-bold text-base truncate">
                         {form.businessName || 'Your Business Name'}
                       </p>
-                      <p className="text-xs text-white/80">{resolvedCategory}</p>
+                      <p className="text-xs text-white/80">
+                        {resolvedCategory} ·{' '}
+                        {form.coverFitMode === 'contain_border'
+                          ? 'Auto-Borders active'
+                          : 'Full cover crop'}
+                      </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -1151,7 +1481,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                       className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <SlidersHorizontal size={14} />
-                      <span>Adjust cover crop</span>
+                      <span>Presets &amp; Auto-Borders</span>
                     </button>
                   </div>
                 </div>
@@ -1160,13 +1490,13 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   <div className="flex items-center gap-2.5 text-xs text-[#5E6266]">
                     <ImageIcon size={18} className="text-[#1B5E3F] shrink-0" />
                     <span>
-                      Optional — upload a shopfront, team, or craft banner image and crop it to
-                      fit.
+                      Optional — upload an existing Facebook/Instagram banner or flyer and choose
+                      Auto-Borders so nothing gets clipped.
                     </span>
                   </div>
                   <label className="min-h-[40px] px-4 py-2 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
                     <Upload size={14} />
-                    <span>Upload &amp; crop cover</span>
+                    <span>Upload &amp; adjust cover</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -1182,23 +1512,25 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
             <div className="p-4 rounded-2xl bg-white border border-[#E5E3DC] space-y-3">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wide text-[#1B5E3F]">
-                  C. Showcase Gallery for Your Page (Optional — No minimum required)
+                  C. Completed Work &amp; Artwork Gallery (Any Size Ratio · Optional)
                 </span>
                 <h3 className="font-display font-semibold text-base text-[#181A1B]">
                   Completed work &amp; service photos ({form.workPhotos.length} added)
                 </h3>
                 <p className="text-xs text-[#5E6266] mt-0.5">
-                  This gallery is separate from your logo and cover banner. Add as many or as few
-                  photos as you want — not required to reach 100% completeness.
+                  Upload single or multiple batch photos into any service you listed in Step 3, drag
+                  and drop to set order, and keep any image ratio cleanly.
                 </p>
               </div>
 
               <CategorizedPhotosEditor
                 category={resolvedCategory}
+                services={form.services}
                 workPhotos={form.workPhotos}
                 samplePresets={DEMO_WORK_OPTIONS}
                 onUpdatePhotos={(nextPhotos) => setForm({ ...form, workPhotos: nextPhotos })}
                 onUploadWorkFile={handleWorkFileUploadWithCrop}
+                onUploadWorkFilesBatch={handleWorkFilesBatchUpload}
                 onCropWorkPhoto={(photoId, currentUrl) =>
                   setCropSession({ imageSrc: currentUrl, mode: 'work', photoId })
                 }
@@ -1207,13 +1539,13 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
           </div>
         )}
 
-        {/* STEP 4: PAYMENT GATE */}
-        {step === 4 && (
+        {/* STEP 5: READINESS CHECKLIST & PAYMENT GATE */}
+        {step === 5 && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <h2 className="font-display text-xl font-semibold text-[#181A1B]">
-                  4. Payment Gate
+                  5. Readiness Checklist &amp; Payment Gate
                 </h2>
                 <p className="text-sm text-[#5E6266] mt-1">
                   Standard directory rate: <strong>R{monthlyPriceZar} per month</strong> with zero
@@ -1254,14 +1586,14 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                     className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
                       item.done
                         ? 'bg-[#EEF5F0] border-[#C6DFCD] text-[#1B5E3F]'
-                        : 'bg-white border-[#F5E0A3] text-[#78350F]'
+                        : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
                     }`}
                   >
                     <span className="inline-flex items-center gap-2 min-w-0">
                       {item.done ? (
                         <CheckCircle2 size={15} className="text-[#1B5E3F] shrink-0" />
                       ) : (
-                        <Circle size={15} className="text-[#D97706] shrink-0" />
+                        <Circle size={15} className="text-[#DC2626] shrink-0" />
                       )}
                       <span className={item.done ? 'font-medium' : 'font-semibold'}>
                         {item.label}
@@ -1270,8 +1602,8 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                     {!item.done && item.stepHint && (
                       <button
                         type="button"
-                        onClick={() => setStep(item.stepHint!)}
-                        className="text-[11px] font-bold underline cursor-pointer shrink-0"
+                        onClick={() => jumpToMissingField(item.key, item.stepHint as WizardStep)}
+                        className="text-[11px] font-bold underline text-[#B91C1C] hover:text-[#7F1D1D] cursor-pointer shrink-0"
                       >
                         Fix → Step {item.stepHint}
                       </button>
@@ -1375,7 +1707,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                           onChange={(e) => setBillingDayOfMonth(Number(e.target.value))}
                           className="min-h-[38px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-xs font-semibold text-[#181A1B]"
                         >
-                          {Array.from({ length: 28 }, (_, idx) => idx + 1).map((dayNum) => (
+                          {Array.from({ length: 31 }, (_, idx) => idx + 1).map((dayNum) => (
                             <option key={dayNum} value={dayNum}>
                               Day {dayNum} of every month
                             </option>
@@ -1562,6 +1894,12 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
           </div>
         )}
 
+        {submitting && (
+          <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC]">
+            <WaveLoader size="sm" label="Saving your 8420 Pages listing..." />
+          </div>
+        )}
+
         {stepError && (
           <p className="text-sm text-[#B91C1C] bg-[#FEF2F2] p-3 rounded-xl border border-[#FECACA]">
             {stepError}
@@ -1574,8 +1912,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
             disabled={step === 1}
             onClick={() => {
               setStepError('');
+              setStepWarningAckStep(null);
               setDiagnosticReport(null);
-              setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4);
+              setStep((s) => Math.max(1, s - 1) as WizardStep);
             }}
             className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] disabled:opacity-40 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
           >
@@ -1583,20 +1922,32 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
             <span>Previous</span>
           </button>
 
-          {step < 4 && (
+          {step < 5 && (
             <button
               type="button"
-              onClick={() => {
+              disabled={checkingBan}
+              onClick={async () => {
                 setStepError('');
                 if (step === 1) {
                   if (form.businessName.trim().length < 2) {
+                    setHighlightedMissingKeys((prev) => Array.from(new Set([...prev, 'businessName'])));
+                    setShakeTrigger((t) => t + 1);
                     setStepError(
                       'Please enter your business or personal name (at least 2 letters).'
                     );
                     return;
                   }
                   if (form.ownerName.trim().length < 1) {
+                    setHighlightedMissingKeys((prev) => Array.from(new Set([...prev, 'ownerName'])));
+                    setShakeTrigger((t) => t + 1);
                     setStepError('Please enter your full name.');
+                    return;
+                  }
+                  if (!hasValidSaId) {
+                    setStepError(
+                      saIdEval.error ||
+                        'Please enter a valid 13-digit South African ID number to continue.'
+                    );
                     return;
                   }
                   const mod = checkProhibitedContent([
@@ -1608,6 +1959,22 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   if (!mod.allowed) {
                     setStepError(mod.reason || 'Prohibited or vulgar content is not allowed.');
                     return;
+                  }
+                  if (onCheckBanForSignup) {
+                    setCheckingBan(true);
+                    try {
+                      const foundBan = await onCheckBanForSignup({
+                        phone: form.phone,
+                        email: form.email,
+                        idNumber: saIdInput.trim() || undefined,
+                      });
+                      if (foundBan) {
+                        setSignupBanBlock(foundBan);
+                        return;
+                      }
+                    } finally {
+                      setCheckingBan(false);
+                    }
                   }
                 }
                 if (step === 2) {
@@ -1624,6 +1991,15 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                       label: 'publicHolidayPolicy',
                       text: form.publicHolidayPolicy?.note || '',
                     },
+                  ]);
+                  if (!mod2.allowed) {
+                    setStepError(mod2.reason || 'Prohibited or vulgar content is not allowed.');
+                    return;
+                  }
+                }
+                if (step === 3) {
+                  const mod3 = checkProhibitedContent([
+                    { label: 'typedPriceList', text: form.typedPriceList || '' },
                     {
                       label: 'services',
                       text: form.services
@@ -1631,12 +2007,30 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                         .join(' '),
                     },
                   ]);
-                  if (!mod2.allowed) {
-                    setStepError(mod2.reason || 'Prohibited or vulgar content is not allowed.');
+                  if (!mod3.allowed) {
+                    setStepError(mod3.reason || 'Prohibited or vulgar content is not allowed.');
                     return;
                   }
                 }
-                setStep((s) => Math.min(4, s + 1) as 1 | 2 | 3 | 4);
+
+                // Soft warning once per step if any completeness items belonging to this step are still empty
+                const missingOnThisStep = completeness.items
+                  .filter((i) => !i.done && i.stepHint === step)
+                  .map((i) => i.key);
+                if (missingOnThisStep.length > 0 && stepWarningAckStep !== step) {
+                  setHighlightedMissingKeys((prev) =>
+                    Array.from(new Set([...prev, ...missingOnThisStep]))
+                  );
+                  setShakeTrigger((t) => t + 1);
+                  setStepWarningAckStep(step);
+                  setStepError(
+                    'Some required items on this step are still incomplete (highlighted in red). Complete them now, or click Next step again to skip for now and finish later.'
+                  );
+                  return;
+                }
+
+                setStepWarningAckStep(null);
+                setStep((s) => Math.min(5, s + 1) as WizardStep);
               }}
               className="min-h-[44px] px-5 py-2 rounded-xl bg-[#181A1B] hover:bg-[#1B5E3F] text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
@@ -1653,6 +2047,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
           imageSrc={cropSession.imageSrc}
           mode={cropSession.mode}
           businessName={form.businessName || form.ownerName || 'Your Business'}
+          initialShape={form.avatarShape || 'rounded'}
+          initialCoverFitMode={form.coverFitMode || 'cover'}
+          initialCoverPreset={form.coverAspectPreset || 'facebook'}
           onCancel={() => setCropSession(null)}
           onApply={handleApplyCroppedImage}
         />
@@ -1670,7 +2067,24 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         onCancel={() => setShowTermsModal(false)}
         onAcceptAndPay={() => {
           setShowTermsModal(false);
-          handleFinishAndPay(true, 'auto', selectedBillingPlan);
+          const acceptedAt = new Date().toISOString();
+          const consentRecord: TermsConsentRecord = {
+            accepted: true,
+            acceptedAt,
+            version: '2026-v1',
+            signerName: form.ownerName.trim() || userName || 'Business Owner',
+            businessName: form.businessName.trim() || 'Local Business',
+            planType: billingPlanType,
+            months: selectedMonthsCount,
+            ...(billingPlanType === 'monthly_recurring' ? { billingDayOfMonth } : {}),
+            totalAmountZar: computedTotalZar,
+            summary: `Accepted 8420 Pages billing & no-refund terms (${billingPlanType}, R${computedTotalZar})`,
+          };
+          const planWithTimestamp: SubscriptionBillingPlan = {
+            ...selectedBillingPlan,
+            acceptedTermsAt: acceptedAt,
+          };
+          handleFinishAndPay(true, 'auto', planWithTimestamp, consentRecord);
         }}
       />
     </div>

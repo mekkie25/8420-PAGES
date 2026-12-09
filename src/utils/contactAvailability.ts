@@ -1,4 +1,4 @@
-import { PublicHolidayPolicy, SpecialOccasionItem, WorkingSchedule } from '../types';
+import { ExternalLinkItem, PublicHolidayPolicy, SpecialOccasionItem, WorkingSchedule } from '../types';
 import {
   getActiveSpecialOccasionForDate,
   getDayKeyFromDate,
@@ -11,6 +11,7 @@ export interface ContactTargetProfile {
   phone?: string;
   email?: string;
   websiteUrl?: string;
+  customLinks?: ExternalLinkItem[];
   workingHours?: string;
   workingSchedule?: WorkingSchedule;
   specialOccasions?: SpecialOccasionItem[];
@@ -51,6 +52,7 @@ export interface ContactChannelsEvaluation {
     available: boolean;
     href: string | null;
   };
+  links: Array<{ id: string; label: string; href: string }>;
 }
 
 function parseHHMMToMinutes(value?: string): number | null {
@@ -429,10 +431,38 @@ export function evaluateContactChannels(
         href: null,
       };
 
+  const resolvedLinks: Array<{ id: string; label: string; href: string }> = [];
+  const seenHref = new Set<string>();
+
+  if (Array.isArray(target.customLinks)) {
+    for (let i = 0; i < target.customLinks.length; i++) {
+      const item = target.customLinks[i];
+      const href = sanitizeExternalWebsiteUrl(item?.url);
+      if (href && !seenHref.has(href)) {
+        seenHref.add(href);
+        resolvedLinks.push({
+          id: item.id || `link-${i + 1}`,
+          label: (item.label || '').trim() || (i === 0 ? 'Website' : `Link ${i + 1}`),
+          href,
+        });
+      }
+    }
+  }
+
   const safeWebsite = sanitizeExternalWebsiteUrl(target.websiteUrl);
+  if (safeWebsite && !seenHref.has(safeWebsite)) {
+    seenHref.add(safeWebsite);
+    resolvedLinks.unshift({
+      id: 'link-website',
+      label: 'Website',
+      href: safeWebsite,
+    });
+  }
+
+  const primaryWebsiteHref = resolvedLinks[0]?.href || safeWebsite || null;
   const website = {
-    available: Boolean(safeWebsite),
-    href: safeWebsite,
+    available: Boolean(primaryWebsiteHref),
+    href: primaryWebsiteHref,
   };
 
   return {
@@ -442,5 +472,6 @@ export function evaluateContactChannels(
     whatsapp,
     email,
     website,
+    links: resolvedLinks,
   };
 }

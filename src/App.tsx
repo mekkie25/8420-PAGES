@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import {
   AdminTelemetryPayload,
+  BanAppeal,
+  BanRecord,
   Conversation,
   ConversationContextType,
   CustomerAccount,
@@ -35,18 +37,23 @@ import {
   SearchHistoryEntry,
   SearchResponse,
   SubscriptionBillingPlan,
+  TermsConsentRecord,
 } from './types';
 import { INITIAL_MARKETPLACE_STATE } from './data/seedData';
 import { ADMIN_BOOTSTRAP_EMAIL, auth, FIREBASE_PROJECT_ID, googleProvider } from './firebase';
 import {
   adminAddCategoryInCloud,
+  adminBanAccountInCloud,
   adminDeleteCategoryInCloud,
   adminHandleReportInCloud,
   adminRenameCategoryInCloud,
+  adminResolveBanAppealInCloud,
   adminResolveListingFlagInCloud,
   adminSetProviderApprovalInCloud,
   adminSyncDefaultCategoriesInCloud,
+  adminUpdateAutoApproveInCloud,
   adminUpdateSubscriptionPriceInCloud,
+  checkBanLocksInCloud,
   createListingFlagInCloud,
   createOpenTownRequestInCloud,
   createPaymentRecordInCloud,
@@ -55,15 +62,18 @@ import {
   createSellerReviewInCloud,
   createServiceRequestInCloud,
   deleteProductInCloud,
+  deleteProviderWithReasonInCloud,
   ensureConversationInCloud,
   ensureUserDocs,
   incrementProviderViewInCloud,
   loadMarketplaceFromCloud,
+  loadProviderPriceListFilesInCloud,
   replyToReviewInCloud,
   replyToSellerReviewInCloud,
   reportReviewInCloud,
   saveUserProfileDetails,
   seedSampleDirectoryToCloud,
+  submitBanAppealInCloud,
   submitVerifiedReviewAtomicInCloud,
   subscribeToUserConversations,
   updateProductInCloud,
@@ -89,9 +99,11 @@ import { ProductDetailModal } from './components/ProductDetailModal';
 import { ProductProfilePage } from './components/ProductProfilePage';
 import { MessengerCenter } from './components/MessengerCenter';
 import { FlagListingModal } from './components/FlagListingModal';
+import { BanNoticeCard } from './components/BanNoticeCard';
 import { LegalModal, LegalTab } from './components/LegalModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ShareAppModal } from './components/ShareAppModal';
+import { WaveLoader } from './components/WaveLoader';
 import { runSmartLocalSearch } from './utils/smartSearch';
 import { checkProhibitedContent } from './utils/contentModeration';
 import {
@@ -169,7 +181,7 @@ export default function App() {
   const [view, setView] = useState<AppView>('home');
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginModalError, setLoginModalError] = useState('');
-  const [postLoginView, setPostLoginView] = useState<AppView | null>(null);
+  const [postLoginView, setPostLoginView] = useState<AppView | 'sell' | null>(null);
   const [selectedProviderId, setSelectedProviderId] = useState<string>('prov-1');
   const [quickViewItem, setQuickViewItem] = useState<{
     providerId: string;
@@ -184,6 +196,8 @@ export default function App() {
   const [productOrderIds, setProductOrderIds] = useState<string[]>([]);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [activeBan, setActiveBan] = useState<BanRecord | null>(null);
+  const [showBanModal, setShowBanModal] = useState(false);
   const [flagTarget, setFlagTarget] = useState<{
     targetType: ListingFlagTargetType;
     targetId: string;
@@ -267,8 +281,20 @@ export default function App() {
           payments: loaded.payments,
           users: loaded.users,
           sellerReviews: loaded.sellerReviews,
+          deletedBusinesses: loaded.deletedBusinesses,
+          bans: loaded.bans,
+          banAppeals: loaded.banAppeals,
           subscriptionMonthlyPriceZar: loaded.monthlyPriceZar,
+          autoApproveListings: loaded.autoApproveListings,
+          autoApproveUpdatedAt: loaded.autoApproveUpdatedAt,
         });
+        if (uid && !adminFlag) {
+          const matchedActiveBan =
+            loaded.bans.find((b) => b.targetUid === uid && b.status === 'active') || null;
+          if (matchedActiveBan) {
+            setActiveBan(matchedActiveBan);
+          }
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err || '');
         if (msg.includes('client is offline') || msg.includes('unavailable')) {
@@ -287,12 +313,14 @@ export default function App() {
       setFirebaseUser(user);
       try {
         if (user) {
+          let syncedPhone = '';
           try {
             const account = await ensureUserDocs(
               user.uid,
               user.displayName || 'Postmasburg Resident',
               user.email || ''
             );
+            syncedPhone = account.phone || '';
             setCustomer(account);
           } catch (err) {
             console.warn('Could not sync user profile document yet:', err);
@@ -309,6 +337,16 @@ export default function App() {
             Boolean(user.emailVerified) &&
             user.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
           await refreshCloud(user.uid, adminFlag);
+          if (adminFlag) {
+            setActiveBan(null);
+          } else {
+            const foundBan = await checkBanLocksInCloud({
+              uid: user.uid,
+              email: user.email || '',
+              phone: syncedPhone,
+            }).catch(() => null);
+            setActiveBan(foundBan);
+          }
         } else {
           setCustomer({
             id: 'guest',
@@ -317,6 +355,7 @@ export default function App() {
             phone: '',
             area: 'Postmasburg Town Centre',
           });
+          setActiveBan(null);
           await refreshCloud(undefined, false);
         }
       } finally {
@@ -474,11 +513,17 @@ export default function App() {
           }) => {
             if (res.verified) {
               let storedPlan: SubscriptionBillingPlan | undefined;
+              let storedTermsConsent: TermsConsentRecord | undefined;
               try {
                 const rawPlan = sessionStorage.getItem(`8420_pending_checkout_plan_${checkoutId}`);
                 if (rawPlan) {
                   storedPlan = JSON.parse(rawPlan) as SubscriptionBillingPlan;
                   sessionStorage.removeItem(`8420_pending_checkout_plan_${checkoutId}`);
+                }
+                const rawTerms = sessionStorage.getItem(`8420_pending_checkout_terms_${checkoutId}`);
+                if (rawTerms) {
+                  storedTermsConsent = JSON.parse(rawTerms) as TermsConsentRecord;
+                  sessionStorage.removeItem(`8420_pending_checkout_terms_${checkoutId}`);
                 }
               } catch {
                 // Ignore sessionStorage access issues
@@ -499,6 +544,7 @@ export default function App() {
                 subscriptionStatus: 'active',
                 subscriptionEndsAt: subEnd,
                 ...(resolvedPlan ? { subscriptionPlan: resolvedPlan } : {}),
+                ...(storedTermsConsent ? { termsConsent: storedTermsConsent } : {}),
               });
               await createPaymentRecordInCloud({
                 providerId,
@@ -514,6 +560,7 @@ export default function App() {
                 amountZar: paidAmount,
                 status: 'completed',
                 checkoutId,
+                ...(storedTermsConsent ? { termsConsent: storedTermsConsent } : {}),
               }).catch(() => {});
               await refreshCloud(firebaseUser.uid, isAdmin);
               setStatusBanner(
@@ -581,10 +628,19 @@ export default function App() {
       if (!firebaseUser || forceNewLogin) {
         await signInWithGooglePopup();
       }
-      const nextView =
-        postLoginView && targetView !== 'admin' ? postLoginView : targetView;
+      const pendingAction = postLoginView;
       setPostLoginView(null);
       setShowLoginModal(false);
+      if (pendingAction === 'sell' && targetView !== 'admin') {
+        setView('products');
+        setEditingProduct(null);
+        setShowSellModal(true);
+        return;
+      }
+      const nextView: AppView =
+        pendingAction && pendingAction !== 'sell' && targetView !== 'admin'
+          ? pendingAction
+          : targetView;
       setView(nextView);
     } catch (err) {
       const msg = err instanceof Error ? err.message : formatSignInError(err);
@@ -595,6 +651,10 @@ export default function App() {
 
   const handleAddMyServicesClick = () => {
     if (firebaseUser) {
+      if (activeBan && !isAdmin) {
+        setShowBanModal(true);
+        return;
+      }
       setView('onboarding');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -604,8 +664,138 @@ export default function App() {
     setShowLoginModal(true);
   };
 
+  const handleSellProductClick = () => {
+    if (firebaseUser) {
+      if (activeBan && !isAdmin) {
+        setShowBanModal(true);
+        return;
+      }
+      setEditingProduct(null);
+      setShowSellModal(true);
+      return;
+    }
+    setLoginModalError('');
+    setPostLoginView('sell');
+    setShowLoginModal(true);
+  };
+
+  const handleCheckBanForSignup = async (opts: {
+    phone?: string;
+    email?: string;
+    idNumber?: string;
+  }): Promise<BanRecord | null> => {
+    if (isAdmin) return null;
+    const found = await checkBanLocksInCloud({
+      uid: firebaseUser?.uid,
+      email: opts.email || firebaseUser?.email || customer.email,
+      phone: opts.phone || customer.phone,
+      idNumber: opts.idNumber,
+    }).catch(() => null);
+    if (found) {
+      setActiveBan(found);
+    }
+    return found;
+  };
+
+  const handleSubmitBanAppeal = async (payload: {
+    ban: BanRecord;
+    message: string;
+    phone?: string;
+  }) => {
+    if (!firebaseUser) {
+      throw new Error('Please sign in first.');
+    }
+    const created = await submitBanAppealInCloud({
+      ban: payload.ban,
+      uid: firebaseUser.uid,
+      appellantName: customer.name || firebaseUser.displayName || 'Postmasburg Resident',
+      email: firebaseUser.email || customer.email || '',
+      phone: payload.phone || customer.phone || '',
+      message: payload.message,
+    });
+    setState((prev) => ({
+      ...prev,
+      banAppeals: [created, ...(prev.banAppeals || []).filter((a) => a.id !== created.id)],
+    }));
+  };
+
+  const handleDeleteProvider = async (
+    providerOrId: ProviderProfile | string,
+    reason: string,
+    role: 'owner' | 'admin'
+  ) => {
+    if (!firebaseUser) throw new Error('Please sign in first.');
+    const target =
+      typeof providerOrId === 'string'
+        ? state.providers.find((p) => p.id === providerOrId)
+        : providerOrId;
+    if (!target) throw new Error('Business listing not found.');
+
+    const deletedRecord = await deleteProviderWithReasonInCloud(
+      target,
+      reason,
+      firebaseUser.uid,
+      role
+    );
+    const remainingProviders = state.providers.filter((p) => p.id !== target.id);
+    setState((prev) => ({
+      ...prev,
+      providers: remainingProviders.filter((p) => p.id !== target.id),
+      deletedBusinesses: [deletedRecord, ...(prev.deletedBusinesses || [])],
+    }));
+    if (selectedProviderId === target.id) {
+      const nextOwned = remainingProviders.find((p) => p.ownerUid === firebaseUser.uid);
+      setSelectedProviderId(nextOwned?.id || remainingProviders[0]?.id || 'prov-1');
+    }
+    if (activeProfileProviderId === target.id) {
+      setActiveProfileProviderId(null);
+      setView('home');
+    }
+    setStatusBanner(`"${target.businessName}" has been permanently removed.`);
+  };
+
+  const handleAdminBanUser = async (payload: {
+    targetUid: string;
+    targetEmail?: string;
+    targetPhone?: string;
+    targetIdNumberHash?: string;
+    targetBusinessName?: string;
+    reason: string;
+  }) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Admin sign-in required.');
+    const suspendProviderIds = state.providers
+      .filter((p) => p.ownerUid === payload.targetUid)
+      .map((p) => p.id);
+    await adminBanAccountInCloud({
+      ...payload,
+      bannedByUid: firebaseUser.uid,
+      suspendProviderIds,
+    });
+    await refreshCloud(firebaseUser.uid, isAdmin);
+    setStatusBanner(
+      `Account suspended and ${suspendProviderIds.length} business listing(s) blocked.`
+    );
+  };
+
+  const handleAdminResolveBanAppeal = async (
+    appeal: BanAppeal,
+    decision: 'reinstated' | 'rejected',
+    adminNote?: string
+  ) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Admin sign-in required.');
+    await adminResolveBanAppealInCloud(appeal, decision, adminNote);
+    await refreshCloud(firebaseUser.uid, isAdmin);
+    setStatusBanner(
+      decision === 'reinstated'
+        ? `Reinstated ${appeal.appellantName} and lifted account locks.`
+        : `Rejected appeal from ${appeal.appellantName}.`
+    );
+  };
+
   const handleSignOut = async () => {
     await signOut(auth);
+    setActiveBan(null);
+    setShowBanModal(false);
     setView('home');
   };
 
@@ -909,7 +1099,8 @@ export default function App() {
   const handleActivateCheckout = async (
     provider: ProviderProfile,
     gateway: 'payfast' | 'yoco' | 'auto',
-    billingPlan?: SubscriptionBillingPlan
+    billingPlan?: SubscriptionBillingPlan,
+    termsConsent?: TermsConsentRecord
   ) => {
     const monthsCovered =
       billingPlan?.planType === 'multi_month'
@@ -953,6 +1144,12 @@ export default function App() {
           `8420_pending_checkout_plan_${data.checkoutId}`,
           JSON.stringify(normalizedPlan)
         );
+        if (termsConsent) {
+          sessionStorage.setItem(
+            `8420_pending_checkout_terms_${data.checkoutId}`,
+            JSON.stringify(termsConsent)
+          );
+        }
       } catch {
         // Ignore sessionStorage write errors
       }
@@ -1000,6 +1197,7 @@ export default function App() {
       subscriptionStatus: 'active',
       subscriptionEndsAt: subEnd,
       subscriptionPlan: effectivePlan,
+      ...(termsConsent ? { termsConsent } : {}),
     });
     await createPaymentRecordInCloud({
       providerId: provider.id,
@@ -1009,6 +1207,7 @@ export default function App() {
       amountZar: typeof verified.amountZar === 'number' ? verified.amountZar : amountZar,
       status: 'completed',
       checkoutId: data.checkoutId,
+      ...(termsConsent ? { termsConsent } : {}),
     }).catch(() => {});
     if (firebaseUser) {
       await refreshCloud(firebaseUser.uid, isAdmin);
@@ -1043,6 +1242,11 @@ export default function App() {
         activeUser.email || ''
       );
       setCustomer(account);
+    }
+
+    if (activeBan && !isAdmin) {
+      setShowBanModal(true);
+      throw new Error('Your account is currently suspended and cannot post new items.');
     }
 
     const created = await createProductInCloud(activeUser.uid, payload);
@@ -1240,6 +1444,10 @@ export default function App() {
   const isBusinessPortal = view === 'provider' || view === 'onboarding';
   const isOwnerPortal = view === 'admin';
 
+  if (!authReady) {
+    return <WaveLoader fullScreen label="Loading 8420 Pages directory..." />;
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F9F9F7] text-[#181A1B] pb-16 md:pb-0">
       {/* SEPARATE PORTAL TOP HEADERS */}
@@ -1347,11 +1555,11 @@ export default function App() {
               8420 Pages
             </button>
 
-            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#5E6266]">
+            <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium text-[#5E6266]">
               <button
                 type="button"
                 onClick={() => setView('home')}
-                className={`hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[40px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   view === 'home' || view === 'profile'
                     ? 'text-[#1B5E3F] underline underline-offset-8'
                     : ''
@@ -1362,7 +1570,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setView('products')}
-                className={`hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[40px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   view === 'products' || view === 'product_profile'
                     ? 'text-[#1B5E3F] underline underline-offset-8'
                     : ''
@@ -1373,7 +1581,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setView('messages')}
-                className={`hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[40px] hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
                   view === 'messages' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
                 }`}
               >
@@ -1387,7 +1595,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setView('customer')}
-                className={`hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[40px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   view === 'customer' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
                 }`}
               >
@@ -1396,7 +1604,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setView('provider')}
-                className="hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[40px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Business Portal
               </button>
@@ -1404,7 +1612,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setView('admin')}
-                  className="text-[#1B5E3F] font-semibold hover:text-[#154A31] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center text-[#1B5E3F] font-semibold hover:text-[#154A31] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Owner Admin
                 </button>
@@ -1416,7 +1624,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowShareModal(true)}
-                className="inline-flex items-center gap-1.5 min-h-[34px] md:min-h-[40px] px-2.5 md:px-3 py-1.5 md:py-2 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] md:min-h-[40px] px-2.5 md:px-3 py-1.5 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 title="Share link, download printable QR poster, or save to home screen"
               >
                 <QrCode className="w-3.5 h-3.5 md:w-[15px] md:h-[15px] text-[#1B5E3F]" />
@@ -1426,15 +1634,15 @@ export default function App() {
                 <>
                   <button
                     type="button"
-                    onClick={() => setView('onboarding')}
-                    className="hidden lg:inline-flex min-h-[40px] px-3.5 py-2 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={handleAddMyServicesClick}
+                    className="hidden lg:inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     List Your Business
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowLoginModal(true)}
-                    className="min-h-[34px] md:min-h-[40px] px-2.5 md:px-3.5 py-1.5 md:py-2 rounded-lg md:rounded-xl bg-[#181A1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center min-h-[38px] md:min-h-[40px] px-2.5 md:px-3.5 py-1.5 rounded-lg md:rounded-xl bg-[#181A1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {customer.name.split(' ')[0]} · Portals
                   </button>
@@ -1443,15 +1651,15 @@ export default function App() {
                 <>
                   <button
                     type="button"
-                    onClick={() => setView('onboarding')}
-                    className="hidden lg:inline-flex min-h-[40px] px-3.5 py-2 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={handleAddMyServicesClick}
+                    className="hidden lg:inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     List Your Business
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowLoginModal(true)}
-                    className="min-h-[34px] md:min-h-[40px] px-3 md:px-4 py-1.5 md:py-2 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[38px] md:min-h-[40px] px-3 md:px-4 py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <LogIn className="w-3.5 h-3.5 md:w-4 md:h-4" />
                     <span>Sign In</span>
@@ -1562,29 +1770,29 @@ export default function App() {
               <img
                 src="/assets/aistudio/Postmasburg_Sunset_Welcome_Banner__1__cabd057a.png"
                 alt="Postmasburg 1893–1993 stone monument and water tower at sunset"
-                className="absolute inset-0 w-full h-full object-cover object-right md:object-[82%_center]"
+                className="absolute inset-0 w-full h-full object-cover object-[78%_center] md:object-[82%_center]"
               />
               <div
-                className="absolute inset-0 bg-gradient-to-r from-[#071B30]/88 via-[#071B30]/62 md:via-[#071B30]/45 to-[#071B30]/20 md:to-transparent"
+                className="absolute inset-0 bg-gradient-to-r from-[#071B30]/90 via-[#071B30]/62 md:via-[#071B30]/45 to-[#071B30]/20 md:to-transparent"
                 aria-hidden="true"
               />
 
-              <div className="relative z-10 p-3.5 sm:p-5 md:px-8 md:py-7">
-                <div className="w-full md:max-w-[60%] lg:max-w-[57%] space-y-2.5 md:space-y-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[11px] sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
-                      Postmasburg (8420) Directory
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleAddMyServicesClick}
-                      className="min-h-[30px] md:min-h-[36px] px-2.5 md:px-3.5 py-1 md:py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-[11px] md:text-xs inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
-                    >
-                      <Plus className="w-3.5 h-3.5 md:w-[15px] md:h-[15px]" />
-                      <span>Add My Services</span>
-                    </button>
-                  </div>
+              <div className="relative z-10 p-3.5 sm:p-5 md:px-8 md:py-7 space-y-2.5 md:space-y-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[11px] sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
+                    Postmasburg (8420) Directory
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleAddMyServicesClick}
+                    className="min-h-[32px] md:min-h-[38px] px-2.5 md:px-3.5 py-1 md:py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-[11px] md:text-xs inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
+                  >
+                    <Plus className="w-3.5 h-3.5 md:w-[15px] md:h-[15px]" />
+                    <span>Add My Services</span>
+                  </button>
+                </div>
 
+                <div className="w-full md:max-w-[60%] lg:max-w-[57%] space-y-2.5 md:space-y-3.5">
                   <div className="space-y-1">
                     <h1 className="font-display text-xl sm:text-3xl md:text-[2.15rem] font-bold text-white leading-[1.13] [text-wrap:balance] drop-shadow-sm">
                       Find local help fast
@@ -1658,6 +1866,12 @@ export default function App() {
                 </div>
               </div>
             </section>
+
+            {searching && (
+              <div className="bg-white rounded-2xl border border-[#E5E3DC] p-3">
+                <WaveLoader size="sm" label="Searching 8420 directory..." />
+              </div>
+            )}
 
             {searchError && (
               <div className="p-4 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C]">
@@ -2057,6 +2271,7 @@ export default function App() {
             products={state.products}
             sellerReviews={state.sellerReviews}
             currentUserUid={firebaseUser?.uid || null}
+            onOpenSellModal={handleSellProductClick}
             onSelectProduct={(p, scope, orderedList) =>
               handleOpenProductQuickLook(p, scope, orderedList)
             }
@@ -2148,6 +2363,7 @@ export default function App() {
             reviews={state.reviews}
             requests={state.requests}
             customer={customer}
+            onLoadExtraPriceFiles={loadProviderPriceListFilesInCloud}
             onBack={() => setView('home')}
             onContactInApp={(prov, initialDraftMessage) =>
               handleStartConversation({
@@ -2231,10 +2447,7 @@ export default function App() {
             onOpenProvider={(id) => handleOpenFullProfile(id)}
             onSelectProduct={(p) => setSelectedProduct(p)}
             onEditProduct={handleOpenEditProduct}
-            onOpenSellModal={() => {
-              setEditingProduct(null);
-              setShowSellModal(true);
-            }}
+            onOpenSellModal={handleSellProductClick}
             unreadMessagesCount={unreadMessagesCount}
             onOpenMessages={() => setView('messages')}
           />
@@ -2245,6 +2458,7 @@ export default function App() {
           <ProviderDashboard
             providers={state.providers}
             products={state.products}
+            conversations={conversations}
             currentUserUid={firebaseUser?.uid || null}
             isAdmin={isAdmin}
             isSignedIn={Boolean(firebaseUser)}
@@ -2257,15 +2471,19 @@ export default function App() {
             reviews={state.reviews}
             monthlyPriceZar={state.subscriptionMonthlyPriceZar}
             integrationStatus={integrationStatus}
-            onStartNewProvider={() => setView('onboarding')}
-            onOpenSellModal={() => {
-              setEditingProduct(null);
-              setShowSellModal(true);
-            }}
+            activeBan={isAdmin ? null : activeBan}
+            banAppeals={state.banAppeals}
+            onSubmitBanAppeal={handleSubmitBanAppeal}
+            onStartNewProvider={handleAddMyServicesClick}
+            onOpenSellModal={handleSellProductClick}
             onSelectProduct={(p) => setSelectedProduct(p)}
             onEditProduct={handleOpenEditProduct}
             onToggleProductSold={handleToggleProductSold}
             onDeleteProduct={handleDeleteProduct}
+            onDeleteProvider={(providerId, reason) =>
+              handleDeleteProvider(providerId, reason, 'owner')
+            }
+            onLoadExtraPriceFiles={loadProviderPriceListFilesInCloud}
             onUpdateRequestStatus={async (requestId, status) => {
               await updateRequestStatusInCloud(requestId, status);
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
@@ -2316,11 +2534,18 @@ export default function App() {
             userEmail={firebaseUser?.email || ''}
             userName={firebaseUser?.displayName || ''}
             integrationStatus={integrationStatus}
+            activeBan={isAdmin ? null : activeBan}
+            banAppeals={state.banAppeals}
+            onSubmitBanAppeal={handleSubmitBanAppeal}
+            onCheckBanForSignup={handleCheckBanForSignup}
             onSignIn={handleSignIn}
             onCancel={() => setView('provider')}
+            onBackToHome={() => setView('home')}
             onCompleteSignup={async (providerData: Partial<ProviderProfile>) => {
               if (!firebaseUser) throw new Error('Please sign in with Google first.');
-              const created = await createProviderInCloud(firebaseUser.uid, providerData);
+              const created = await createProviderInCloud(firebaseUser.uid, providerData, {
+                autoApproveListings: state.autoApproveListings,
+              });
               await refreshCloud(firebaseUser.uid, isAdmin);
               setSelectedProviderId(created.id);
               return created;
@@ -2337,6 +2562,20 @@ export default function App() {
             isSignedIn={Boolean(firebaseUser)}
             cloudSeeded={cloudSeeded}
             integrationStatus={integrationStatus}
+            autoApproveListings={Boolean(state.autoApproveListings)}
+            autoApproveUpdatedAt={state.autoApproveUpdatedAt}
+            onToggleAutoApprove={async (enabled: boolean) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false);
+              }
+              const updatedAt = await adminUpdateAutoApproveInCloud(enabled);
+              setState((prev) => ({
+                ...prev,
+                autoApproveListings: enabled,
+                autoApproveUpdatedAt: updatedAt,
+              }));
+              if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
+            }}
             telemetry={telemetry}
             telemetryLoading={telemetryLoading}
             telemetryError={telemetryError}
@@ -2458,6 +2697,11 @@ export default function App() {
             onDeleteProduct={async (productId) => {
               await handleDeleteProduct(productId);
             }}
+            onDeleteProvider={(provider, reason) =>
+              handleDeleteProvider(provider, reason, 'admin')
+            }
+            onBanUser={handleAdminBanUser}
+            onResolveBanAppeal={handleAdminResolveBanAppeal}
             onResetDemoData={async () => {
               await seedSampleDirectoryToCloud(true);
               if (firebaseUser) await refreshCloud(firebaseUser.uid, isAdmin);
@@ -2622,11 +2866,15 @@ export default function App() {
                 <h2 className="font-display text-xl font-bold text-[#181A1B]">
                   {postLoginView === 'onboarding'
                     ? 'Sign in to add your services'
+                    : postLoginView === 'sell'
+                    ? 'Sign in to sell an item for free'
                     : 'Choose how you want to sign in'}
                 </h2>
                 <p className="text-xs text-[#5E6266] mt-0.5">
                   {postLoginView === 'onboarding'
                     ? 'Sign in with Google and you will go straight to setting up your local service listing.'
+                    : postLoginView === 'sell'
+                    ? 'Sign in with Google first so buyers can contact you through 8420 Pages and only you can edit or mark your item Sold.'
                     : 'Browsing the directory is always free with no login needed.'}
                 </p>
               </div>
@@ -2658,7 +2906,7 @@ export default function App() {
                   <h3 className="font-semibold text-sm text-[#181A1B]">Customer Account</h3>
                 </div>
                 <p className="text-xs text-[#5E6266]">
-                  Book local providers, track your service requests, and leave verified reviews.
+                  Book local providers, post items for free in Buy &amp; Sell, and message sellers.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -2669,9 +2917,13 @@ export default function App() {
                     {firebaseUser
                       ? postLoginView === 'onboarding'
                         ? 'Continue to Add Services'
+                        : postLoginView === 'sell'
+                        ? 'Continue to Sell an Item'
                         : 'Open My Bookings'
                       : postLoginView === 'onboarding'
                       ? 'Sign in & Add Services'
+                      : postLoginView === 'sell'
+                      ? 'Sign in & Sell Item'
                       : 'Sign in as Customer'}
                   </button>
                   {firebaseUser && (
@@ -2705,9 +2957,13 @@ export default function App() {
                     {firebaseUser
                       ? postLoginView === 'onboarding'
                         ? 'Continue to Add My Services'
+                        : postLoginView === 'sell'
+                        ? 'Continue to Sell an Item'
                         : 'Open Business Portal'
                       : postLoginView === 'onboarding'
                       ? 'Sign in & Add My Services'
+                      : postLoginView === 'sell'
+                      ? 'Sign in & Sell Item'
                       : 'Sign in as Business Owner'}
                   </button>
                   {firebaseUser && (
@@ -2856,6 +3112,36 @@ export default function App() {
       )}
       {showShareModal && (
         <ShareAppModal onClose={() => setShowShareModal(false)} />
+      )}
+      {showBanModal && activeBan && !isAdmin && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Account suspended notice"
+        >
+          <div className="w-full max-w-xl bg-white rounded-2xl border border-[#E5E3DC] p-4 sm:p-5 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-bold text-[#181A1B]">
+                Listing Restricted · Account Status
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowBanModal(false)}
+                className="min-h-[34px] min-w-[34px] rounded-xl border border-[#E5E3DC] flex items-center justify-center cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <BanNoticeCard
+              ban={activeBan}
+              existingAppeals={state.banAppeals}
+              onSubmitAppeal={handleSubmitBanAppeal}
+              onBack={() => setShowBanModal(false)}
+            />
+          </div>
+        </div>
       )}
       <OfflineIndicator />
     </div>

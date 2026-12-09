@@ -777,15 +777,51 @@ export function ensureZarCurrencyText(raw: string): string {
   if (!trimmed) return '';
   // Replace repeated R prefixes before numbers (e.g., RR 150 or R R150 -> R 150)
   let out = trimmed.replace(/\b[rR]+(?:\s+[rR]+)*\s*(\d)/g, 'R $1');
-  // Prefix standalone numbers that do not already have R before them (e.g., "150 - 300" -> "R 150 - R 300")
-  out = out.replace(/(^|[\s\-–—(/])(\d[\d,\s]*(?:\.\d{1,2})?)/g, (match, prefix: string, num: string, offset: number, full: string) => {
-    const before = full.slice(0, offset + prefix.length);
-    if (/[rR]\s*$/.test(before)) {
-      return match;
+  // Prefix standalone numbers that represent prices (avoiding dimensions/times/units like 20cm, 12:00, 6 pack)
+  out = out.replace(
+    /(^|[\s\-–—(/])(\d[\d,\s]*(?:\.\d{1,2})?)(?!\s*(?:cm\b|mm\b|kg\b|ml\b|hrs?\b|hours?\b|mins?\b|minutes?\b|days?\b|weeks?\b|months?\b|pack\b|pcs?\b|x\b|:))/gi,
+    (match, prefix: string, num: string, offset: number, full: string) => {
+      const before = full.slice(0, offset + prefix.length);
+      if (/[rR]\s*$/.test(before)) {
+        return match;
+      }
+      return `${prefix}R ${num.trim()}`;
     }
-    return `${prefix}R ${num.trim()}`;
-  });
+  );
   return out.replace(/\b[rR]\s+[rR]\s*/g, 'R ').replace(/\s{2,}/g, ' ').trim();
+}
+
+/**
+ * Formats multi-line typed open price lists cleanly:
+ * collapses duplicate "RR", keeps quantities like "Box of 6 cupcakes" untouched,
+ * and ensures price amounts start with "R ".
+ */
+export function ensureTypedPriceListCurrency(raw: string): string {
+  return raw
+    .split('\n')
+    .map((rawLine) => {
+      const line = rawLine.trimEnd();
+      if (!line.trim()) return line;
+      let out = line.replace(/\b[rR]+(?:\s+[rR]+)*\s*(\d)/g, 'R $1');
+      // Add R before standalone price-only lines (e.g. "150" or "150 - 300")
+      if (/^\s*(?:•|-|\*)?\s*\d[\d,\s]*(?:[-–—]\s*\d[\d,\s]*)?\s*$/.test(out)) {
+        out = out.replace(
+          /(\d[\d,\s]*)(?!\s*(?:cm\b|mm\b|kg\b|ml\b|hrs?\b|hours?\b|mins?\b|x\b))/gi,
+          (m, _g, off, str) => (/R\s*$/i.test(str.slice(0, off)) ? m : `R ${m.trim()}`)
+        );
+      } else {
+        // Add R after explicit price separators (: = - – — @ or "from ") when not a quantity/unit
+        out = out.replace(
+          /((?::|=|@|[-–—]|\bfrom)\s+)(\d[\d,\s]*(?:\.\d{1,2})?)(?!\s*(?:cm\b|mm\b|kg\b|ml\b|hrs?\b|hours?\b|mins?\b|minutes?\b|days?\b|weeks?\b|months?\b|pack\b|pcs?\b|cupcakes?\b|muffins?\b|layers?\b|boxes?\b|people\b|guests?\b|x\b|:))/gi,
+          (match, sep: string, num: string, off: number, full: string) => {
+            if (/R\s*$/i.test(full.slice(0, off + sep.length))) return match;
+            return `${sep}R ${num.trim()}`;
+          }
+        );
+      }
+      return out.replace(/\b[rR]\s+[rR]\s*/g, 'R ');
+    })
+    .join('\n');
 }
 
 export function formatServicePriceDisplay(item: ServiceItem): string {

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, Check, ChevronDown, Layers, MapPin, Search, Star, X } from 'lucide-react';
+import { Camera, Check, ChevronDown, Layers, MapPin, Plus, Search, Star, X } from 'lucide-react';
 import { MarketplaceProduct, ProductCondition, SellerReview } from '../types';
 import { mergeCategoryLists, PRODUCT_CATEGORIES } from '../data/seedData';
 import {
@@ -138,6 +138,7 @@ interface ProductsMarketplaceProps {
   products: MarketplaceProduct[];
   sellerReviews: SellerReview[];
   currentUserUid: string | null;
+  onOpenSellModal: () => void;
   onSelectProduct: (
     product: MarketplaceProduct,
     activeCategoryScope: string,
@@ -149,6 +150,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
   products,
   sellerReviews,
   currentUserUid,
+  onOpenSellModal,
   onSelectProduct,
 }) => {
   const [searchText, setSearchText] = useState('');
@@ -322,8 +324,8 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
 
   return (
     <div className="space-y-4 md:space-y-6">
-      {/* Clean Buy & Sell Intro Banner (no count badge or sell CTA here) */}
-      <section className="bg-white rounded-2xl md:rounded-3xl border border-[#E5E3DC] p-4 sm:p-6 md:p-7">
+      {/* Clean Buy & Sell Intro Banner */}
+      <section className="bg-white rounded-2xl md:rounded-3xl border border-[#E5E3DC] p-4 sm:p-6 md:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1 md:space-y-1.5 max-w-2xl">
           <p className="text-xs md:text-sm font-semibold text-[#1B5E3F]">
             Postmasburg (8420) Buy &amp; Sell
@@ -333,9 +335,17 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
           </h1>
           <p className="hidden sm:block text-sm md:text-base text-[#42464A] leading-relaxed">
             Pick a category to swipe right through electronics, furniture, appliances, or tools — or
-            browse everything across Postmasburg.
+            post your own item for free in seconds.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={onOpenSellModal}
+          className="min-h-[44px] md:min-h-[48px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+        >
+          <Plus className="w-4 h-4" />
+          <span>Sell an Item (Free)</span>
+        </button>
       </section>
 
       {/* Search + Clean Dropdown Filter & Sort Controls */}

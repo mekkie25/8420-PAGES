@@ -43,6 +43,7 @@ import {
   inferPhotoSubCategory,
   inferServiceSubCategory,
 } from '../utils/categoryExperiences';
+import { HumanCheckBox } from './HumanCheckBox';
 import {
   getVisiblePublicSections,
   parseLegacyQualifications,
@@ -62,6 +63,7 @@ interface ProviderProfilePageProps {
   requests: ServiceRequest[];
   customer: CustomerAccount;
   isPreview?: boolean;
+  onLoadExtraPriceFiles?: (providerId: string) => Promise<AttachmentDoc[]>;
   onBack: () => void;
   onContactInApp: (provider: ProviderProfile, initialDraftMessage?: string) => void | Promise<void>;
   onSendRequest: (payload: {
@@ -111,16 +113,57 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   requests: _requests,
   customer,
   isPreview = false,
+  onLoadExtraPriceFiles,
   onBack,
   onContactInApp,
   onSendRequest,
   onReportReview,
   onFlagProvider,
 }) => {
+  const [extraPriceFiles, setExtraPriceFiles] = useState<AttachmentDoc[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setExtraPriceFiles([]);
+    if (isPreview || !provider.hasExtraPriceFiles || !onLoadExtraPriceFiles) {
+      return;
+    }
+    onLoadExtraPriceFiles(provider.id)
+      .then((docs) => {
+        if (!cancelled && Array.isArray(docs)) {
+          setExtraPriceFiles(docs);
+        }
+      })
+      .catch(() => {
+        // Non-fatal fallback to inline attachments
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [provider.id, provider.hasExtraPriceFiles, isPreview, onLoadExtraPriceFiles]);
+
+  const mergedPriceAttachments = (() => {
+    const map = new Map<string, AttachmentDoc>();
+    for (const doc of provider.priceListAttachments || []) {
+      map.set(doc.id, doc);
+    }
+    for (const doc of extraPriceFiles) {
+      if (!map.has(doc.id)) {
+        map.set(doc.id, doc);
+      }
+    }
+    return Array.from(map.values());
+  })();
+
+  const effectiveProvider: ProviderProfile =
+    mergedPriceAttachments.length !== (provider.priceListAttachments?.length ?? 0)
+      ? { ...provider, priceListAttachments: mergedPriceAttachments }
+      : provider;
+
   const visibleReviews = reviews.filter(
     (r) => r.providerId === provider.id && !r.hiddenByAdmin
   );
-  const visibleSections = getVisiblePublicSections(provider, visibleReviews);
+  const visibleSections = getVisiblePublicSections(effectiveProvider, visibleReviews);
 
   const [activeSectionId, setActiveSectionId] = useState<string>(
     visibleSections[0]?.id || ''
@@ -135,6 +178,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
     phone: provider.phone,
     email: provider.email,
     websiteUrl: provider.websiteUrl,
+    customLinks: provider.customLinks,
     workingHours: provider.workingHours,
     workingSchedule: provider.workingSchedule,
     specialOccasions: provider.specialOccasions,
@@ -166,6 +210,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   const [details, setDetails] = useState('');
   const [preferredTime, setPreferredTime] = useState('This week, morning or afternoon');
   const [area, setArea] = useState(customer.area || 'Postmasburg Town Centre');
+  const [notRobotChecked, setNotRobotChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sentSuccess, setSentSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -183,6 +228,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
     setCoverFailed(false);
     setHeaderNotice(null);
     setShowBookingModal(false);
+    setNotRobotChecked(false);
     setSelectedService(provider.services[0]?.name || 'General enquiry');
     setDetails('');
     setSentSuccess(false);
@@ -214,6 +260,10 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   const handleSubmitBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    if (!isPreview && !notRobotChecked) {
+      setErrorMsg('Please tick "I\'m not a robot" before sending your booking request.');
+      return;
+    }
     if (isPreview) {
       setSentSuccess(true);
       return;
@@ -229,6 +279,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
       });
       setSentSuccess(true);
       setDetails('');
+      setNotRobotChecked(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not send your booking.');
     } finally {
@@ -308,15 +359,16 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
               </section>
             )}
 
-            {(provider.services.length > 0 ||
-              Boolean(provider.typedPriceList?.trim()) ||
-              (provider.priceListAttachments?.length ?? 0) > 0) && (
+            {(effectiveProvider.services.length > 0 ||
+              Boolean(effectiveProvider.typedPriceList?.trim()) ||
+              (effectiveProvider.priceListAttachments?.length ?? 0) > 0) && (
               <WhatWeDoShowcase
-                provider={provider}
-                allowInAppChat={provider.allowInAppChat !== false}
+                provider={effectiveProvider}
+                allowInAppChat={effectiveProvider.allowInAppChat !== false}
                 onBookWithQuote={(serviceNeeded, quoteSummaryDetails) => {
                   setSelectedService(serviceNeeded);
                   setDetails(quoteSummaryDetails);
+                  setNotRobotChecked(false);
                   setSentSuccess(false);
                   setShowBookingModal(true);
                 }}
@@ -588,19 +640,32 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                 </div>
               </div>
 
-              {contactEval.website.available && contactEval.website.href && (
+              {contactEval.links.length > 0 && (
                 <div className="py-4 flex items-start gap-3">
                   <Globe size={20} className="text-[#1B5E3F] shrink-0 mt-1" />
-                  <div>
-                    <p className="text-sm text-[#5E6266]">Business website</p>
-                    <a
-                      href={contactEval.website.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-lg font-medium text-[#1B5E3F] underline mt-0.5 inline-block break-all"
-                    >
-                      {contactEval.website.href}
-                    </a>
+                  <div className="space-y-2 min-w-0 flex-1">
+                    <p className="text-sm text-[#5E6266]">
+                      {contactEval.links.length > 1
+                        ? 'Business links & portfolios'
+                        : 'Business website / link'}
+                    </p>
+                    <div className="space-y-1.5">
+                      {contactEval.links.map((link) => (
+                        <div key={link.id} className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-2">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
+                            {link.label}:
+                          </span>
+                          <a
+                            href={link.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-base sm:text-lg font-medium text-[#1B5E3F] underline break-all"
+                          >
+                            {link.href}
+                          </a>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}
@@ -1673,6 +1738,14 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {!isPreview && (
+                  <HumanCheckBox
+                    checked={notRobotChecked}
+                    onChange={setNotRobotChecked}
+                    id="booking-human-check"
+                  />
+                )}
 
                 {errorMsg && (
                   <p className="text-sm text-[#B91C1C] bg-[#FEF2F2] px-4 py-3 rounded-xl">

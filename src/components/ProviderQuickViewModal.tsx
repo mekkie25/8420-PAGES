@@ -76,6 +76,7 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
               src={provider.profilePhoto}
               name={provider.businessName}
               sizeClass="w-14 h-14"
+              shape={provider.avatarShape}
             />
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">

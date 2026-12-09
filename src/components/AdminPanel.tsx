@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Ban,
   Banknote,
   Building2,
   CheckCircle2,
   CloudUpload,
   Download,
   EyeOff,
+  FileCheck2,
   Flag,
   FolderPlus,
   LayoutDashboard,
@@ -19,10 +21,12 @@ import {
   ShoppingBag,
   Trash2,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
   AdminTelemetryPayload,
+  BanAppeal,
   IntegrationStatus,
   ListingFlag,
   MarketplaceProduct,
@@ -38,6 +42,7 @@ import {
   DailySeriesRow,
   MultiSeriesTrendChart,
 } from './OwnerAnalyticsCharts';
+import { WaveLoader } from './WaveLoader';
 
 interface AdminPanelProps {
   state: MarketplaceState;
@@ -76,7 +81,24 @@ interface AdminPanelProps {
     note?: string
   ) => Promise<void>;
   onDeleteProduct: (productId: string) => Promise<void>;
+  onDeleteProvider?: (provider: ProviderProfile, reason: string) => Promise<void>;
+  onBanUser?: (payload: {
+    targetUid: string;
+    targetEmail?: string;
+    targetPhone?: string;
+    targetIdNumberHash?: string;
+    targetBusinessName?: string;
+    reason: string;
+  }) => Promise<void>;
+  onResolveBanAppeal?: (
+    appeal: BanAppeal,
+    decision: 'reinstated' | 'rejected',
+    adminNote?: string
+  ) => Promise<void>;
   onResetDemoData: () => Promise<void>;
+  autoApproveListings?: boolean;
+  autoApproveUpdatedAt?: string;
+  onToggleAutoApprove?: (enabled: boolean) => Promise<void>;
 }
 
 type AdminSection =
@@ -162,7 +184,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onHandleReport,
   onHandleListingFlag,
   onDeleteProduct,
+  onDeleteProvider,
+  onBanUser,
+  onResolveBanAppeal,
   onResetDemoData,
+  autoApproveListings = false,
+  autoApproveUpdatedAt = '',
+  onToggleAutoApprove,
 }) => {
   const [section, setSection] = useState<AdminSection>('overview');
   const [providerFilter, setProviderFilter] = useState<
@@ -173,6 +201,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [flagFilter, setFlagFilter] = useState<'all' | 'open' | 'resolved'>('open');
   const [userSearch, setUserSearch] = useState('');
   const [flagNotes, setFlagNotes] = useState<Record<string, string>>({});
+  const [appealNotes, setAppealNotes] = useState<Record<string, string>>({});
   const [priceDraft, setPriceDraft] = useState(String(state.subscriptionMonthlyPriceZar));
   const [newCategory, setNewCategory] = useState('');
   const [renaming, setRenaming] = useState<{ oldName: string; value: string } | null>(null);
@@ -182,6 +211,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Admin 5-digit safety delete business modal
+  const [deleteTargetProvider, setDeleteTargetProvider] = useState<ProviderProfile | null>(null);
+  const [deleteSafetyCode, setDeleteSafetyCode] = useState('');
+  const [deleteSafetyInput, setDeleteSafetyInput] = useState('');
+  const [deleteReasonInput, setDeleteReasonInput] = useState('');
+  const [deleteModalError, setDeleteModalError] = useState('');
+
+  // Admin ban account modal
+  const [banTarget, setBanTarget] = useState<{
+    targetUid: string;
+    targetEmail?: string;
+    targetPhone?: string;
+    targetIdNumberHash?: string;
+    targetBusinessName?: string;
+    label: string;
+  } | null>(null);
+  const [banReasonInput, setBanReasonInput] = useState('');
+  const [banModalError, setBanModalError] = useState('');
 
   const liveProviders = useMemo(
     () => state.providers.filter((p) => isProviderLive(p)),
@@ -208,7 +256,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     () => state.reports.filter((r) => r.status === 'open'),
     [state.reports]
   );
-  const totalOpenModeration = openListingFlags.length + openReviewReports.length;
+  const openBanAppeals = useMemo(
+    () => (state.banAppeals || []).filter((a) => a.status === 'open'),
+    [state.banAppeals]
+  );
+  const activeBans = useMemo(
+    () => (state.bans || []).filter((b) => b.status === 'active'),
+    [state.bans]
+  );
+  const totalOpenModeration =
+    openListingFlags.length + openReviewReports.length + openBanAppeals.length;
 
   const monthlyRecurringRevenue =
     activePaidProviders.length * state.subscriptionMonthlyPriceZar;
@@ -625,6 +682,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             Live server telemetry note: {telemetryError}
           </div>
         )}
+        {telemetryLoading && (
+          <div className="bg-white rounded-2xl border border-[#E5E3DC] px-4 py-2">
+            <WaveLoader size="sm" label="Refreshing live telemetry..." />
+          </div>
+        )}
 
         {/* ============================================================== */}
         {/* 1. OVERVIEW & PULSE                                            */}
@@ -760,6 +822,54 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </section>
             )}
 
+            {/* Auto-Approve Listings Policy Switch */}
+            <section className="bg-white rounded-2xl border border-[#E5E3DC] p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display text-base font-bold text-[#181A1B]">
+                    Auto-Approve New Business Listings
+                  </h2>
+                  <span
+                    className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-bold ${
+                      autoApproveListings
+                        ? 'bg-[#EEF5F0] text-[#1B5E3F]'
+                        : 'bg-[#FEF3C7] text-[#B45309]'
+                    }`}
+                  >
+                    {autoApproveListings ? 'ON · INSTANT APPROVAL' : 'OFF · MANUAL REVIEW (0–3 DAYS)'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#5E6266] max-w-2xl leading-relaxed">
+                  When enabled, new phone-verified business profiles go live immediately upon signup
+                  (0–3 business days manual queue skipped). Automated{' '}
+                  <strong>Restriction Mode</strong> profanity, illegal goods, weapons, adult
+                  services, and scam screening remains strictly enforced before approval.
+                  {autoApproveUpdatedAt ? ` Last updated: ${autoApproveUpdatedAt.slice(0, 10)}.` : ''}
+                </p>
+              </div>
+              {onToggleAutoApprove && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    handleAction(
+                      () => onToggleAutoApprove(!autoApproveListings),
+                      !autoApproveListings
+                        ? 'Auto-Approve enabled: safe new businesses approve automatically.'
+                        : 'Auto-Approve disabled: new businesses require manual review (0–3 business days).'
+                    )
+                  }
+                  className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    autoApproveListings
+                      ? 'bg-[#181A1B] hover:bg-[#2C2F31] text-white'
+                      : 'bg-[#1B5E3F] hover:bg-[#154A31] text-white'
+                  }`}
+                >
+                  {autoApproveListings ? 'Switch to Manual Approval' : 'Turn Auto-Approve ON'}
+                </button>
+              )}
+            </section>
+
             {/* 14-Day Traffic, Signups & Listings Chart */}
             <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F0EEE8] pb-3">
@@ -831,6 +941,139 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         {/* ============================================================== */}
         {section === 'flags' && (
           <div className="space-y-6">
+            {/* Blocked Accounts & Appeals */}
+            <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
+              <div className="border-b border-[#F0EEE8] pb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#181A1B] inline-flex items-center gap-2">
+                    <Ban size={18} className="text-[#DC2626]" />
+                    <span>
+                      Blocked Accounts &amp; Appeals ({activeBans.length} active bans ·{' '}
+                      {openBanAppeals.length} open appeals)
+                    </span>
+                  </h2>
+                  <p className="text-xs text-[#5E6266]">
+                    Accounts banned by UID, email, phone, and hashed SA ID. Review appeals below
+                    and reinstate or decline.
+                  </p>
+                </div>
+              </div>
+
+              {(state.banAppeals || []).length === 0 ? (
+                <p className="text-sm text-[#5E6266]">
+                  {activeBans.length === 0
+                    ? 'No blocked accounts or ban appeals on record.'
+                    : `${activeBans.length} active account suspension(s) — no appeals submitted yet.`}
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {(state.banAppeals || []).map((appeal) => {
+                    const linkedBan = (state.bans || []).find((b) => b.id === appeal.banId);
+                    return (
+                      <article
+                        key={appeal.id}
+                        className={`p-4 rounded-xl border space-y-2.5 ${
+                          appeal.status === 'open'
+                            ? 'border-[#F5E0A3] bg-[#FEF9EC]/60'
+                            : 'border-[#E5E3DC] bg-white'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-sm">
+                            <span className="font-semibold text-[#181A1B]">
+                              {appeal.appellantName}
+                            </span>{' '}
+                            <span className="text-xs font-mono text-[#5E6266]">
+                              · UID {appeal.uid.slice(0, 12)} · {appeal.createdAt}
+                              {appeal.phone ? ` · ${appeal.phone}` : ''}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-xs font-mono font-bold px-2 py-0.5 rounded-md ${
+                              appeal.status === 'open'
+                                ? 'bg-[#FEF3C7] text-[#B45309]'
+                                : appeal.status === 'reinstated'
+                                ? 'bg-[#EEF5F0] text-[#1B5E3F]'
+                                : 'bg-[#FEE2E2] text-[#B91C1C]'
+                            }`}
+                          >
+                            {appeal.status.toUpperCase()}
+                          </span>
+                        </div>
+                        {linkedBan && (
+                          <p className="text-xs text-[#B91C1C]">
+                            <strong>Original Ban Reason:</strong> {linkedBan.reason}
+                          </p>
+                        )}
+                        <p className="text-sm text-[#181A1B] bg-white p-3 rounded-lg border border-[#E5E3DC]">
+                          {appeal.message}
+                        </p>
+                        {appeal.adminNote && (
+                          <p className="text-xs text-[#1B5E3F] font-medium">
+                            Decision note: {appeal.adminNote}
+                          </p>
+                        )}
+                        {appeal.status === 'open' && onResolveBanAppeal && (
+                          <div className="space-y-2 pt-1">
+                            <input
+                              type="text"
+                              value={appealNotes[appeal.id] || ''}
+                              onChange={(e) =>
+                                setAppealNotes((prev) => ({
+                                  ...prev,
+                                  [appeal.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Optional decision message shown to the user..."
+                              className="w-full min-h-[38px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-xs"
+                            />
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleAction(
+                                    () =>
+                                      onResolveBanAppeal(
+                                        appeal,
+                                        'reinstated',
+                                        appealNotes[appeal.id]
+                                      ),
+                                    `Reinstated account for ${appeal.appellantName}.`
+                                  )
+                                }
+                                className="min-h-[38px] px-3.5 rounded-xl bg-[#1B5E3F] text-white text-xs font-semibold cursor-pointer"
+                              >
+                                Reinstate User
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleAction(
+                                    () =>
+                                      onResolveBanAppeal(
+                                        appeal,
+                                        'rejected',
+                                        appealNotes[appeal.id]
+                                      ),
+                                    `Declined appeal for ${appeal.appellantName}.`
+                                  )
+                                }
+                                className="min-h-[38px] px-3.5 rounded-xl border border-[#FECACA] text-[#B91C1C] text-xs font-semibold cursor-pointer"
+                              >
+                                Reject Appeal
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
             {/* Business & Product Legitimacy Flags */}
             <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#F0EEE8] pb-4">
@@ -1332,8 +1575,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           <td className="py-2.5 pr-4 font-mono tabular-nums text-[#5E6266]">
                             {pay.createdAt}
                           </td>
-                          <td className="py-2.5 px-3 font-semibold text-[#181A1B]">
-                            {pay.businessName}
+                          <td className="py-2.5 px-3">
+                            <p className="font-semibold text-[#181A1B]">{pay.businessName}</p>
+                            {pay.termsConsent && (
+                              <p className="text-[11px] font-mono text-[#1B5E3F] mt-0.5">
+                                Legal consent signed: {pay.termsConsent.signerName} ·{' '}
+                                {pay.termsConsent.acceptedAt.slice(0, 10)} (v{pay.termsConsent.version})
+                              </p>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 font-mono uppercase text-[#42464A]">
                             {pay.gateway}
@@ -1569,7 +1818,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     >
                       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                         <div className="flex items-start gap-3.5">
-                          <ProviderAvatar src={p.profilePhoto} name={p.businessName} />
+                          <ProviderAvatar
+                            src={p.profilePhoto}
+                            name={p.businessName}
+                            shape={p.avatarShape}
+                          />
                           <div>
                             <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E6266]">
                               <span className="font-semibold text-[#181A1B]">{p.category}</span>
@@ -1591,6 +1844,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               >
                                 Sub: {p.subscriptionStatus}
                               </span>
+                              {p.termsConsent?.acceptedAt && (
+                                <>
+                                  <span>·</span>
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EEF5F0] text-[#1B5E3F] font-mono text-[11px] font-semibold">
+                                    <FileCheck2 size={11} />
+                                    Terms signed {p.termsConsent.acceptedAt.slice(0, 10)}
+                                  </span>
+                                </>
+                              )}
                               {flagCount > 0 && (
                                 <>
                                   <span>·</span>
@@ -1693,12 +1955,82 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               ? 'Mark sub expired'
                               : 'Activate sub'}
                           </button>
+
+                          {onBanUser && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setBanReasonInput(rejectDrafts[p.id] || '');
+                                setBanModalError('');
+                                setBanTarget({
+                                  targetUid: p.ownerUid,
+                                  targetEmail: p.email,
+                                  targetPhone: p.phone,
+                                  targetIdNumberHash: p.idNumberHash,
+                                  targetBusinessName: p.businessName,
+                                  label: `${p.businessName} (${p.ownerName})`,
+                                });
+                              }}
+                              className="min-h-[40px] px-3 rounded-xl border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Ban size={13} />
+                              <span>Ban User</span>
+                            </button>
+                          )}
+
+                          {onDeleteProvider && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setDeleteSafetyCode(String(Math.floor(10000 + Math.random() * 90000)));
+                                setDeleteSafetyInput('');
+                                setDeleteReasonInput('');
+                                setDeleteModalError('');
+                                setDeleteTargetProvider(p);
+                              }}
+                              className="min-h-[40px] px-3 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                              <span>Delete</span>
+                            </button>
+                          )}
                         </div>
                       </div>
 
                       {isExpanded && (
                         <div className="pt-4 border-t border-[#F0EEE8] space-y-4 text-sm">
                           <p className="text-[#42464A]">{p.description}</p>
+                          {p.termsConsent ? (
+                            <div className="p-3.5 rounded-xl bg-[#EEF5F0]/70 border border-[#C6DFCD] space-y-1.5 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-[#1B5E3F] inline-flex items-center gap-1.5">
+                                  <FileCheck2 size={14} />
+                                  Legal Terms &amp; Billing Consent Proof
+                                </span>
+                                <span className="font-mono text-[11px] text-[#42464A]">
+                                  Version {p.termsConsent.version} · Signed{' '}
+                                  {p.termsConsent.acceptedAt}
+                                </span>
+                              </div>
+                              <p className="text-[#181A1B]">
+                                <strong>Signed by:</strong> {p.termsConsent.signerName} ·{' '}
+                                <strong>Plan:</strong>{' '}
+                                {p.termsConsent.planType === 'monthly_recurring'
+                                  ? `Monthly recurring (Debit Day ${p.termsConsent.billingDayOfMonth || 1})`
+                                  : p.termsConsent.planType === 'multi_month'
+                                  ? `${p.termsConsent.months} months advance`
+                                  : '1-month standard'}{' '}
+                                · <strong>Total:</strong> R{p.termsConsent.totalAmountZar}
+                              </p>
+                              <p className="text-[#42464A]">{p.termsConsent.summary}</p>
+                            </div>
+                          ) : (
+                            <p className="text-xs font-mono text-[#6B7075] bg-[#FAF9F6] border border-[#E5E3DC] rounded-xl px-3 py-2">
+                              No digital payment terms consent record captured for this listing yet.
+                            </p>
+                          )}
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             {p.workPhotos.map((wp) => (
                               <WorkPhotoTile key={wp.id} url={wp.url} caption={wp.caption} />
@@ -1793,23 +2125,86 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            handleAction(
-                              () => onDeleteProduct(prod.id),
-                              `Removed "${prod.title}" from Buy & Sell.`
-                            )
-                          }
-                          className="min-h-[38px] px-3.5 rounded-xl border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-center"
-                        >
-                          <Trash2 size={14} />
-                          <span>Remove Item</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+                          {onBanUser && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setBanReasonInput('');
+                                setBanModalError('');
+                                setBanTarget({
+                                  targetUid: prod.sellerUid,
+                                  targetEmail: prod.sellerEmail,
+                                  targetPhone: prod.sellerPhone,
+                                  label: `${prod.sellerName} (Seller of ${prod.title})`,
+                                });
+                              }}
+                              className="min-h-[38px] px-3 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#B91C1C] hover:text-[#B91C1C] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Ban size={13} />
+                              <span>Ban Seller</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleAction(
+                                () => onDeleteProduct(prod.id),
+                                `Removed "${prod.title}" from Buy & Sell.`
+                              )
+                            }
+                            className="min-h-[38px] px-3.5 rounded-xl border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                            <span>Remove Item</span>
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </section>
+
+            {/* Deleted Businesses & Removal Reasons Audit */}
+            <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
+              <div className="border-b border-[#F0EEE8] pb-3">
+                <h2 className="font-display text-lg font-bold text-[#181A1B]">
+                  Deleted Businesses &amp; Closure Reasons ({(state.deletedBusinesses || []).length})
+                </h2>
+                <p className="text-xs text-[#5E6266]">
+                  Permanent record of why business profiles were closed by owners or removed by
+                  admin.
+                </p>
+              </div>
+              {(state.deletedBusinesses || []).length === 0 ? (
+                <p className="text-sm text-[#5E6266]">No deleted business records yet.</p>
+              ) : (
+                <div className="divide-y divide-[#F0EEE8]">
+                  {(state.deletedBusinesses || []).map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-semibold text-sm text-[#181A1B]">
+                          {rec.businessName}{' '}
+                          <span className="font-normal text-xs text-[#5E6266]">
+                            ({rec.category})
+                          </span>
+                        </p>
+                        <p className="text-[#42464A]">
+                          <strong>Reason:</strong> {rec.reason}
+                        </p>
+                      </div>
+                      <div className="font-mono text-[11px] text-[#5E6266] sm:text-right shrink-0">
+                        <p>Removed by: {rec.deletedByRole.toUpperCase()}</p>
+                        <p>{rec.deletedAt}</p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
@@ -2267,6 +2662,191 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Admin Confirm 5-Digit Safety Business Deletion Modal */}
+      {deleteTargetProvider && onDeleteProvider && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setDeleteModalError('');
+              if (deleteSafetyInput.trim() !== deleteSafetyCode) {
+                setDeleteModalError(`Enter the exact 5-digit safety number: ${deleteSafetyCode}`);
+                return;
+              }
+              if (deleteReasonInput.trim().length < 5) {
+                setDeleteModalError('Please enter a removal reason (at least 5 characters).');
+                return;
+              }
+              const target = deleteTargetProvider;
+              const reason = deleteReasonInput.trim();
+              await handleAction(
+                async () => {
+                  await onDeleteProvider(target, reason);
+                  setDeleteTargetProvider(null);
+                },
+                `Permanently deleted "${target.businessName}".`
+              );
+            }}
+            className="bg-white rounded-2xl border border-[#E5E3DC] max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#B91C1C]">
+                <AlertTriangle size={20} />
+                <h3 className="font-display text-lg font-bold">Delete Business Listing</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTargetProvider(null)}
+                className="p-1 rounded-lg hover:bg-[#F3F1EB] cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="text-xs sm:text-sm text-[#42464A]">
+              Permanently remove <strong>{deleteTargetProvider.businessName}</strong> from 8420
+              Pages. Enter the 5-digit safety number and state the reason.
+            </p>
+            <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] text-center">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[#5E6266] block">
+                Safety number
+              </span>
+              <span className="font-mono text-2xl font-bold tracking-widest text-[#181A1B]">
+                {deleteSafetyCode}
+              </span>
+            </div>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={5}
+              value={deleteSafetyInput}
+              onChange={(e) => setDeleteSafetyInput(e.target.value.replace(/\D/g, '').slice(0, 5))}
+              placeholder="Enter 5-digit safety number"
+              className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm font-mono"
+            />
+            <textarea
+              rows={2}
+              maxLength={400}
+              value={deleteReasonInput}
+              onChange={(e) => setDeleteReasonInput(e.target.value)}
+              placeholder="Reason for permanent deletion *"
+              className="w-full px-3.5 py-2 rounded-xl border border-[#D4D0C5] text-sm"
+            />
+            {deleteModalError && (
+              <p className="text-xs text-[#B91C1C] bg-[#FEF2F2] px-3 py-2 rounded-lg">
+                {deleteModalError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetProvider(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-[#D4D0C5] text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-semibold cursor-pointer"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Admin Ban / Suspend Account Modal */}
+      {banTarget && onBanUser && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBanModalError('');
+              if (banReasonInput.trim().length < 5) {
+                setBanModalError('Please write a clear ban reason (at least 5 characters).');
+                return;
+              }
+              const target = banTarget;
+              const reason = banReasonInput.trim();
+              await handleAction(
+                async () => {
+                  await onBanUser({
+                    targetUid: target.targetUid,
+                    targetEmail: target.targetEmail,
+                    targetPhone: target.targetPhone,
+                    targetIdNumberHash: target.targetIdNumberHash,
+                    targetBusinessName: target.targetBusinessName,
+                    reason,
+                  });
+                  setBanTarget(null);
+                },
+                `Banned & suspended account for ${target.label}.`
+              );
+            }}
+            className="bg-white rounded-2xl border border-[#E5E3DC] max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#B91C1C]">
+                <Ban size={20} />
+                <h3 className="font-display text-lg font-bold">Ban Account</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBanTarget(null)}
+                className="p-1 rounded-lg hover:bg-[#F3F1EB] cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="text-xs sm:text-sm text-[#42464A]">
+              Ban <strong>{banTarget.label}</strong>? This locks their account, email, phone number,
+              and verified SA ID hash against re-registering or posting listings until an appeal is
+              approved.
+            </p>
+            <textarea
+              rows={3}
+              maxLength={400}
+              value={banReasonInput}
+              onChange={(e) => setBanReasonInput(e.target.value)}
+              placeholder="Explain why this account is being banned (shown to user when appealing) *"
+              className="w-full px-3.5 py-2 rounded-xl border border-[#D4D0C5] text-sm"
+            />
+            {banModalError && (
+              <p className="text-xs text-[#B91C1C] bg-[#FEF2F2] px-3 py-2 rounded-lg">
+                {banModalError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBanTarget(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-[#D4D0C5] text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[40px] px-4 rounded-xl bg-[#B91C1C] text-white text-xs font-semibold cursor-pointer"
+              >
+                Confirm Account Ban
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

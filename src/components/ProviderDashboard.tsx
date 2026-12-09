@@ -31,6 +31,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AttachmentDoc,
+  BanAppeal,
+  BanRecord,
+  Conversation,
   IntegrationStatus,
   MarketplaceProduct,
   OpenTownRequest,
@@ -41,6 +45,7 @@ import {
   ServiceRequest,
   SubscriptionBillingPlan,
   SubscriptionBillingPlanType,
+  TermsConsentRecord,
 } from '../types';
 import { mergeCategoryLists } from '../data/seedData';
 import {
@@ -48,7 +53,7 @@ import {
   getProviderRatingStats,
   isProviderLive,
 } from '../utils/profileCompleteness';
-import { ProviderAvatar } from './PortfolioVisual';
+import { AVATAR_SHAPE_OPTIONS, ProviderAvatar } from './PortfolioVisual';
 import { CategorizedPhotosEditor, ServiceCatalogEditor } from './ProviderCatalogEditor';
 import { formatZarPrice, ProductCard } from './ProductsMarketplace';
 import { ProfileSectionsEditor } from './ProfileSectionsEditor';
@@ -59,6 +64,7 @@ import {
   formatQualificationSummary,
   getResolvedProfileSections,
 } from '../utils/profileSections';
+import { compressImageDataUrl, readFileAsDataUrl } from '../utils/attachmentHelpers';
 import { parseWorkingScheduleFromText } from '../utils/workingSchedule';
 import {
   buildSupportMailtoHref,
@@ -68,12 +74,15 @@ import {
 } from '../utils/saveDiagnostics';
 import { WorkingHoursEditor } from './WorkingHoursEditor';
 import { QualificationsEditor } from './QualificationsEditor';
-import { ImageCropModal, ImageCropMode } from './ImageCropModal';
+import { CustomLinksEditor, resolveEditableLinks } from './CustomLinksEditor';
+import { BanNoticeCard } from './BanNoticeCard';
+import { ImageCropApplyMeta, ImageCropModal, ImageCropMode } from './ImageCropModal';
 import { PaymentTermsModal } from './PaymentTermsModal';
 
 interface ProviderDashboardProps {
   providers: ProviderProfile[];
   products: MarketplaceProduct[];
+  conversations?: Conversation[];
   currentUserUid: string | null;
   isAdmin: boolean;
   isSignedIn: boolean;
@@ -86,12 +95,21 @@ interface ProviderDashboardProps {
   reviews: Review[];
   monthlyPriceZar: number;
   integrationStatus: IntegrationStatus;
+  activeBan?: BanRecord | null;
+  banAppeals?: BanAppeal[];
+  onSubmitBanAppeal?: (payload: {
+    ban: BanRecord;
+    message: string;
+    phone?: string;
+  }) => Promise<void>;
   onStartNewProvider: () => void;
   onOpenSellModal: () => void;
   onSelectProduct: (product: MarketplaceProduct) => void;
   onEditProduct?: (product: MarketplaceProduct) => void;
   onToggleProductSold: (product: MarketplaceProduct) => Promise<void>;
   onDeleteProduct: (productId: string) => Promise<void>;
+  onDeleteProvider?: (providerId: string, reason: string) => Promise<void>;
+  onLoadExtraPriceFiles?: (providerId: string) => Promise<AttachmentDoc[]>;
   onUpdateRequestStatus: (
     requestId: string,
     status: 'accepted' | 'declined' | 'provider_completed'
@@ -102,7 +120,8 @@ interface ProviderDashboardProps {
   onActivateCheckout: (
     provider: ProviderProfile,
     gateway: 'payfast' | 'yoco' | 'auto',
-    billingPlan?: SubscriptionBillingPlan
+    billingPlan?: SubscriptionBillingPlan,
+    termsConsent?: TermsConsentRecord
   ) => Promise<void>;
   onExpireSubscription: (providerId: string) => Promise<void>;
   unreadMessagesCount?: number;
@@ -128,6 +147,7 @@ const SAMPLE_WORK_PRESETS = [
 export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   providers,
   products,
+  conversations = [],
   currentUserUid,
   isAdmin,
   isSignedIn,
@@ -140,12 +160,17 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   reviews,
   monthlyPriceZar,
   integrationStatus,
+  activeBan = null,
+  banAppeals = [],
+  onSubmitBanAppeal,
   onStartNewProvider,
   onOpenSellModal,
   onSelectProduct,
   onEditProduct,
   onToggleProductSold,
   onDeleteProduct,
+  onDeleteProvider,
+  onLoadExtraPriceFiles,
   onUpdateRequestStatus,
   onReplyReview,
   onReportReview,
@@ -181,6 +206,14 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   const [draft, setDraft] = useState<ProviderProfile | null>(provider);
   const [showPublicPreview, setShowPublicPreview] = useState(false);
 
+  // Safe Business Deletion modal state (5-digit random safety number + mandatory reason)
+  const [deleteBusinessModalOpen, setDeleteBusinessModalOpen] = useState(false);
+  const [deleteSafetyCode, setDeleteSafetyCode] = useState('');
+  const [deleteSafetyInput, setDeleteSafetyInput] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteBusinessError, setDeleteBusinessError] = useState('');
+  const [deletingBusiness, setDeletingBusiness] = useState(false);
+
   const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem('8420_dashboard_autosave_enabled') !== 'false';
@@ -207,7 +240,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   const [subMonths, setSubMonths] = useState<number>(provider?.subscriptionPlan?.months || 10);
   const [subBillingDay, setSubBillingDay] = useState<number>(
     provider?.subscriptionPlan?.billingDayOfMonth ||
-      Math.min(28, Math.max(1, new Date().getDate()))
+      Math.min(31, Math.max(1, new Date().getDate()))
   );
   const [showSubTermsModal, setShowSubTermsModal] = useState(false);
 
@@ -273,6 +306,35 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
       setSubBillingDay(provider.subscriptionPlan.billingDayOfMonth);
     }
   }, [provider]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!provider?.id || !provider.hasExtraPriceFiles || !onLoadExtraPriceFiles) return;
+    onLoadExtraPriceFiles(provider.id)
+      .then((extraDocs) => {
+        if (cancelled || extraDocs.length === 0) return;
+        setDraft((prev) => {
+          if (!prev || prev.id !== provider.id) return prev;
+          const existing = prev.priceListAttachments || [];
+          const seen = new Set(existing.map((d) => d.id));
+          const merged = [...existing];
+          for (const d of extraDocs) {
+            if (!seen.has(d.id)) {
+              seen.add(d.id);
+              merged.push(d);
+            }
+          }
+          if (merged.length === existing.length) return prev;
+          return { ...prev, priceListAttachments: merged };
+        });
+      })
+      .catch(() => {
+        // Ignore overflow price file fetch error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [provider?.id, provider?.hasExtraPriceFiles, onLoadExtraPriceFiles]);
 
   useEffect(() => {
     try {
@@ -460,8 +522,13 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         phone: draft.phone.trim(),
         email: draft.email.trim(),
         profilePhoto: draft.profilePhoto,
+        ...(draft.avatarShape ? { avatarShape: draft.avatarShape } : {}),
         coverPhoto: draft.coverPhoto || '',
+        ...(draft.coverFitMode ? { coverFitMode: draft.coverFitMode } : {}),
+        ...(draft.coverAspectPreset ? { coverAspectPreset: draft.coverAspectPreset } : {}),
         workPhotos: draft.workPhotos,
+        typedPriceList: draft.typedPriceList || '',
+        priceListAttachments: draft.priceListAttachments || [],
         yearsExperience: Number(draft.yearsExperience) || 0,
         qualifications:
           (draft.qualificationsList && draft.qualificationsList.length > 0
@@ -476,8 +543,18 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         allowCall: draft.allowCall !== false,
         allowWhatsApp: draft.allowWhatsApp !== false,
         allowEmail: draft.allowEmail !== false,
-        websiteUrl: (draft.websiteUrl || '').trim(),
+        customLinks: (draft.customLinks || [])
+          .filter((l) => l.url && l.url.trim().length > 0)
+          .map((l) => ({
+            id: l.id,
+            label: l.label.trim() || 'Website Link',
+            url: l.url.trim(),
+          })),
+        websiteUrl:
+          (draft.customLinks && draft.customLinks[0]?.url?.trim()) ||
+          (draft.websiteUrl || '').trim(),
         profileSections: syncedSections,
+        ...(draft.termsConsent ? { termsConsent: draft.termsConsent } : {}),
       });
       try {
         localStorage.removeItem(`8420_edit_draft_v1_${provider.id}`);
@@ -498,14 +575,6 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
     e.preventDefault();
     await saveDraftProfileToCloud();
   };
-
-  const readFileAsDataUrl = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('Could not read the selected image file.'));
-      reader.readAsDataURL(file);
-    });
 
   const handleImageUploadWithCrop = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -540,12 +609,55 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
     }
   };
 
-  const handleApplyCroppedImage = (croppedDataUrl: string) => {
+  const handleWorkPhotoBatchUpload = async (
+    files: File[],
+    caption: string,
+    photoSubCategory: string
+  ) => {
+    if (!draft) return;
+    const newPhotos: PortfolioPhoto[] = [];
+    for (let idx = 0; idx < files.length; idx += 1) {
+      const file = files[idx];
+      try {
+        const rawUrl = await readFileAsDataUrl(file);
+        const compressed = await compressImageDataUrl(rawUrl, 960, 0.8);
+        const baseName = file.name.replace(/\.[^.]+$/, '');
+        newPhotos.push({
+          id: `wp-${Date.now()}-${idx}`,
+          url: compressed,
+          caption: caption.trim()
+            ? files.length > 1
+              ? `${caption.trim()} (${idx + 1})`
+              : caption.trim()
+            : baseName || `${photoSubCategory || 'Work'} showcase`,
+          subCategory: photoSubCategory,
+        });
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : `Could not process image ${file.name}.`
+        );
+      }
+    }
+    if (newPhotos.length > 0) {
+      setDraft({ ...draft, workPhotos: [...draft.workPhotos, ...newPhotos] });
+    }
+  };
+
+  const handleApplyCroppedImage = (croppedDataUrl: string, meta?: ImageCropApplyMeta) => {
     if (!cropSession || !draft) return;
     if (cropSession.mode === 'profile') {
-      setDraft({ ...draft, profilePhoto: croppedDataUrl });
+      setDraft({
+        ...draft,
+        profilePhoto: croppedDataUrl,
+        ...(meta?.avatarShape ? { avatarShape: meta.avatarShape } : {}),
+      });
     } else if (cropSession.mode === 'cover') {
-      setDraft({ ...draft, coverPhoto: croppedDataUrl });
+      setDraft({
+        ...draft,
+        coverPhoto: croppedDataUrl,
+        ...(meta?.coverFitMode ? { coverFitMode: meta.coverFitMode } : {}),
+        ...(meta?.coverAspectPreset ? { coverAspectPreset: meta.coverAspectPreset } : {}),
+      });
     } else if (cropSession.mode === 'work') {
       if (cropSession.photoId) {
         setDraft({
@@ -579,6 +691,56 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
       profileSections: applyQualificationsToSections(baseSections, nextList),
     });
   };
+
+  const openDeleteBusinessModal = () => {
+    const code = String(Math.floor(10000 + Math.random() * 90000));
+    setDeleteSafetyCode(code);
+    setDeleteSafetyInput('');
+    setDeleteReason('');
+    setDeleteBusinessError('');
+    setDeleteBusinessModalOpen(true);
+  };
+
+  const handleConfirmDeleteBusiness = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!provider || !onDeleteProvider) return;
+    setDeleteBusinessError('');
+    if (deleteSafetyInput.trim() !== deleteSafetyCode) {
+      setDeleteBusinessError(`Please enter the exact 5-digit safety number: ${deleteSafetyCode}`);
+      return;
+    }
+    if (deleteReason.trim().length < 5) {
+      setDeleteBusinessError('Please tell us briefly why you are closing this business profile.');
+      return;
+    }
+    setDeletingBusiness(true);
+    try {
+      await onDeleteProvider(provider.id, deleteReason.trim());
+      try {
+        localStorage.removeItem(`8420_edit_draft_v1_${provider.id}`);
+      } catch {
+        // Ignore storage error
+      }
+      setDeleteBusinessModalOpen(false);
+      setFeedback(`Business profile "${provider.businessName}" permanently closed.`);
+    } catch (err) {
+      setDeleteBusinessError(
+        err instanceof Error ? err.message : 'Could not delete business profile.'
+      );
+    } finally {
+      setDeletingBusiness(false);
+    }
+  };
+
+  if (activeBan && onSubmitBanAppeal) {
+    return (
+      <BanNoticeCard
+        ban={activeBan}
+        existingAppeals={banAppeals}
+        onSubmitAppeal={onSubmitBanAppeal}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -725,16 +887,128 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         </div>
       )}
 
+      {portalCategory === 'service' && manageableProviders.length > 0 && (
+        <section className="bg-white rounded-2xl border border-[#E5E3DC] p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#181A1B]">
+                Your Business Listings ({manageableProviders.length})
+              </h2>
+              <p className="text-xs text-[#5E6266]">
+                Click any business below to open its full statistics, messages, and profile editor.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onStartNewProvider}
+              className="min-h-[38px] px-3.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <UserPlus size={14} />
+              <span>Add Another Business</span>
+            </button>
+          </div>
+
+          <div className="divide-y divide-[#ECEAE3] border border-[#E5E3DC] rounded-xl overflow-hidden">
+            {manageableProviders.map((biz) => {
+              const isSelected = provider?.id === biz.id;
+              const bizRequestsCount = requests.filter((r) => r.providerId === biz.id).length;
+              const bizChatsCount = conversations.filter(
+                (c) => c.contextType === 'service' && c.contextId === biz.id
+              ).length;
+              const totalMsgCount = bizRequestsCount + bizChatsCount;
+              const approvalBadge =
+                biz.approvalStatus === 'approved'
+                  ? { label: 'Approved', cls: 'bg-[#EEF5F0] text-[#1B5E3F] border-[#C6DFCD]' }
+                  : biz.approvalStatus === 'rejected'
+                  ? { label: 'Rejected', cls: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]' }
+                  : {
+                      label: 'Pending — still waiting',
+                      cls: 'bg-[#FEF9EC] text-[#B45309] border-[#F5E0A3]',
+                    };
+              const publishedLabel = biz.publishedAt
+                ? `Published ${biz.publishedAt}`
+                : isProviderLive(biz)
+                ? 'Published & Live'
+                : 'Not published yet';
+
+              return (
+                <button
+                  key={biz.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectProviderId(biz.id);
+                    setFeedback('');
+                    setErrorMsg('');
+                  }}
+                  className={`w-full text-left p-3.5 sm:px-4 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#EEF5F0]/75 ring-1 ring-inset ring-[#1B5E3F]'
+                      : 'bg-white hover:bg-[#FAF9F6]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ProviderAvatar
+                      src={biz.profilePhoto}
+                      name={biz.businessName}
+                      shape={biz.avatarShape}
+                      sizeClass="w-11 h-11"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-display font-bold text-sm sm:text-base text-[#181A1B] truncate">
+                          {biz.businessName}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${approvalBadge.cls}`}>
+                          {approvalBadge.label}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#5E6266] truncate">
+                        {biz.category} · {publishedLabel} ·{' '}
+                        {biz.subscriptionStatus === 'active'
+                          ? 'Subscription active'
+                          : 'Subscription inactive'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-4 shrink-0 text-xs font-semibold text-[#42464A] tabular-nums">
+                    <span
+                      className="inline-flex items-center gap-1.5"
+                      title="Total listing views"
+                    >
+                      <Eye size={15} className="text-[#1B5E3F]" />
+                      <span>{biz.profileViews}</span>
+                    </span>
+                    <span
+                      className="inline-flex items-center gap-1.5"
+                      title="Requests and customer messages received"
+                    >
+                      <MessageSquare size={15} className="text-[#1B5E3F]" />
+                      <span>{totalMsgCount}</span>
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {portalCategory === 'service' && provider && draft && completeness && (
         <div className="space-y-6">
           {/* Top Switcher Bar */}
           <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <ProviderAvatar src={provider.profilePhoto} name={provider.businessName} />
+            <ProviderAvatar
+              src={provider.profilePhoto}
+              name={provider.businessName}
+              shape={provider.avatarShape}
+            />
             <div>
               <p className="text-xs text-[#5E6266]">
                 Provider workspace · {provider.category}
+                {provider.publishedAt ? ` · Published ${provider.publishedAt}` : ''}
               </p>
               <h1 className="font-display text-2xl font-bold text-[#181A1B]">
                 {provider.businessName}
@@ -836,6 +1110,18 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
           </span>
         </div>
       </section>
+
+      {provider.approvalStatus === 'pending' && (
+        <div className="p-4 rounded-2xl bg-[#FEF9EC] border border-[#F5E0A3] text-xs sm:text-sm text-[#78350F] space-y-1">
+          <p className="font-semibold text-[#181A1B]">
+            Pending Admin Approval — Please allow 0 to 3 business days
+          </p>
+          <p>
+            Your business profile is safely queued for admin review. Once approved (and with an
+            active subscription), Postmasburg residents will see your listing in search.
+          </p>
+        </div>
+      )}
 
       {provider.subscriptionStatus === 'expired' && (
         <div className="p-4 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1356,7 +1642,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
 
             {/* Stackable 3-part Qualifications */}
             <QualificationsEditor
-              items={draft.qualificationsList || []}
+              qualifications={draft.qualificationsList || []}
               onChange={handleQualificationsListChange}
             />
 
@@ -1372,7 +1658,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-[#5E6266] mb-1">
                     Calls &amp; WhatsApp available from
@@ -1395,20 +1681,26 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                     className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#5E6266] mb-1">
-                    Business website / page (optional)
-                  </label>
-                  <input
-                    type="url"
-                    maxLength={240}
-                    value={draft.websiteUrl || ''}
-                    onChange={(e) => setDraft({ ...draft, websiteUrl: e.target.value })}
-                    placeholder="https://yourbusiness.co.za"
-                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
-                  />
-                </div>
               </div>
+
+              {draft.idNumberMasked && (
+                <div className="px-3 py-2 rounded-lg bg-[#EEF5F0] border border-[#C6DFCD] text-xs text-[#1B5E3F] font-medium inline-flex items-center gap-1.5">
+                  <ShieldCheck size={14} />
+                  <span>Verified SA ID on file: {draft.idNumberMasked}</span>
+                </div>
+              )}
+
+              <CustomLinksEditor
+                customLinks={resolveEditableLinks(draft.customLinks, draft.websiteUrl)}
+                legacyWebsiteUrl={draft.websiteUrl}
+                onChange={(nextLinks, primaryUrl) =>
+                  setDraft({
+                    ...draft,
+                    customLinks: nextLinks,
+                    websiteUrl: primaryUrl,
+                  })
+                }
+              />
 
               {(draft.contactStartTime || draft.contactEndTime) && (
                 <button
@@ -1568,6 +1860,14 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               category={draft.category}
               services={draft.services}
               onChange={(nextServices) => setDraft({ ...draft, services: nextServices })}
+              typedPriceList={draft.typedPriceList || ''}
+              onChangeTypedPriceList={(nextText) =>
+                setDraft({ ...draft, typedPriceList: nextText })
+              }
+              priceListAttachments={draft.priceListAttachments || []}
+              onChangePriceListAttachments={(nextDocs) =>
+                setDraft({ ...draft, priceListAttachments: nextDocs })
+              }
             />
           </div>
 
@@ -1578,49 +1878,75 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                 Logo, Cover Banner &amp; Optional Showcase Gallery
               </h3>
               <p className="text-xs text-[#5E6266]">
-                Each photo uploads cleanly with a crop &amp; preview tool. Work gallery photos are
-                optional (no 3-photo minimum required).
+                Each photo uploads cleanly with Auto-Adjust, custom avatar shapes, cover banner
+                Auto-Borders, and batch upload support.
               </p>
             </div>
 
             {/* Profile Photo / Logo */}
-            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <ProviderAvatar
-                  src={draft.profilePhoto}
-                  name={draft.businessName}
-                  sizeClass="w-16 h-16"
-                />
-                <div>
-                  <p className="text-sm font-semibold text-[#181A1B]">
-                    Business Logo / Profile Photo
-                  </p>
-                  <p className="text-xs text-[#5E6266]">Square icon shown beside your business name</p>
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <ProviderAvatar
+                    src={draft.profilePhoto}
+                    name={draft.businessName}
+                    sizeClass="w-16 h-16"
+                    shape={draft.avatarShape}
+                  />
+                  <div>
+                    <p className="text-sm font-semibold text-[#181A1B]">
+                      Business Logo / Profile Photo
+                    </p>
+                    <p className="text-xs text-[#5E6266]">
+                      Custom shape avatar shown beside your business name
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer">
+                    <Upload size={15} />
+                    <span>Upload &amp; crop photo</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleImageUploadWithCrop(e, 'profile')}
+                      className="hidden"
+                    />
+                  </label>
+                  {draft.profilePhoto && !draft.profilePhoto.startsWith('avatar:') && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCropSession({ imageSrc: draft.profilePhoto, mode: 'profile' })
+                      }
+                      className="min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <SlidersHorizontal size={14} />
+                      <span>Adjust</span>
+                    </button>
+                  )}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer">
-                  <Upload size={15} />
-                  <span>Upload &amp; crop photo</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handleImageUploadWithCrop(e, 'profile')}
-                    className="hidden"
-                  />
-                </label>
-                {draft.profilePhoto && !draft.profilePhoto.startsWith('avatar:') && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCropSession({ imageSrc: draft.profilePhoto, mode: 'profile' })
-                    }
-                    className="min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <SlidersHorizontal size={14} />
-                    <span>Adjust</span>
-                  </button>
-                )}
+
+              <div className="pt-2 border-t border-[#ECEAE3] flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-[#5E6266] mr-1">Avatar shape:</span>
+                {AVATAR_SHAPE_OPTIONS.map((opt) => {
+                  const active = (draft.avatarShape || 'rounded') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, avatarShape: opt.id })}
+                      className={`min-h-[30px] px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        active
+                          ? 'bg-[#1B5E3F] text-white border-[#1B5E3F]'
+                          : 'bg-white text-[#181A1B] border-[#D4D0C5] hover:border-[#181A1B]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1654,7 +1980,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                         className="min-h-[38px] px-3 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <SlidersHorizontal size={13} />
-                        <span>Adjust</span>
+                        <span>Presets &amp; Auto-Borders</span>
                       </button>
                       <button
                         type="button"
@@ -1669,12 +1995,30 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                 </div>
               </div>
               {draft.coverPhoto && (
-                <img
-                  src={draft.coverPhoto}
-                  alt="Business cover preview"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-32 object-cover rounded-xl border border-black/10"
-                />
+                draft.coverFitMode === 'contain_border' ? (
+                  <div className="h-32 w-full rounded-xl border border-black/10 bg-[#181A1B] relative overflow-hidden flex items-center justify-center">
+                    <img
+                      src={draft.coverPhoto}
+                      alt=""
+                      aria-hidden="true"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-55"
+                    />
+                    <img
+                      src={draft.coverPhoto}
+                      alt="Business cover preview"
+                      referrerPolicy="no-referrer"
+                      className="relative z-10 max-w-full max-h-full object-contain p-1.5"
+                    />
+                  </div>
+                ) : (
+                  <img
+                    src={draft.coverPhoto}
+                    alt="Business cover preview"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-32 object-cover rounded-xl border border-black/10"
+                  />
+                )
               )}
             </div>
 
@@ -1685,10 +2029,12 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               </p>
               <CategorizedPhotosEditor
                 category={draft.category}
+                services={draft.services}
                 workPhotos={draft.workPhotos}
                 samplePresets={SAMPLE_WORK_PRESETS}
                 onUpdatePhotos={(nextPhotos) => setDraft({ ...draft, workPhotos: nextPhotos })}
                 onUploadWorkFile={handleWorkPhotoFileUploadWithCrop}
+                onUploadWorkFilesBatch={handleWorkPhotoBatchUpload}
                 onCropWorkPhoto={(photoId, currentUrl) =>
                   setCropSession({ imageSrc: currentUrl, mode: 'work', photoId })
                 }
@@ -1763,7 +2109,126 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               <span>Preview public profile</span>
             </button>
           </div>
+
+          {onDeleteProvider && (
+            <div className="p-4 sm:p-5 rounded-2xl bg-[#FEF2F2]/60 border border-[#FECACA] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="font-display font-bold text-sm sm:text-base text-[#991B1B]">
+                  Permanently Delete Business Profile
+                </h4>
+                <p className="text-xs text-[#7F1D1D] mt-0.5 leading-relaxed">
+                  Made a mistake or closing this listing? Permanently remove{' '}
+                  <strong>{provider.businessName}</strong> from 8420 Pages. This cannot be undone.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openDeleteBusinessModal}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
+              >
+                <Trash2 size={15} />
+                <span>Delete Business</span>
+              </button>
+            </div>
+          )}
         </form>
+      )}
+
+      {deleteBusinessModalOpen && provider && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmDeleteBusiness}
+            className="bg-white rounded-2xl border border-[#E5E3DC] max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-[#B91C1C]">
+                <AlertTriangle size={20} />
+                <h3 className="font-display text-lg font-bold">
+                  Confirm Permanent Business Deletion
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteBusinessModalOpen(false)}
+                className="p-1 rounded-lg hover:bg-[#F3F1EB] cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#42464A] leading-relaxed">
+              You are about to permanently close <strong>{provider.businessName}</strong>. To prevent
+              accidental deletion, enter the 5-digit safety number below and tell us why you are
+              removing this business.
+            </p>
+
+            <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] text-center space-y-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[#5E6266] block">
+                Safety confirmation number
+              </span>
+              <span className="font-mono text-2xl font-bold tracking-widest text-[#181A1B] select-all">
+                {deleteSafetyCode}
+              </span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#181A1B] mb-1">
+                Type the 5-digit number above *
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={5}
+                value={deleteSafetyInput}
+                onChange={(e) => setDeleteSafetyInput(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                placeholder="Enter 5-digit safety number"
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#181A1B] mb-1">
+                Reason for closing this business *
+              </label>
+              <textarea
+                rows={2}
+                maxLength={400}
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="e.g. Duplicate listing created by mistake / Business closed"
+                className="w-full px-3.5 py-2 rounded-xl border border-[#D4D0C5] text-sm"
+              />
+            </div>
+
+            {deleteBusinessError && (
+              <p className="text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] px-3 py-2 rounded-lg border border-[#FECACA]">
+                {deleteBusinessError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteBusinessModalOpen(false)}
+                className="min-h-[42px] px-4 rounded-xl border border-[#D4D0C5] text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={deletingBusiness}
+                className="min-h-[42px] px-4 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                {deletingBusiness ? 'Deleting...' : 'Permanently Delete'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* TAB 4: PAYMENT GATE (ONE-OFF / RECURRING WITH DAY / MULTI-MONTH ADVANCE) */}
@@ -1879,7 +2344,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                       onChange={(e) => setSubBillingDay(Number(e.target.value))}
                       className="min-h-[36px] px-2.5 rounded-lg border border-[#D4D0C5] bg-white font-semibold"
                     >
-                      {Array.from({ length: 28 }, (_, idx) => idx + 1).map((dayNum) => (
+                      {Array.from({ length: 31 }, (_, idx) => idx + 1).map((dayNum) => (
                         <option key={dayNum} value={dayNum}>
                           Day {dayNum} of every month
                         </option>
@@ -1988,6 +2453,9 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
           imageSrc={cropSession.imageSrc}
           mode={cropSession.mode}
           businessName={draft.businessName || draft.ownerName}
+          initialShape={draft.avatarShape || 'rounded'}
+          initialCoverFitMode={draft.coverFitMode || 'cover'}
+          initialCoverPreset={draft.coverAspectPreset || 'facebook'}
           onCancel={() => setCropSession(null)}
           onApply={handleApplyCroppedImage}
         />
@@ -2007,17 +2475,35 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         onAcceptAndPay={async () => {
           setShowSubTermsModal(false);
           const months = subPlanType === 'multi_month' ? subMonths : 1;
+          const totalAmountZar = monthlyPriceZar * months;
+          const acceptedAt = new Date().toISOString();
           const billingPlan: SubscriptionBillingPlan = {
             planType: subPlanType,
             months,
             ...(subPlanType === 'monthly_recurring' ? { billingDayOfMonth: subBillingDay } : {}),
-            totalAmountZar: monthlyPriceZar * months,
-            acceptedTermsAt: new Date().toISOString(),
+            totalAmountZar,
+            acceptedTermsAt: acceptedAt,
+          };
+          const termsConsent: TermsConsentRecord = {
+            accepted: true,
+            acceptedAt,
+            version: '2026-v1',
+            signerName: provider.ownerName || 'Business Owner',
+            businessName: provider.businessName || 'Local Business',
+            planType: subPlanType,
+            months,
+            ...(subPlanType === 'monthly_recurring' ? { billingDayOfMonth: subBillingDay } : {}),
+            totalAmountZar,
+            summary: `Accepted 8420 Pages billing & no-refund terms (${subPlanType}, R${totalAmountZar})`,
           };
           setBusy(true);
           setErrorMsg('');
           try {
-            await onActivateCheckout(provider, 'auto', billingPlan);
+            await onSaveProfile(provider.id, {
+              subscriptionPlan: billingPlan,
+              termsConsent,
+            });
+            await onActivateCheckout(provider, 'auto', billingPlan, termsConsent);
             setFeedback('Subscription activated!');
           } catch (err) {
             setErrorMsg(err instanceof Error ? err.message : 'Checkout failed.');

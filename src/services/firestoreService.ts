@@ -24,13 +24,22 @@ import {
   mergeCategoryLists,
 } from '../data/seedData';
 import { checkProhibitedContent } from '../utils/contentModeration';
+import { computeBanLockId, sha256Hex } from '../utils/saIdValidator';
 import type {
   AdminUserSummary,
+  AttachmentDoc,
+  AvatarShape,
+  BanAppeal,
+  BanRecord,
   ChatMessage,
   Conversation,
   ConversationContextType,
+  CoverAspectPreset,
+  CoverFitMode,
   CustomerAccount,
   DayKey,
+  DeletedBusinessRecord,
+  ExternalLinkItem,
   ListingFlag,
   ListingFlagReason,
   ListingFlagTargetType,
@@ -50,6 +59,7 @@ import type {
   ServiceRequest,
   SpecialOccasionItem,
   SubscriptionBillingPlan,
+  TermsConsentRecord,
   WorkingSchedule,
 } from '../types';
 
@@ -70,6 +80,36 @@ function makeSlugId(prefix: string): string {
 
 const PROVIDER_SECTIONS_STORAGE_KEY = '8420_provider_sections_v1';
 const PROVIDER_EXTENDED_STORAGE_KEY = '8420_provider_extended_v1';
+const AUTO_APPROVE_STORAGE_KEY = '8420_auto_approve_listings_v1';
+
+function readLocalAutoApprove(): { enabled: boolean; updatedAt?: string } {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { enabled: false };
+    }
+    const raw = window.localStorage.getItem(AUTO_APPROVE_STORAGE_KEY);
+    if (!raw) return { enabled: false };
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: Boolean(parsed?.enabled),
+      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : undefined,
+    };
+  } catch {
+    return { enabled: false };
+  }
+}
+
+function writeLocalAutoApprove(enabled: boolean, updatedAt: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      AUTO_APPROVE_STORAGE_KEY,
+      JSON.stringify({ enabled: Boolean(enabled), updatedAt })
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
 
 const LEGACY_PROVIDER_CORE_KEYS = new Set([
   'id',
@@ -105,11 +145,29 @@ const STRUCTURED_V2_PROVIDER_KEYS = [
   'publicHolidayPolicy',
   'qualificationsList',
   'subscriptionPlan',
+  'avatarShape',
+  'coverFitMode',
+  'coverAspectPreset',
+  'typedPriceList',
+  'priceListAttachments',
+  'hasExtraPriceFiles',
+  'termsConsent',
+  'customLinks',
+  'idNumberHash',
+  'idNumberMasked',
+  'publishedAt',
 ] as const;
 
 interface MirroredProviderExtras {
   profileSections?: ProfileSectionConfig[];
+  avatarShape?: AvatarShape;
   coverPhoto?: string;
+  coverFitMode?: CoverFitMode;
+  coverAspectPreset?: CoverAspectPreset;
+  typedPriceList?: string;
+  priceListAttachments?: AttachmentDoc[];
+  hasExtraPriceFiles?: boolean;
+  termsConsent?: TermsConsentRecord;
   workingSchedule?: WorkingSchedule;
   specialOccasions?: SpecialOccasionItem[];
   publicHolidayPolicy?: PublicHolidayPolicy;
@@ -122,6 +180,10 @@ interface MirroredProviderExtras {
   allowWhatsApp?: boolean;
   allowEmail?: boolean;
   websiteUrl?: string;
+  customLinks?: ExternalLinkItem[];
+  idNumberHash?: string;
+  idNumberMasked?: string;
+  publishedAt?: string;
 }
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
@@ -258,12 +320,226 @@ function sanitizePublicHolidayPolicy(raw?: PublicHolidayPolicy): PublicHolidayPo
   return out;
 }
 
+const VALID_AVATAR_SHAPES: AvatarShape[] = [
+  'square',
+  'circle',
+  'rounded',
+  'pentagon',
+  'hexagon',
+  'octagon',
+  'star',
+  'shield',
+];
+
+function sanitizeAvatarShape(raw?: unknown): AvatarShape | undefined {
+  return typeof raw === 'string' && VALID_AVATAR_SHAPES.includes(raw as AvatarShape)
+    ? (raw as AvatarShape)
+    : undefined;
+}
+
+function sanitizeCoverFitMode(raw?: unknown): CoverFitMode | undefined {
+  return raw === 'cover' || raw === 'contain_border' ? raw : undefined;
+}
+
+function sanitizeCoverAspectPreset(raw?: unknown): CoverAspectPreset | undefined {
+  return raw === 'facebook' || raw === 'instagram' || raw === 'wide' || raw === 'free'
+    ? raw
+    : undefined;
+}
+
+function sanitizeExternalLinks(raw?: unknown): ExternalLinkItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned: ExternalLinkItem[] = [];
+  for (let idx = 0; idx < Math.min(raw.length, 12); idx += 1) {
+    const item = raw[idx];
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const url = typeof r.url === 'string' ? r.url.trim().slice(0, 240) : '';
+    if (!url) continue;
+    const label =
+      typeof r.label === 'string' && r.label.trim()
+        ? r.label.trim().slice(0, 60)
+        : 'Website Link';
+    cleaned.push({
+      id: sanitizeIdPart(String(r.id || `lnk-${idx + 1}`), 60),
+      label,
+      url,
+    });
+  }
+  return cleaned;
+}
+
+function sanitizeAttachmentDoc(raw?: unknown): AttachmentDoc | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const dataUrl = typeof r.dataUrl === 'string' ? r.dataUrl.slice(0, 360000) : '';
+  if (!dataUrl) return undefined;
+  const out: AttachmentDoc = {
+    id: sanitizeIdPart(String(r.id || `att-${Date.now()}`), 80),
+    name: String(r.name || 'Document').trim().slice(0, 140) || 'Document',
+    mimeType: String(r.mimeType || 'application/octet-stream').slice(0, 140),
+    dataUrl,
+  };
+  if (typeof r.sizeBytes === 'number' && Number.isFinite(r.sizeBytes)) {
+    out.sizeBytes = Math.max(0, Math.round(r.sizeBytes));
+  }
+  if (typeof r.uploadedAt === 'string' && r.uploadedAt.trim()) {
+    out.uploadedAt = r.uploadedAt.trim().slice(0, 40);
+  }
+  return out;
+}
+
+function sanitizeAttachmentList(raw?: unknown, maxItems = 15): AttachmentDoc[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw
+    .slice(0, maxItems)
+    .map((item) => sanitizeAttachmentDoc(item))
+    .filter((item): item is AttachmentDoc => Boolean(item));
+  return list;
+}
+
+function splitPriceAttachmentsForCloud(raw?: unknown): {
+  inline: AttachmentDoc[];
+  overflow: AttachmentDoc[];
+  hasExtraPriceFiles: boolean;
+} {
+  if (!Array.isArray(raw)) {
+    return { inline: [], overflow: [], hasExtraPriceFiles: false };
+  }
+  const all = raw
+    .slice(0, 100)
+    .map((item) => sanitizeAttachmentDoc(item))
+    .filter((item): item is AttachmentDoc => Boolean(item));
+  const inline: AttachmentDoc[] = [];
+  const overflow: AttachmentDoc[] = [];
+  let inlineBytes = 0;
+
+  for (const docItem of all) {
+    const itemBytes = (docItem.dataUrl?.length || 0) + (docItem.name?.length || 0) + 200;
+    if (inline.length < 15 && inlineBytes + itemBytes <= 450000) {
+      inline.push(docItem);
+      inlineBytes += itemBytes;
+    } else {
+      overflow.push(docItem);
+    }
+  }
+  return {
+    inline,
+    overflow,
+    hasExtraPriceFiles: overflow.length > 0,
+  };
+}
+
+async function syncProviderPriceFilesSubcollection(
+  providerId: string,
+  overflowDocs: AttachmentDoc[]
+): Promise<void> {
+  const colRef = collection(db, 'providers', providerId, 'priceListFiles');
+  const existingIds = new Set<string>();
+  try {
+    const snap = await getDocs(colRef);
+    snap.forEach((d) => existingIds.add(d.id));
+  } catch {
+    // Subcollection may not exist yet
+  }
+
+  const desiredIds = new Set(overflowDocs.map((d) => d.id));
+  const ops: Array<
+    | { type: 'delete'; id: string }
+    | { type: 'set'; doc: AttachmentDoc; order: number }
+  > = [];
+
+  for (const oldId of existingIds) {
+    if (!desiredIds.has(oldId)) {
+      ops.push({ type: 'delete', id: oldId });
+    }
+  }
+  overflowDocs.forEach((att, idx) => {
+    ops.push({ type: 'set', doc: att, order: idx });
+  });
+
+  // Chunk batch commits at 15 operations so Firestore never rejects payload size
+  for (let i = 0; i < ops.length; i += 15) {
+    const chunk = ops.slice(i, i + 15);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      if (op.type === 'delete') {
+        batch.delete(doc(db, 'providers', providerId, 'priceListFiles', op.id));
+      } else {
+        batch.set(doc(db, 'providers', providerId, 'priceListFiles', op.doc.id), {
+          id: op.doc.id,
+          name: op.doc.name,
+          mimeType: op.doc.mimeType,
+          dataUrl: op.doc.dataUrl,
+          sizeBytes: op.doc.sizeBytes ?? 0,
+          uploadedAt: op.doc.uploadedAt || new Date().toISOString().slice(0, 10),
+          sortOrder: op.order,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  }
+}
+
+export async function loadProviderPriceListFilesInCloud(
+  providerId: string
+): Promise<AttachmentDoc[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'providers', providerId, 'priceListFiles'), limit(100))
+    );
+    const rows: Array<{ order: number; doc: AttachmentDoc }> = [];
+    snap.forEach((d) => {
+      const data = d.data();
+      const parsed = sanitizeAttachmentDoc({ ...data, id: d.id });
+      if (parsed) {
+        rows.push({ order: Number(data.sortOrder) || 0, doc: parsed });
+      }
+    });
+    rows.sort((a, b) => a.order - b.order);
+    return rows.map((r) => r.doc);
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeTermsConsent(raw?: unknown): TermsConsentRecord | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const planType =
+    r.planType === 'monthly_recurring' || r.planType === 'multi_month'
+      ? r.planType
+      : 'one_off';
+  const months =
+    planType === 'multi_month'
+      ? Math.max(2, Math.min(24, Math.round(Number(r.months) || 2)))
+      : 1;
+  const out: TermsConsentRecord = {
+    accepted: Boolean(r.accepted),
+    acceptedAt: String(r.acceptedAt || new Date().toISOString()).slice(0, 40),
+    version: String(r.version || '2026-v1').slice(0, 40),
+    signerName: String(r.signerName || 'Business Owner').trim().slice(0, 100) || 'Business Owner',
+    businessName: String(r.businessName || 'Local Business').trim().slice(0, 100) || 'Local Business',
+    planType,
+    months,
+    totalAmountZar: Math.max(0, Math.min(100000, Math.round(Number(r.totalAmountZar) || 0))),
+    summary: String(r.summary || 'Agreed to 8420 Pages listing & billing terms').trim().slice(0, 400),
+  };
+  if (planType === 'monthly_recurring' && typeof r.billingDayOfMonth === 'number') {
+    out.billingDayOfMonth = Math.max(1, Math.min(31, Math.round(r.billingDayOfMonth)));
+  }
+  return out;
+}
+
 function sanitizeQualificationsList(raw?: QualificationItem[]): QualificationItem[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   return raw
     .filter((q) => q && (String(q.name || '').trim() || String(q.institution || '').trim()))
     .slice(0, 20)
     .map((q, idx) => {
+      const cleanAtt = sanitizeAttachmentDoc(q.attachment);
       const out: QualificationItem = {
         id: String(q.id || `qual-${idx + 1}`).slice(0, 80),
         name: String(q.name || '').trim().slice(0, 120),
@@ -272,6 +548,9 @@ function sanitizeQualificationsList(raw?: QualificationItem[]): QualificationIte
       };
       if (typeof q.year === 'string' && q.year.trim()) {
         out.year = q.year.trim().slice(0, 10);
+      }
+      if (cleanAtt) {
+        out.attachment = cleanAtt;
       }
       return out;
     });
@@ -294,7 +573,7 @@ function sanitizeSubscriptionPlan(
     months,
   };
   if (planType === 'monthly_recurring' && typeof raw.billingDayOfMonth === 'number') {
-    out.billingDayOfMonth = Math.max(1, Math.min(28, Math.round(raw.billingDayOfMonth)));
+    out.billingDayOfMonth = Math.max(1, Math.min(31, Math.round(raw.billingDayOfMonth)));
   }
   if (typeof raw.totalAmountZar === 'number' && Number.isFinite(raw.totalAmountZar)) {
     out.totalAmountZar = Math.max(0, Math.min(100000, Math.round(raw.totalAmountZar)));
@@ -471,6 +750,24 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     sanitizeSubscriptionPlan(raw.subscriptionPlan as SubscriptionBillingPlan | undefined) ??
     extras.subscriptionPlan;
 
+  const avatarShape = sanitizeAvatarShape(raw.avatarShape) ?? sanitizeAvatarShape(extras.avatarShape);
+  const coverFitMode = sanitizeCoverFitMode(raw.coverFitMode) ?? sanitizeCoverFitMode(extras.coverFitMode);
+  const coverAspectPreset =
+    sanitizeCoverAspectPreset(raw.coverAspectPreset) ??
+    sanitizeCoverAspectPreset(extras.coverAspectPreset);
+  const typedPriceList =
+    typeof raw.typedPriceList === 'string' && raw.typedPriceList.length > 0
+      ? raw.typedPriceList
+      : extras.typedPriceList;
+  const priceListAttachments =
+    sanitizeAttachmentList(raw.priceListAttachments, 15) ??
+    sanitizeAttachmentList(extras.priceListAttachments, 100);
+  const hasExtraPriceFiles =
+    raw.hasExtraPriceFiles !== undefined
+      ? Boolean(raw.hasExtraPriceFiles)
+      : Boolean(extras.hasExtraPriceFiles);
+  const termsConsent = sanitizeTermsConsent(raw.termsConsent) ?? sanitizeTermsConsent(extras.termsConsent);
+
   const coverPhoto =
     typeof raw.coverPhoto === 'string' && raw.coverPhoto.length > 0
       ? raw.coverPhoto
@@ -487,6 +784,20 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     typeof raw.websiteUrl === 'string' && raw.websiteUrl.length > 0
       ? raw.websiteUrl
       : extras.websiteUrl;
+  const customLinks =
+    sanitizeExternalLinks(raw.customLinks) ?? sanitizeExternalLinks(extras.customLinks);
+  const idNumberHash =
+    typeof raw.idNumberHash === 'string' && raw.idNumberHash.length >= 16
+      ? raw.idNumberHash
+      : extras.idNumberHash;
+  const idNumberMasked =
+    typeof raw.idNumberMasked === 'string' && raw.idNumberMasked.length > 0
+      ? raw.idNumberMasked
+      : extras.idNumberMasked;
+  const publishedAt =
+    typeof raw.publishedAt === 'string' && raw.publishedAt.length > 0
+      ? raw.publishedAt
+      : extras.publishedAt;
 
   return {
     id,
@@ -505,20 +816,30 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     phoneVerified: Boolean(raw.phoneVerified),
     email: String(raw.email || ''),
     profilePhoto: String(raw.profilePhoto || ''),
+    ...(avatarShape ? { avatarShape } : {}),
     ...(coverPhoto ? { coverPhoto } : {}),
+    ...(coverFitMode ? { coverFitMode } : {}),
+    ...(coverAspectPreset ? { coverAspectPreset } : {}),
     workPhotos: Array.isArray(raw.workPhotos)
       ? (raw.workPhotos as ProviderProfile['workPhotos'])
       : [],
+    ...(typedPriceList ? { typedPriceList } : {}),
+    ...(priceListAttachments && priceListAttachments.length > 0
+      ? { priceListAttachments }
+      : {}),
+    ...(hasExtraPriceFiles ? { hasExtraPriceFiles } : {}),
     yearsExperience: Number(raw.yearsExperience) || 0,
     qualifications: String(raw.qualifications || ''),
     ...(qualificationsList ? { qualificationsList } : {}),
     ...(mirroredSections ? { profileSections: mirroredSections } : {}),
     approvalStatus: (raw.approvalStatus as ProviderProfile['approvalStatus']) || 'pending',
     ...(typeof raw.rejectionReason === 'string' ? { rejectionReason: raw.rejectionReason } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
     subscriptionStatus:
       (raw.subscriptionStatus as ProviderProfile['subscriptionStatus']) || 'expired',
     subscriptionEndsAt: String(raw.subscriptionEndsAt || ''),
     ...(subscriptionPlan ? { subscriptionPlan } : {}),
+    ...(termsConsent ? { termsConsent } : {}),
     profileViews: Number(raw.profileViews) || 0,
     requestsReceived: Number(raw.requestsReceived) || 0,
     joinedAt: String(raw.joinedAt || tsToDateStr(raw.createdAt)),
@@ -532,6 +853,9 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     allowEmail:
       raw.allowEmail !== undefined ? raw.allowEmail !== false : extras.allowEmail !== false,
     ...(websiteUrl ? { websiteUrl } : {}),
+    ...(customLinks && customLinks.length > 0 ? { customLinks } : {}),
+    ...(idNumberHash ? { idNumberHash } : {}),
+    ...(idNumberMasked ? { idNumberMasked } : {}),
   };
 }
 
@@ -541,6 +865,12 @@ function buildProviderSeedPayload(p: ProviderProfile): Record<string, unknown> {
   const cleanHoliday = sanitizePublicHolidayPolicy(p.publicHolidayPolicy);
   const cleanQuals = sanitizeQualificationsList(p.qualificationsList);
   const cleanPlan = sanitizeSubscriptionPlan(p.subscriptionPlan);
+  const cleanAvatarShape = sanitizeAvatarShape(p.avatarShape);
+  const cleanCoverFitMode = sanitizeCoverFitMode(p.coverFitMode);
+  const cleanCoverAspectPreset = sanitizeCoverAspectPreset(p.coverAspectPreset);
+  const splitPrice = splitPriceAttachmentsForCloud(p.priceListAttachments);
+  const cleanTermsConsent = sanitizeTermsConsent(p.termsConsent);
+  const cleanCustomLinks = sanitizeExternalLinks(p.customLinks);
 
   const payload: Record<string, unknown> = {
     id: p.id,
@@ -559,8 +889,14 @@ function buildProviderSeedPayload(p: ProviderProfile): Record<string, unknown> {
     phoneVerified: Boolean(p.phoneVerified),
     email: (p.email || '').slice(0, 160),
     profilePhoto: (p.profilePhoto || 'avatar:84:#1B5E3F').slice(0, 145000),
+    ...(cleanAvatarShape ? { avatarShape: cleanAvatarShape } : {}),
     ...(p.coverPhoto ? { coverPhoto: p.coverPhoto.slice(0, 145000) } : {}),
+    ...(cleanCoverFitMode ? { coverFitMode: cleanCoverFitMode } : {}),
+    ...(cleanCoverAspectPreset ? { coverAspectPreset: cleanCoverAspectPreset } : {}),
     workPhotos: sanitizeWorkPhotosList(p.workPhotos),
+    ...(p.typedPriceList ? { typedPriceList: p.typedPriceList.slice(0, 4000) } : {}),
+    ...(splitPrice.inline.length > 0 ? { priceListAttachments: splitPrice.inline } : {}),
+    ...(splitPrice.hasExtraPriceFiles ? { hasExtraPriceFiles: true } : {}),
     yearsExperience: Math.max(0, Math.min(80, Math.round(Number(p.yearsExperience) || 0))),
     qualifications: (p.qualifications || '').slice(0, 240),
     ...(cleanQuals ? { qualificationsList: cleanQuals } : {}),
@@ -568,9 +904,11 @@ function buildProviderSeedPayload(p: ProviderProfile): Record<string, unknown> {
       ? { profileSections: sanitizeProfileSections(p.profileSections) }
       : {}),
     approvalStatus: p.approvalStatus || 'approved',
+    ...(p.publishedAt ? { publishedAt: p.publishedAt.slice(0, 32) } : {}),
     subscriptionStatus: p.subscriptionStatus || 'active',
     subscriptionEndsAt: (p.subscriptionEndsAt || '').slice(0, 32),
     ...(cleanPlan ? { subscriptionPlan: cleanPlan } : {}),
+    ...(cleanTermsConsent ? { termsConsent: cleanTermsConsent } : {}),
     profileViews: Math.max(0, Math.round(Number(p.profileViews) || 0)),
     requestsReceived: Math.max(0, Math.round(Number(p.requestsReceived) || 0)),
     joinedAt: (p.joinedAt || new Date().toISOString().slice(0, 10)).slice(0, 32),
@@ -581,6 +919,9 @@ function buildProviderSeedPayload(p: ProviderProfile): Record<string, unknown> {
     ...(p.allowWhatsApp !== undefined ? { allowWhatsApp: Boolean(p.allowWhatsApp) } : {}),
     ...(p.allowEmail !== undefined ? { allowEmail: Boolean(p.allowEmail) } : {}),
     ...(p.websiteUrl ? { websiteUrl: p.websiteUrl.trim().slice(0, 240) } : {}),
+    ...(cleanCustomLinks && cleanCustomLinks.length > 0 ? { customLinks: cleanCustomLinks } : {}),
+    ...(p.idNumberHash ? { idNumberHash: p.idNumberHash.slice(0, 64) } : {}),
+    ...(p.idNumberMasked ? { idNumberMasked: p.idNumberMasked.slice(0, 24) } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -788,6 +1129,7 @@ function mapPaymentDoc(raw: Record<string, unknown>, id: string): PaymentRecord 
   const st =
     raw.status === 'pending' || raw.status === 'failed' ? raw.status : 'completed';
   const ms = raw.createdAt instanceof Timestamp ? raw.createdAt.toMillis() : Date.now();
+  const cleanConsent = sanitizeTermsConsent(raw.termsConsent);
   return {
     id,
     providerId: String(raw.providerId || ''),
@@ -799,6 +1141,7 @@ function mapPaymentDoc(raw: Record<string, unknown>, id: string): PaymentRecord 
     ...(typeof raw.checkoutId === 'string' && raw.checkoutId.length > 0
       ? { checkoutId: raw.checkoutId }
       : {}),
+    ...(cleanConsent ? { termsConsent: cleanConsent } : {}),
     createdAt: tsToDateStr(raw.createdAt),
     createdAtMs: ms,
   };
@@ -836,6 +1179,56 @@ function mapSellerReviewDoc(raw: Record<string, unknown>, id: string): SellerRev
       ? { sellerRepliedAt: raw.sellerRepliedAt }
       : {}),
     hiddenByAdmin: Boolean(raw.hiddenByAdmin),
+    createdAt: tsToDateStr(raw.createdAt),
+  };
+}
+
+function mapDeletedBusinessDoc(raw: Record<string, unknown>, id: string): DeletedBusinessRecord {
+  return {
+    id,
+    providerId: String(raw.providerId || id),
+    businessName: String(raw.businessName || 'Removed Business'),
+    ownerUid: String(raw.ownerUid || ''),
+    ownerName: String(raw.ownerName || ''),
+    category: String(raw.category || ''),
+    reason: String(raw.reason || ''),
+    deletedByUid: String(raw.deletedByUid || ''),
+    deletedByRole: raw.deletedByRole === 'admin' ? 'admin' : 'owner',
+    deletedAt: tsToDateStr(raw.createdAt),
+  };
+}
+
+function mapBanDoc(raw: Record<string, unknown>, id: string): BanRecord {
+  return {
+    id,
+    targetUid: String(raw.targetUid || ''),
+    ...(typeof raw.targetEmail === 'string' && raw.targetEmail ? { targetEmail: raw.targetEmail } : {}),
+    ...(typeof raw.targetPhone === 'string' && raw.targetPhone ? { targetPhone: raw.targetPhone } : {}),
+    ...(typeof raw.targetIdNumberHash === 'string' && raw.targetIdNumberHash
+      ? { targetIdNumberHash: raw.targetIdNumberHash }
+      : {}),
+    ...(typeof raw.targetBusinessName === 'string' && raw.targetBusinessName
+      ? { targetBusinessName: raw.targetBusinessName }
+      : {}),
+    reason: String(raw.reason || 'Suspended for policy violation'),
+    status: raw.status === 'lifted' ? 'lifted' : 'active',
+    bannedByUid: String(raw.bannedByUid || ''),
+    createdAt: tsToDateStr(raw.createdAt),
+  };
+}
+
+function mapBanAppealDoc(raw: Record<string, unknown>, id: string): BanAppeal {
+  return {
+    id,
+    banId: String(raw.banId || ''),
+    uid: String(raw.uid || ''),
+    appellantName: String(raw.appellantName || 'Resident'),
+    ...(typeof raw.email === 'string' && raw.email ? { email: raw.email } : {}),
+    ...(typeof raw.phone === 'string' && raw.phone ? { phone: raw.phone } : {}),
+    message: String(raw.message || ''),
+    status:
+      raw.status === 'reinstated' || raw.status === 'rejected' ? raw.status : 'open',
+    ...(typeof raw.adminNote === 'string' && raw.adminNote ? { adminNote: raw.adminNote } : {}),
     createdAt: tsToDateStr(raw.createdAt),
   };
 }
@@ -922,16 +1315,32 @@ export async function saveUserProfileDetails(
 export async function checkIsCloudSeeded(): Promise<{
   seeded: boolean;
   monthlyPriceZar: number;
+  autoApproveListings: boolean;
+  autoApproveUpdatedAt?: string;
 }> {
+  const localAuto = readLocalAutoApprove();
   try {
     const snap = await getDoc(doc(db, 'settings', 'marketplace'));
     if (!snap.exists()) {
-      return { seeded: false, monthlyPriceZar: 149 };
+      return {
+        seeded: false,
+        monthlyPriceZar: 149,
+        autoApproveListings: localAuto.enabled,
+        ...(localAuto.updatedAt ? { autoApproveUpdatedAt: localAuto.updatedAt } : {}),
+      };
     }
     const data = snap.data();
+    const autoApprove =
+      typeof data.autoApproveListings === 'boolean' ? data.autoApproveListings : localAuto.enabled;
+    const autoApproveUpdatedAt =
+      typeof data.autoApproveUpdatedAt === 'string' && data.autoApproveUpdatedAt.length > 0
+        ? data.autoApproveUpdatedAt
+        : localAuto.updatedAt;
     return {
       seeded: Boolean(data.seeded),
       monthlyPriceZar: Number(data.subscriptionMonthlyPriceZar) || 149,
+      autoApproveListings: autoApprove,
+      ...(autoApproveUpdatedAt ? { autoApproveUpdatedAt } : {}),
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err || '');
@@ -942,7 +1351,12 @@ export async function checkIsCloudSeeded(): Promise<{
       (typeof navigator !== 'undefined' && !navigator.onLine)
     ) {
       console.warn('Firestore unavailable during startup check; using local directory data.');
-      return { seeded: false, monthlyPriceZar: 149 };
+      return {
+        seeded: false,
+        monthlyPriceZar: 149,
+        autoApproveListings: localAuto.enabled,
+        ...(localAuto.updatedAt ? { autoApproveUpdatedAt: localAuto.updatedAt } : {}),
+      };
     }
     handleFirestoreError(err, OperationType.GET, 'settings/marketplace');
   }
@@ -1100,10 +1514,13 @@ export async function seedSampleDirectoryToCloud(forceReset = false): Promise<vo
       batch2.set(doc(db, 'sellerReviews', srev.id), payload);
     }
 
+    const localAuto = readLocalAutoApprove();
     batch2.set(doc(db, 'settings', 'marketplace'), {
       id: 'marketplace',
       seeded: true,
       subscriptionMonthlyPriceZar: INITIAL_MARKETPLACE_STATE.subscriptionMonthlyPriceZar,
+      autoApproveListings: localAuto.enabled,
+      ...(localAuto.updatedAt ? { autoApproveUpdatedAt: localAuto.updatedAt } : {}),
       updatedAt: serverTimestamp(),
     });
 
@@ -1130,12 +1547,62 @@ export async function loadMarketplaceFromCloud(options: {
   payments: PaymentRecord[];
   users: AdminUserSummary[];
   sellerReviews: SellerReview[];
+  deletedBusinesses: DeletedBusinessRecord[];
+  bans: BanRecord[];
+  banAppeals: BanAppeal[];
   monthlyPriceZar: number;
+  autoApproveListings: boolean;
+  autoApproveUpdatedAt?: string;
 }> {
   const { uid, isAdmin } = options;
   const settingInfo = await checkIsCloudSeeded();
 
   if (!settingInfo.seeded) {
+    // Still query live Firestore providers so pending/new user businesses never vanish in pre-seed mode
+    const preSeedProviderMap = new Map<string, ProviderProfile>();
+    try {
+      if (uid && isAdmin) {
+        const snap = await getDocs(query(collection(db, 'providers'), limit(250)));
+        snap.forEach((d) => preSeedProviderMap.set(d.id, mapProviderDoc(d.data(), d.id)));
+      } else {
+        const liveSnap = await getDocs(
+          query(
+            collection(db, 'providers'),
+            where('approvalStatus', '==', 'approved'),
+            where('subscriptionStatus', '==', 'active'),
+            limit(80)
+          )
+        );
+        liveSnap.forEach((d) => preSeedProviderMap.set(d.id, mapProviderDoc(d.data(), d.id)));
+        if (uid) {
+          const ownSnap = await getDocs(
+            query(collection(db, 'providers'), where('ownerUid', '==', uid), limit(30))
+          );
+          ownSnap.forEach((d) => preSeedProviderMap.set(d.id, mapProviderDoc(d.data(), d.id)));
+        }
+      }
+    } catch {
+      // Fallback to initial providers if Firestore rules/network unavailable
+    }
+
+    const fallbackSampleProviders = INITIAL_MARKETPLACE_STATE.providers
+      .filter((p) => !preSeedProviderMap.has(p.id))
+      .map((p) => {
+        const mirrored = getMirroredProfileSections(p.id);
+        const extras = getMirroredProviderExtras(p.id);
+        return stripUndefined({
+          ...p,
+          ...extras,
+          ...(mirrored || extras.profileSections
+            ? { profileSections: extras.profileSections ?? mirrored }
+            : {}),
+        });
+      });
+    const mergedPreSeedProviders = [
+      ...Array.from(preSeedProviderMap.values()),
+      ...fallbackSampleProviders,
+    ];
+
     const preSeedProducts: MarketplaceProduct[] = [];
     try {
       const prodSnap = await getDocs(query(collection(db, 'products'), limit(80)));
@@ -1175,36 +1642,50 @@ export async function loadMarketplaceFromCloud(options: {
     const preSeedUsers: AdminUserSummary[] = [];
     const preSeedFlags: ListingFlag[] = [];
     const preSeedPayments: PaymentRecord[] = [];
+    const preSeedDeleted: DeletedBusinessRecord[] = [];
+    const preSeedBans: BanRecord[] = [];
+    const preSeedAppeals: BanAppeal[] = [];
+
     if (uid && isAdmin) {
       try {
-        const [uSnap, fSnap, pSnap] = await Promise.all([
+        const [uSnap, fSnap, pSnap, dSnap, bSnap, aSnap] = await Promise.all([
           getDocs(query(collection(db, 'users'), limit(250))),
           getDocs(query(collection(db, 'listingFlags'), limit(120))),
           getDocs(query(collection(db, 'payments'), limit(150))),
+          getDocs(query(collection(db, 'deletedBusinesses'), limit(150))),
+          getDocs(query(collection(db, 'bans'), limit(150))),
+          getDocs(query(collection(db, 'banAppeals'), limit(150))),
         ]);
         uSnap.forEach((d) => preSeedUsers.push(mapUserSummaryDoc(d.data(), d.id)));
         fSnap.forEach((d) => preSeedFlags.push(mapListingFlagDoc(d.data(), d.id)));
         pSnap.forEach((d) => preSeedPayments.push(mapPaymentDoc(d.data(), d.id)));
+        dSnap.forEach((d) => preSeedDeleted.push(mapDeletedBusinessDoc(d.data(), d.id)));
+        bSnap.forEach((d) => preSeedBans.push(mapBanDoc(d.data(), d.id)));
+        aSnap.forEach((d) => preSeedAppeals.push(mapBanAppealDoc(d.data(), d.id)));
       } catch {
         // Non-fatal in pre-seed mode
+      }
+    } else if (uid) {
+      try {
+        const [myBans, myAppeals] = await Promise.all([
+          getDocs(query(collection(db, 'bans'), where('targetUid', '==', uid), limit(20))),
+          getDocs(query(collection(db, 'banAppeals'), where('uid', '==', uid), limit(20))),
+        ]);
+        myBans.forEach((d) => preSeedBans.push(mapBanDoc(d.data(), d.id)));
+        myAppeals.forEach((d) => preSeedAppeals.push(mapBanAppealDoc(d.data(), d.id)));
+      } catch {
+        // Non-fatal if rules not yet published
       }
     }
 
     return {
       seeded: false,
-      categories: INITIAL_MARKETPLACE_STATE.categories,
+      categories: mergeCategoryLists(
+        INITIAL_MARKETPLACE_STATE.categories,
+        mergedPreSeedProviders.map((p) => p.category)
+      ),
       categoryDocs: [],
-      providers: INITIAL_MARKETPLACE_STATE.providers.map((p) => {
-        const mirrored = getMirroredProfileSections(p.id);
-        const extras = getMirroredProviderExtras(p.id);
-        return stripUndefined({
-          ...p,
-          ...extras,
-          ...(mirrored || extras.profileSections
-            ? { profileSections: extras.profileSections ?? mirrored }
-            : {}),
-        });
-      }),
+      providers: mergedPreSeedProviders,
       reviews: INITIAL_MARKETPLACE_STATE.reviews,
       requests: INITIAL_MARKETPLACE_STATE.requests,
       reports: INITIAL_MARKETPLACE_STATE.reports,
@@ -1214,7 +1695,14 @@ export async function loadMarketplaceFromCloud(options: {
       payments: preSeedPayments.sort((a, b) => b.createdAtMs - a.createdAtMs),
       users: preSeedUsers.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       sellerReviews: mergedSellerReviews,
+      deletedBusinesses: preSeedDeleted.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt)),
+      bans: preSeedBans,
+      banAppeals: preSeedAppeals,
       monthlyPriceZar: 149,
+      autoApproveListings: settingInfo.autoApproveListings,
+      ...(settingInfo.autoApproveUpdatedAt
+        ? { autoApproveUpdatedAt: settingInfo.autoApproveUpdatedAt }
+        : {}),
     };
   }
 
@@ -1402,6 +1890,34 @@ export async function loadMarketplaceFromCloud(options: {
     console.warn('Could not fetch sellerReviews collection, using sample reviews:', err);
   }
 
+  // Deleted Businesses, Bans & Ban Appeals
+  const deletedBusinesses: DeletedBusinessRecord[] = [];
+  const bans: BanRecord[] = [];
+  const banAppeals: BanAppeal[] = [];
+  if (uid) {
+    try {
+      if (isAdmin) {
+        const [delSnap, banSnap, appSnap] = await Promise.all([
+          getDocs(query(collection(db, 'deletedBusinesses'), limit(150))),
+          getDocs(query(collection(db, 'bans'), limit(150))),
+          getDocs(query(collection(db, 'banAppeals'), limit(150))),
+        ]);
+        delSnap.forEach((d) => deletedBusinesses.push(mapDeletedBusinessDoc(d.data(), d.id)));
+        banSnap.forEach((d) => bans.push(mapBanDoc(d.data(), d.id)));
+        appSnap.forEach((d) => banAppeals.push(mapBanAppealDoc(d.data(), d.id)));
+      } else {
+        const [myBansSnap, myAppealsSnap] = await Promise.all([
+          getDocs(query(collection(db, 'bans'), where('targetUid', '==', uid), limit(20))),
+          getDocs(query(collection(db, 'banAppeals'), where('uid', '==', uid), limit(20))),
+        ]);
+        myBansSnap.forEach((d) => bans.push(mapBanDoc(d.data(), d.id)));
+        myAppealsSnap.forEach((d) => banAppeals.push(mapBanAppealDoc(d.data(), d.id)));
+      }
+    } catch {
+      // Non-fatal if rules for these collections are not deployed yet
+    }
+  }
+
   const providersList = Array.from(providerMap.values());
   const mergedCategories = mergeCategoryLists(
     categoryDocs.map((c) => c.name),
@@ -1429,13 +1945,21 @@ export async function loadMarketplaceFromCloud(options: {
       sellerReviews.length > 0
         ? sellerReviews.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         : INITIAL_MARKETPLACE_STATE.sellerReviews,
+    deletedBusinesses: deletedBusinesses.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt)),
+    bans,
+    banAppeals,
     monthlyPriceZar: settingInfo.monthlyPriceZar,
+    autoApproveListings: settingInfo.autoApproveListings,
+    ...(settingInfo.autoApproveUpdatedAt
+      ? { autoApproveUpdatedAt: settingInfo.autoApproveUpdatedAt }
+      : {}),
   };
 }
 
 export async function createProviderInCloud(
   ownerUid: string,
-  data: Partial<ProviderProfile>
+  data: Partial<ProviderProfile>,
+  options?: { autoApproveListings?: boolean }
 ): Promise<ProviderProfile> {
   const qualsText = (data.qualificationsList || [])
     .map((q) => `${q.name || ''} ${q.level || ''} ${q.institution || ''}`)
@@ -1460,11 +1984,17 @@ export async function createProviderInCloud(
     { label: 'category', text: data.category || '' },
     { label: 'description', text: data.description || '' },
     { label: 'serviceArea', text: data.serviceArea || '' },
+    { label: 'typedPriceList', text: data.typedPriceList || '' },
     { label: 'qualifications', text: `${data.qualifications || ''} ${qualsText}` },
     { label: 'specialOccasions', text: `${occasionsText} ${holidayText}` },
     { label: 'workPhotos', text: photosText },
     { label: 'profileSections', text: sectionText },
-    { label: 'websiteUrl', text: data.websiteUrl || '' },
+    {
+      label: 'websiteUrl',
+      text: `${data.websiteUrl || ''} ${(data.customLinks || [])
+        .map((l) => `${l.label} ${l.url}`)
+        .join(' ')}`,
+    },
     {
       label: 'services',
       text: (data.services || [])
@@ -1474,6 +2004,18 @@ export async function createProviderInCloud(
   ]);
   if (!mod.allowed) {
     throw new Error(mod.reason || 'This business profile contains prohibited content.');
+  }
+
+  let shouldAutoApprove = Boolean(options?.autoApproveListings);
+  if (!shouldAutoApprove) {
+    try {
+      const settingSnap = await getDoc(doc(db, 'settings', 'marketplace'));
+      if (settingSnap.exists() && settingSnap.data().autoApproveListings === true) {
+        shouldAutoApprove = true;
+      }
+    } catch {
+      // Ignore if rules/network prevent reading settings; fallback to caller flag
+    }
   }
 
   const id = makeSlugId('prov');
@@ -1492,10 +2034,35 @@ export async function createProviderInCloud(
   const cleanHoliday = sanitizePublicHolidayPolicy(data.publicHolidayPolicy);
   const cleanQuals = sanitizeQualificationsList(data.qualificationsList);
   const cleanPlan = sanitizeSubscriptionPlan(data.subscriptionPlan);
+  const cleanAvatarShape = sanitizeAvatarShape(data.avatarShape);
+  const cleanCoverFitMode = sanitizeCoverFitMode(data.coverFitMode);
+  const cleanCoverAspectPreset = sanitizeCoverAspectPreset(data.coverAspectPreset);
+  const cleanTypedPriceList =
+    typeof data.typedPriceList === 'string' && data.typedPriceList.trim()
+      ? data.typedPriceList.trim().slice(0, 4000)
+      : undefined;
+  const splitPrice = splitPriceAttachmentsForCloud(data.priceListAttachments);
+  const allSanitizedPriceFiles = [...splitPrice.inline, ...splitPrice.overflow];
+  const cleanTermsConsent = sanitizeTermsConsent(data.termsConsent);
   const cleanCover = data.coverPhoto ? data.coverPhoto.slice(0, 145000) : undefined;
   const cleanContactStart = data.contactStartTime ? data.contactStartTime.slice(0, 10) : undefined;
   const cleanContactEnd = data.contactEndTime ? data.contactEndTime.slice(0, 10) : undefined;
-  const cleanWebsite = data.websiteUrl ? data.websiteUrl.trim().slice(0, 240) : undefined;
+  const cleanCustomLinks = sanitizeExternalLinks(data.customLinks);
+  const cleanWebsite =
+    cleanCustomLinks && cleanCustomLinks[0]?.url
+      ? cleanCustomLinks[0].url
+      : data.websiteUrl
+      ? data.websiteUrl.trim().slice(0, 240)
+      : undefined;
+  const cleanIdHash =
+    typeof data.idNumberHash === 'string' && /^[a-f0-9]{16,64}$/i.test(data.idNumberHash)
+      ? data.idNumberHash.toLowerCase()
+      : undefined;
+  const cleanIdMasked =
+    typeof data.idNumberMasked === 'string' && data.idNumberMasked.trim()
+      ? data.idNumberMasked.trim().slice(0, 24)
+      : undefined;
+  const publishedAt = shouldAutoApprove ? today : undefined;
 
   const docData: Record<string, unknown> = stripUndefined({
     id,
@@ -1514,18 +2081,26 @@ export async function createProviderInCloud(
     phoneVerified: Boolean(data.phoneVerified),
     email: (data.email || '').trim().slice(0, 160),
     profilePhoto: (data.profilePhoto || 'avatar:84:#1B5E3F').slice(0, 145000),
+    ...(cleanAvatarShape ? { avatarShape: cleanAvatarShape } : {}),
     ...(cleanCover ? { coverPhoto: cleanCover } : {}),
+    ...(cleanCoverFitMode ? { coverFitMode: cleanCoverFitMode } : {}),
+    ...(cleanCoverAspectPreset ? { coverAspectPreset: cleanCoverAspectPreset } : {}),
     workPhotos: sanitizeWorkPhotosList(data.workPhotos),
+    ...(cleanTypedPriceList ? { typedPriceList: cleanTypedPriceList } : {}),
+    ...(splitPrice.inline.length > 0 ? { priceListAttachments: splitPrice.inline } : {}),
+    ...(splitPrice.hasExtraPriceFiles ? { hasExtraPriceFiles: true } : {}),
     yearsExperience: Math.max(0, Math.min(80, Math.round(Number(data.yearsExperience) || 0))),
     qualifications: (data.qualifications || '').trim().slice(0, 240),
     ...(cleanQuals ? { qualificationsList: cleanQuals } : {}),
     ...(cleanSections ? { profileSections: cleanSections } : {}),
-    approvalStatus: 'pending' as const,
+    approvalStatus: (shouldAutoApprove ? 'approved' : 'pending') as 'approved' | 'pending',
+    ...(publishedAt ? { publishedAt } : {}),
     subscriptionStatus: (data.subscriptionStatus === 'active' ? 'active' : 'expired') as
       | 'active'
       | 'expired',
     subscriptionEndsAt: subEnd,
     ...(cleanPlan ? { subscriptionPlan: cleanPlan } : {}),
+    ...(cleanTermsConsent ? { termsConsent: cleanTermsConsent } : {}),
     profileViews: 0,
     requestsReceived: 0,
     joinedAt: today,
@@ -1536,6 +2111,9 @@ export async function createProviderInCloud(
     allowWhatsApp: data.allowWhatsApp !== false,
     allowEmail: data.allowEmail !== false,
     ...(cleanWebsite ? { websiteUrl: cleanWebsite } : {}),
+    ...(cleanCustomLinks && cleanCustomLinks.length > 0 ? { customLinks: cleanCustomLinks } : {}),
+    ...(cleanIdHash ? { idNumberHash: cleanIdHash } : {}),
+    ...(cleanIdMasked ? { idNumberMasked: cleanIdMasked } : {}),
   });
   docData.createdAt = serverTimestamp();
   docData.updatedAt = serverTimestamp();
@@ -1545,12 +2123,19 @@ export async function createProviderInCloud(
   }
   setMirroredProviderExtras(id, {
     ...(cleanSections ? { profileSections: cleanSections } : {}),
+    ...(cleanAvatarShape ? { avatarShape: cleanAvatarShape } : {}),
     ...(cleanCover ? { coverPhoto: cleanCover } : {}),
+    ...(cleanCoverFitMode ? { coverFitMode: cleanCoverFitMode } : {}),
+    ...(cleanCoverAspectPreset ? { coverAspectPreset: cleanCoverAspectPreset } : {}),
+    ...(cleanTypedPriceList ? { typedPriceList: cleanTypedPriceList } : {}),
+    ...(allSanitizedPriceFiles.length > 0 ? { priceListAttachments: allSanitizedPriceFiles } : {}),
+    ...(splitPrice.hasExtraPriceFiles ? { hasExtraPriceFiles: true } : {}),
     ...(cleanSchedule ? { workingSchedule: cleanSchedule } : {}),
     ...(cleanOccasions ? { specialOccasions: cleanOccasions } : {}),
     ...(cleanHoliday ? { publicHolidayPolicy: cleanHoliday } : {}),
     ...(cleanQuals ? { qualificationsList: cleanQuals } : {}),
     ...(cleanPlan ? { subscriptionPlan: cleanPlan } : {}),
+    ...(cleanTermsConsent ? { termsConsent: cleanTermsConsent } : {}),
     ...(cleanContactStart ? { contactStartTime: cleanContactStart } : {}),
     ...(cleanContactEnd ? { contactEndTime: cleanContactEnd } : {}),
     allowInAppChat: data.allowInAppChat !== false,
@@ -1558,15 +2143,27 @@ export async function createProviderInCloud(
     allowWhatsApp: data.allowWhatsApp !== false,
     allowEmail: data.allowEmail !== false,
     ...(cleanWebsite ? { websiteUrl: cleanWebsite } : {}),
+    ...(cleanCustomLinks && cleanCustomLinks.length > 0 ? { customLinks: cleanCustomLinks } : {}),
+    ...(cleanIdHash ? { idNumberHash: cleanIdHash } : {}),
+    ...(cleanIdMasked ? { idNumberMasked: cleanIdMasked } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
   });
 
   try {
     await writeProviderDocWithFallback('set', doc(db, 'providers', id), docData);
+    if (splitPrice.overflow.length > 0) {
+      await syncProviderPriceFilesSubcollection(id, splitPrice.overflow).catch(() => {
+        // Non-fatal if subcollection rules not yet deployed
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `providers/${id}`);
   }
 
-  return mapProviderDoc(docData, id);
+  return {
+    ...mapProviderDoc(docData, id),
+    ...(allSanitizedPriceFiles.length > 0 ? { priceListAttachments: allSanitizedPriceFiles } : {}),
+  };
 }
 
 export async function updateProviderInCloud(
@@ -1596,11 +2193,17 @@ export async function updateProviderInCloud(
     { label: 'category', text: updates.category || '' },
     { label: 'description', text: updates.description || '' },
     { label: 'serviceArea', text: updates.serviceArea || '' },
+    { label: 'typedPriceList', text: updates.typedPriceList || '' },
     { label: 'qualifications', text: `${updates.qualifications || ''} ${qualsText}` },
     { label: 'specialOccasions', text: `${occasionsText} ${holidayText}` },
     { label: 'workPhotos', text: photosText },
     { label: 'profileSections', text: sectionText },
-    { label: 'websiteUrl', text: updates.websiteUrl || '' },
+    {
+      label: 'websiteUrl',
+      text: `${updates.websiteUrl || ''} ${(updates.customLinks || [])
+        .map((l) => `${l.label} ${l.url}`)
+        .join(' ')}`,
+    },
     {
       label: 'services',
       text: (updates.services || [])
@@ -1631,8 +2234,25 @@ export async function updateProviderInCloud(
   if (updates.phoneVerified !== undefined) rawClean.phoneVerified = Boolean(updates.phoneVerified);
   if (updates.email !== undefined) rawClean.email = updates.email.trim().slice(0, 160);
   if (updates.profilePhoto !== undefined) rawClean.profilePhoto = updates.profilePhoto.slice(0, 145000);
+  const cleanAvatarShape = sanitizeAvatarShape(updates.avatarShape);
+  if (cleanAvatarShape !== undefined) rawClean.avatarShape = cleanAvatarShape;
   if (updates.coverPhoto !== undefined) rawClean.coverPhoto = updates.coverPhoto.slice(0, 145000);
+  const cleanCoverFitMode = sanitizeCoverFitMode(updates.coverFitMode);
+  if (cleanCoverFitMode !== undefined) rawClean.coverFitMode = cleanCoverFitMode;
+  const cleanCoverAspectPreset = sanitizeCoverAspectPreset(updates.coverAspectPreset);
+  if (cleanCoverAspectPreset !== undefined) rawClean.coverAspectPreset = cleanCoverAspectPreset;
   if (updates.workPhotos !== undefined) rawClean.workPhotos = sanitizeWorkPhotosList(updates.workPhotos);
+  if (updates.typedPriceList !== undefined) {
+    rawClean.typedPriceList = updates.typedPriceList.trim().slice(0, 4000);
+  }
+  const splitPrice =
+    updates.priceListAttachments !== undefined
+      ? splitPriceAttachmentsForCloud(updates.priceListAttachments)
+      : null;
+  if (splitPrice !== null) {
+    rawClean.priceListAttachments = splitPrice.inline;
+    rawClean.hasExtraPriceFiles = splitPrice.hasExtraPriceFiles;
+  }
   if (updates.yearsExperience !== undefined) {
     rawClean.yearsExperience = Math.max(0, Math.min(80, Math.round(Number(updates.yearsExperience) || 0)));
   }
@@ -1649,6 +2269,8 @@ export async function updateProviderInCloud(
   if (updates.subscriptionEndsAt !== undefined) rawClean.subscriptionEndsAt = updates.subscriptionEndsAt.slice(0, 32);
   const cleanPlan = sanitizeSubscriptionPlan(updates.subscriptionPlan);
   if (cleanPlan !== undefined) rawClean.subscriptionPlan = cleanPlan;
+  const cleanTermsConsent = sanitizeTermsConsent(updates.termsConsent);
+  if (cleanTermsConsent !== undefined) rawClean.termsConsent = cleanTermsConsent;
 
   if (updates.contactStartTime !== undefined) rawClean.contactStartTime = updates.contactStartTime.slice(0, 10);
   if (updates.contactEndTime !== undefined) rawClean.contactEndTime = updates.contactEndTime.slice(0, 10);
@@ -1656,23 +2278,43 @@ export async function updateProviderInCloud(
   if (updates.allowCall !== undefined) rawClean.allowCall = Boolean(updates.allowCall);
   if (updates.allowWhatsApp !== undefined) rawClean.allowWhatsApp = Boolean(updates.allowWhatsApp);
   if (updates.allowEmail !== undefined) rawClean.allowEmail = Boolean(updates.allowEmail);
-  if (updates.websiteUrl !== undefined) rawClean.websiteUrl = updates.websiteUrl.trim().slice(0, 240);
+  const cleanCustomLinks = sanitizeExternalLinks(updates.customLinks);
+  if (cleanCustomLinks !== undefined) {
+    rawClean.customLinks = cleanCustomLinks;
+    rawClean.websiteUrl = cleanCustomLinks[0]?.url || (updates.websiteUrl || '').trim().slice(0, 240);
+  } else if (updates.websiteUrl !== undefined) {
+    rawClean.websiteUrl = updates.websiteUrl.trim().slice(0, 240);
+  }
 
   setMirroredProviderExtras(providerId, {
     ...(cleanSections !== undefined ? { profileSections: cleanSections } : {}),
+    ...(cleanAvatarShape !== undefined ? { avatarShape: cleanAvatarShape } : {}),
     ...(updates.coverPhoto !== undefined ? { coverPhoto: updates.coverPhoto.slice(0, 145000) } : {}),
+    ...(cleanCoverFitMode !== undefined ? { coverFitMode: cleanCoverFitMode } : {}),
+    ...(cleanCoverAspectPreset !== undefined ? { coverAspectPreset: cleanCoverAspectPreset } : {}),
+    ...(updates.typedPriceList !== undefined
+      ? { typedPriceList: updates.typedPriceList.trim().slice(0, 4000) }
+      : {}),
+    ...(splitPrice !== null
+      ? {
+          priceListAttachments: [...splitPrice.inline, ...splitPrice.overflow],
+          hasExtraPriceFiles: splitPrice.hasExtraPriceFiles,
+        }
+      : {}),
     ...(cleanSchedule !== undefined ? { workingSchedule: cleanSchedule } : {}),
     ...(cleanOccasions !== undefined ? { specialOccasions: cleanOccasions } : {}),
     ...(cleanHoliday !== undefined ? { publicHolidayPolicy: cleanHoliday } : {}),
     ...(cleanQuals !== undefined ? { qualificationsList: cleanQuals } : {}),
     ...(cleanPlan !== undefined ? { subscriptionPlan: cleanPlan } : {}),
+    ...(cleanTermsConsent !== undefined ? { termsConsent: cleanTermsConsent } : {}),
     ...(updates.contactStartTime !== undefined ? { contactStartTime: updates.contactStartTime.slice(0, 10) } : {}),
     ...(updates.contactEndTime !== undefined ? { contactEndTime: updates.contactEndTime.slice(0, 10) } : {}),
     ...(updates.allowInAppChat !== undefined ? { allowInAppChat: Boolean(updates.allowInAppChat) } : {}),
     ...(updates.allowCall !== undefined ? { allowCall: Boolean(updates.allowCall) } : {}),
     ...(updates.allowWhatsApp !== undefined ? { allowWhatsApp: Boolean(updates.allowWhatsApp) } : {}),
     ...(updates.allowEmail !== undefined ? { allowEmail: Boolean(updates.allowEmail) } : {}),
-    ...(updates.websiteUrl !== undefined ? { websiteUrl: updates.websiteUrl.trim().slice(0, 240) } : {}),
+    ...(rawClean.websiteUrl !== undefined ? { websiteUrl: String(rawClean.websiteUrl) } : {}),
+    ...(cleanCustomLinks !== undefined ? { customLinks: cleanCustomLinks } : {}),
   });
 
   const clean: Record<string, unknown> = stripUndefined(rawClean);
@@ -1693,10 +2335,15 @@ export async function updateProviderInCloud(
       setPayload.createdAt = serverTimestamp();
       setPayload.updatedAt = serverTimestamp();
       await writeProviderDocWithFallback('set', providerRef, setPayload);
-      return;
+    } else {
+      buildMissingProviderFieldDefaults(providerId, existingSnap.data(), clean);
+      await writeProviderDocWithFallback('update', providerRef, clean);
     }
-    buildMissingProviderFieldDefaults(providerId, existingSnap.data(), clean);
-    await writeProviderDocWithFallback('update', providerRef, clean);
+    if (splitPrice !== null) {
+      await syncProviderPriceFilesSubcollection(providerId, splitPrice.overflow).catch(() => {
+        // Non-fatal if subcollection rules not yet deployed
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `providers/${providerId}`);
   }
@@ -1907,6 +2554,7 @@ export async function adminSetProviderApprovalInCloud(
   rejectionReason?: string
 ): Promise<void> {
   const providerRef = doc(db, 'providers', providerId);
+  const today = new Date().toISOString().slice(0, 10);
   try {
     const payload: Record<string, unknown> = {
       approvalStatus,
@@ -1921,7 +2569,10 @@ export async function adminSetProviderApprovalInCloud(
       if (!sample) {
         throw new Error('Business listing does not exist in Cloud Firestore yet.');
       }
-      await setDoc(providerRef, {
+      if (approvalStatus === 'approved') {
+        payload.publishedAt = sample.publishedAt || today;
+      }
+      await writeProviderDocWithFallback('set', providerRef, {
         ...buildProviderSeedPayload(sample),
         ...payload,
         createdAt: serverTimestamp(),
@@ -1929,8 +2580,15 @@ export async function adminSetProviderApprovalInCloud(
       });
       return;
     }
+    if (approvalStatus === 'approved') {
+      const existingData = existingSnap.data();
+      payload.publishedAt =
+        typeof existingData.publishedAt === 'string' && existingData.publishedAt
+          ? existingData.publishedAt
+          : today;
+    }
     buildMissingProviderFieldDefaults(providerId, existingSnap.data(), payload);
-    await updateDoc(providerRef, payload);
+    await writeProviderDocWithFallback('update', providerRef, payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `providers/${providerId}`);
   }
@@ -2563,9 +3221,11 @@ export async function createPaymentRecordInCloud(payload: {
   amountZar: number;
   status: 'completed' | 'pending' | 'failed';
   checkoutId?: string;
+  termsConsent?: TermsConsentRecord;
 }): Promise<PaymentRecord> {
   const id = makeSlugId('pay');
-  const docData = {
+  const cleanConsent = sanitizeTermsConsent(payload.termsConsent);
+  const docData: Record<string, unknown> = {
     id,
     providerId: sanitizeIdPart(payload.providerId, 128),
     businessName: (payload.businessName.trim() || 'Local Business').slice(0, 100),
@@ -2574,6 +3234,7 @@ export async function createPaymentRecordInCloud(payload: {
     amountZar: Math.max(0, Math.min(100000, Math.round(payload.amountZar))),
     status: payload.status,
     ...(payload.checkoutId ? { checkoutId: payload.checkoutId.slice(0, 128) } : {}),
+    ...(cleanConsent ? { termsConsent: cleanConsent } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -2602,6 +3263,26 @@ export async function adminUpdateSubscriptionPriceInCloud(newPriceZar: number): 
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, 'settings/marketplace');
   }
+}
+
+export async function adminUpdateAutoApproveInCloud(enabled: boolean): Promise<string> {
+  const nowIso = new Date().toISOString();
+  writeLocalAutoApprove(enabled, nowIso);
+  try {
+    await setDoc(
+      doc(db, 'settings', 'marketplace'),
+      {
+        id: 'marketplace',
+        autoApproveListings: Boolean(enabled),
+        autoApproveUpdatedAt: nowIso,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'settings/marketplace');
+  }
+  return nowIso;
 }
 
 export async function createSellerReviewInCloud(payload: {
@@ -2668,5 +3349,322 @@ export async function replyToSellerReviewInCloud(reviewId: string, reply: string
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `sellerReviews/${reviewId}`);
+  }
+}
+
+// =========================================================================
+// SAFE BUSINESS DELETION LOG, ACCOUNT BAN LOCKS & APPEALS
+// =========================================================================
+
+export async function deleteProviderWithReasonInCloud(
+  provider: ProviderProfile,
+  reason: string,
+  deletedByUid: string,
+  deletedByRole: 'owner' | 'admin'
+): Promise<DeletedBusinessRecord> {
+  const cleanReason = reason.trim().slice(0, 400) || 'Closed by owner';
+  const recordId = makeSlugId('delbiz');
+  const logPayload = {
+    id: recordId,
+    providerId: sanitizeIdPart(provider.id, 128),
+    businessName: (provider.businessName.trim() || 'Business').slice(0, 100),
+    ownerUid: sanitizeIdPart(provider.ownerUid || deletedByUid, 128),
+    ownerName: (provider.ownerName.trim() || 'Business Owner').slice(0, 80),
+    category: (provider.category.trim() || 'Other Services').slice(0, 60),
+    reason: cleanReason,
+    deletedByUid: sanitizeIdPart(deletedByUid, 128),
+    deletedByRole,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    // Delete any subcollection priceListFiles first
+    try {
+      const filesSnap = await getDocs(collection(db, 'providers', provider.id, 'priceListFiles'));
+      const fileIds: string[] = [];
+      filesSnap.forEach((d) => fileIds.push(d.id));
+      for (let i = 0; i < fileIds.length; i += 15) {
+        const batch = writeBatch(db);
+        for (const fid of fileIds.slice(i, i + 15)) {
+          batch.delete(doc(db, 'providers', provider.id, 'priceListFiles', fid));
+        }
+        await batch.commit();
+      }
+    } catch {
+      // Subcollection may not exist
+    }
+
+    await deleteDoc(doc(db, 'providers', provider.id)).catch(() => {
+      // Sample-only local providers may not have a Firestore doc yet
+    });
+    await setDoc(doc(db, 'deletedBusinesses', recordId), logPayload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `providers/${provider.id}`);
+  }
+
+  return mapDeletedBusinessDoc(logPayload, recordId);
+}
+
+export async function checkBanLocksInCloud(params: {
+  uid?: string | null;
+  email?: string;
+  phone?: string;
+  idNumber?: string;
+  idNumberHash?: string;
+}): Promise<BanRecord | null> {
+  const candidateLockIds: string[] = [];
+  const addLock = (id: string | null) => {
+    if (id) candidateLockIds.push(id);
+  };
+  if (params.uid && params.uid !== 'guest') {
+    addLock(await computeBanLockId('uid', params.uid));
+  }
+  if (params.email && params.email.trim()) {
+    addLock(await computeBanLockId('email', params.email));
+  }
+  if (params.phone && params.phone.trim().length >= 7) {
+    addLock(await computeBanLockId('phone', params.phone));
+  }
+  if (params.idNumber && params.idNumber.trim().length === 13) {
+    const idHash = await sha256Hex(params.idNumber.trim());
+    addLock(await computeBanLockId('idhash', idHash));
+  } else if (params.idNumberHash && params.idNumberHash.length >= 16) {
+    addLock(await computeBanLockId('idhash', params.idNumberHash));
+  }
+
+  for (const lockId of Array.from(new Set(candidateLockIds))) {
+    try {
+      const lockSnap = await getDoc(doc(db, 'banLocks', lockId));
+      if (!lockSnap.exists()) continue;
+      const lockData = lockSnap.data();
+      const banId = String(lockData.banId || '');
+      if (banId) {
+        try {
+          const banSnap = await getDoc(doc(db, 'bans', banId));
+          if (banSnap.exists()) {
+            const mapped = mapBanDoc(banSnap.data(), banSnap.id);
+            if (mapped.status === 'active') return mapped;
+            continue;
+          }
+        } catch {
+          // If cross-UID ban doc isn't readable, construct active block notice from lock metadata (no PII)
+        }
+      }
+      return {
+        id: banId || lockId,
+        targetUid: String(lockData.uid || params.uid || ''),
+        reason: String(lockData.reason || 'Suspended by Website Owner'),
+        status: 'active',
+        bannedByUid: 'admin',
+        createdAt: tsToDateStr(lockData.createdAt),
+      };
+    } catch {
+      // Ignore permission or offline errors cleanly
+    }
+  }
+
+  if (params.uid && params.uid !== 'guest') {
+    try {
+      const q = query(
+        collection(db, 'bans'),
+        where('targetUid', '==', params.uid),
+        where('status', '==', 'active'),
+        limit(1)
+      );
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const d = snap.docs[0];
+        return mapBanDoc(d.data(), d.id);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  return null;
+}
+
+export async function adminBanAccountInCloud(payload: {
+  targetUid: string;
+  targetEmail?: string;
+  targetPhone?: string;
+  targetIdNumberHash?: string;
+  targetBusinessName?: string;
+  reason: string;
+  bannedByUid: string;
+  suspendProviderIds?: string[];
+}): Promise<BanRecord> {
+  const banId = makeSlugId('ban');
+  const cleanTargetUid = sanitizeIdPart(payload.targetUid, 128);
+  const cleanReason =
+    payload.reason.trim().slice(0, 400) || 'Account suspended by Website Owner.';
+
+  const lockIds: string[] = [];
+  const pushBanLock = (id: string | null) => {
+    if (id) lockIds.push(id);
+  };
+  pushBanLock(await computeBanLockId('uid', cleanTargetUid));
+  if (payload.targetEmail?.trim()) {
+    pushBanLock(await computeBanLockId('email', payload.targetEmail));
+  }
+  if (payload.targetPhone?.trim() && payload.targetPhone.replace(/\D/g, '').length >= 7) {
+    pushBanLock(await computeBanLockId('phone', payload.targetPhone));
+  }
+  if (payload.targetIdNumberHash && payload.targetIdNumberHash.length >= 16) {
+    pushBanLock(await computeBanLockId('idhash', payload.targetIdNumberHash));
+  }
+  const uniqueLockIds = Array.from(new Set(lockIds));
+
+  const banDoc: Record<string, unknown> = {
+    id: banId,
+    targetUid: cleanTargetUid,
+    ...(payload.targetEmail?.trim()
+      ? { targetEmail: payload.targetEmail.trim().slice(0, 160) }
+      : {}),
+    ...(payload.targetPhone?.trim()
+      ? { targetPhone: payload.targetPhone.trim().slice(0, 30) }
+      : {}),
+    ...(payload.targetIdNumberHash
+      ? { targetIdNumberHash: payload.targetIdNumberHash.slice(0, 64) }
+      : {}),
+    ...(payload.targetBusinessName?.trim()
+      ? { targetBusinessName: payload.targetBusinessName.trim().slice(0, 100) }
+      : {}),
+    reason: cleanReason,
+    status: 'active' as const,
+    lockIds: uniqueLockIds,
+    bannedByUid: sanitizeIdPart(payload.bannedByUid, 128),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'bans', banId), banDoc);
+    for (const lid of uniqueLockIds) {
+      batch.set(doc(db, 'banLocks', lid), {
+        id: lid,
+        banId,
+        uid: cleanTargetUid,
+        reason: cleanReason.slice(0, 300),
+        createdAt: serverTimestamp(),
+      });
+    }
+    for (const pid of payload.suspendProviderIds || []) {
+      const targetRef = doc(db, 'providers', pid);
+      const snap = await getDoc(targetRef);
+      if (snap.exists()) {
+        const patch: Record<string, unknown> = {
+          approvalStatus: 'rejected',
+          subscriptionStatus: 'expired',
+          rejectionReason: cleanReason.slice(0, 300),
+          updatedAt: serverTimestamp(),
+        };
+        buildMissingProviderFieldDefaults(pid, snap.data(), patch);
+        batch.update(targetRef, patch);
+      }
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `bans/${banId}`);
+  }
+
+  return mapBanDoc(banDoc, banId);
+}
+
+export async function submitBanAppealInCloud(payload: {
+  ban: BanRecord;
+  uid: string;
+  appellantName: string;
+  email?: string;
+  phone?: string;
+  message: string;
+}): Promise<BanAppeal> {
+  const appealId = makeSlugId('appeal');
+  const cleanMsg = payload.message.trim().slice(0, 1000);
+  if (cleanMsg.length < 10) {
+    throw new Error('Please write at least 10 characters explaining your appeal.');
+  }
+
+  const docData: Record<string, unknown> = {
+    id: appealId,
+    banId: sanitizeIdPart(payload.ban.id, 128),
+    uid: sanitizeIdPart(payload.uid, 128),
+    appellantName: (payload.appellantName.trim() || 'Resident').slice(0, 80),
+    ...(payload.email?.trim() ? { email: payload.email.trim().slice(0, 160) } : {}),
+    ...(payload.phone?.trim() ? { phone: payload.phone.trim().slice(0, 30) } : {}),
+    message: cleanMsg,
+    status: 'open' as const,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'banAppeals', appealId), docData);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `banAppeals/${appealId}`);
+  }
+
+  return mapBanAppealDoc(docData, appealId);
+}
+
+export async function adminResolveBanAppealInCloud(
+  appeal: BanAppeal,
+  decision: 'reinstated' | 'rejected',
+  adminNote?: string
+): Promise<void> {
+  const note = (
+    adminNote?.trim() ||
+    (decision === 'reinstated'
+      ? 'Account reinstated by Website Owner.'
+      : 'Appeal declined; suspension remains active.')
+  ).slice(0, 400);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'banAppeals', appeal.id), {
+      status: decision,
+      adminNote: note,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (decision === 'reinstated' && appeal.banId) {
+      const banRef = doc(db, 'bans', appeal.banId);
+      const banSnap = await getDoc(banRef);
+      if (banSnap.exists()) {
+        batch.update(banRef, {
+          status: 'lifted',
+          updatedAt: serverTimestamp(),
+        });
+        const lockIds = banSnap.data().lockIds;
+        if (Array.isArray(lockIds)) {
+          for (const lid of lockIds) {
+            if (typeof lid === 'string' && lid) {
+              batch.delete(doc(db, 'banLocks', lid));
+            }
+          }
+        }
+      }
+      const uidLockId = await computeBanLockId('uid', appeal.uid);
+      if (uidLockId) {
+        batch.delete(doc(db, 'banLocks', uidLockId));
+      }
+      if (appeal.email) {
+        const emailLockId = await computeBanLockId('email', appeal.email);
+        if (emailLockId) {
+          batch.delete(doc(db, 'banLocks', emailLockId));
+        }
+      }
+      if (appeal.phone) {
+        const phoneLockId = await computeBanLockId('phone', appeal.phone);
+        if (phoneLockId) {
+          batch.delete(doc(db, 'banLocks', phoneLockId));
+        }
+      }
+    }
+
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `banAppeals/${appeal.id}`);
   }
 }

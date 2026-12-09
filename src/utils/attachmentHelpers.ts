@@ -1,6 +1,6 @@
 import { AttachmentDoc } from '../types';
 
-function readFileAsDataUrl(file: File): Promise<string> {
+export function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
@@ -9,7 +9,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-async function compressImageDataUrl(
+export async function compressImageDataUrl(
   srcDataUrl: string,
   maxSide = 1100,
   maxBytesLen = 135000

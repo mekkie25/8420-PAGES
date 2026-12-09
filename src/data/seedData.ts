@@ -1930,5 +1930,8 @@ export const INITIAL_MARKETPLACE_STATE: MarketplaceState = {
   payments: [],
   users: [],
   sellerReviews: INITIAL_SELLER_REVIEWS,
+  deletedBusinesses: [],
+  bans: [],
+  banAppeals: [],
   subscriptionMonthlyPriceZar: 149,
 };

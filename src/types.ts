@@ -120,6 +120,12 @@ export interface AttachmentDoc {
   uploadedAt?: string;
 }
 
+export interface ExternalLinkItem {
+  id: string;
+  label: string;
+  url: string;
+}
+
 export interface QualificationItem {
   id: string;
   name: string;
@@ -199,6 +205,11 @@ export interface ProviderProfile {
   allowWhatsApp?: boolean;
   allowEmail?: boolean;
   websiteUrl?: string;
+  customLinks?: ExternalLinkItem[];
+  idNumberHash?: string;
+  idNumberMasked?: string;
+  publishedAt?: string;
+  hasExtraPriceFiles?: boolean;
 }
 
 export type RequestStatus =
@@ -482,6 +493,48 @@ export interface AdminTelemetryPayload {
   crashes: CrashLogEntry[];
 }
 
+export interface DeletedBusinessRecord {
+  id: string;
+  providerId: string;
+  businessName: string;
+  ownerUid: string;
+  ownerName: string;
+  ownerEmail?: string;
+  ownerPhone?: string;
+  category: string;
+  reason: string;
+  deletedByUid: string;
+  deletedByRole: 'owner' | 'admin';
+  deletedAt: string;
+}
+
+export interface BanRecord {
+  id: string;
+  targetUid: string;
+  targetEmail?: string;
+  targetPhone?: string;
+  targetIdNumberHash?: string;
+  targetBusinessName?: string;
+  reason: string;
+  status: 'active' | 'lifted';
+  bannedByUid: string;
+  lockIds?: string[];
+  createdAt: string;
+}
+
+export interface BanAppeal {
+  id: string;
+  banId: string;
+  uid: string;
+  appellantName: string;
+  email?: string;
+  phone?: string;
+  message: string;
+  status: 'open' | 'reinstated' | 'rejected';
+  adminNote?: string;
+  createdAt: string;
+}
+
 export interface MarketplaceState {
   providers: ProviderProfile[];
   categories: string[];
@@ -494,6 +547,9 @@ export interface MarketplaceState {
   payments: PaymentRecord[];
   users: AdminUserSummary[];
   sellerReviews: SellerReview[];
+  deletedBusinesses?: DeletedBusinessRecord[];
+  bans?: BanRecord[];
+  banAppeals?: BanAppeal[];
   subscriptionMonthlyPriceZar: number;
   autoApproveListings?: boolean;
   autoApproveUpdatedAt?: string;

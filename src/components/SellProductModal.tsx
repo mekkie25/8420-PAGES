@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Pencil,
   Phone,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { PRODUCT_CATEGORIES } from '../data/seedData';
 import { compressImageFile } from '../utils/imageCompress';
 import { checkProhibitedContent } from '../utils/contentModeration';
 import { formatZarPrice, ProductCard } from './ProductsMarketplace';
+import { ImageCropModal } from './ImageCropModal';
 
 export interface SellProductPayload {
   sellerName: string;
@@ -136,17 +138,42 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
   const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [cropJob, setCropJob] = useState<{ src: string; targetIndex: number | null } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const readFileAsDataUrl = (file: File) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Could not read file'));
+      reader.readAsDataURL(file);
+    });
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setErrorMsg('');
+    const remaining = Math.max(0, 4 - photos.length);
+    const picked = Array.from(files).slice(0, remaining);
+    if (picked.length === 0) return;
+
+    if (picked.length === 1) {
+      setCompressing(true);
+      try {
+        const rawUrl = await readFileAsDataUrl(picked[0]);
+        setCropJob({ src: rawUrl, targetIndex: null });
+      } catch {
+        setErrorMsg('That photo could not be read. Please try a JPG or PNG photo.');
+      } finally {
+        setCompressing(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
+      return;
+    }
+
     setCompressing(true);
     try {
-      const remaining = Math.max(0, 4 - photos.length);
-      const picked = Array.from(files).slice(0, remaining);
       const compressedList: string[] = [];
       for (const file of picked) {
         const dataUrl = await compressImageFile(file, 640, 0.65);
@@ -540,19 +567,31 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                         className="w-full h-full object-cover"
                       />
                     </div>
-                    <div className="px-2 py-1.5 bg-white border-t border-[#E5E3DC] flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-[#5E6266]">
+                    <div className="px-2 py-1.5 bg-white border-t border-[#E5E3DC] flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-medium text-[#5E6266] truncate">
                         Photo {idx + 1}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
-                        className="w-7 h-7 rounded-lg bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] flex items-center justify-center cursor-pointer"
-                        aria-label={`Delete photo ${idx + 1}`}
-                        title={`Delete photo ${idx + 1}`}
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setCropJob({ src, targetIndex: idx })}
+                          className="h-7 px-2 rounded-lg bg-[#FAF9F6] hover:border-[#1B5E3F] border border-[#D4D0C5] text-[#181A1B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          aria-label={`Adjust photo ${idx + 1}`}
+                          title="Rotate, flip, zoom, or crop"
+                        >
+                          <SlidersHorizontal size={11} />
+                          <span>Adjust</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                          className="w-7 h-7 rounded-lg bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] flex items-center justify-center cursor-pointer"
+                          aria-label={`Delete photo ${idx + 1}`}
+                          title={`Delete photo ${idx + 1}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -905,6 +944,25 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
           </form>
         )}
       </div>
+
+      {cropJob && (
+        <ImageCropModal
+          imageSrc={cropJob.src}
+          mode="work"
+          title="Adjust Product Photo"
+          onCancel={() => setCropJob(null)}
+          onApply={(croppedUrl) => {
+            if (cropJob.targetIndex === null) {
+              setPhotos((prev) => [...prev, croppedUrl].slice(0, 4));
+            } else {
+              setPhotos((prev) =>
+                prev.map((p, idx) => (idx === cropJob.targetIndex ? croppedUrl : p))
+              );
+            }
+            setCropJob(null);
+          }}
+        />
+      )}
     </div>
   );
 };

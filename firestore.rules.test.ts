@@ -112,5 +112,25 @@ export const DIRTY_DOZEN_TESTS: SecurityTestCase[] = [
     operation: 'list',
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '16. Reject banLocks collection list enumeration',
+    collection: 'banLocks',
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '17. Reject non-admin ban creation and self-reinstatement appeal update',
+    collection: 'banAppeals/appeal1',
+    operation: 'update',
+    expected: 'PERMISSION_DENIED',
+    payload: { status: 'reinstated' },
+  },
+  {
+    name: '18. Reject overflow priceListFiles write by non-owner',
+    collection: 'providers/provOwner/priceListFiles/file1',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { id: 'file1', name: 'spoof.pdf', sortOrder: 0 },
+  },
 ];
 

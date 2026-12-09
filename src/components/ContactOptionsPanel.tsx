@@ -277,22 +277,23 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
         </div>
       )}
 
-      {/* Optional Website link, Copy Contact helpers, or Caller-provided actions */}
-      {(evaluation.website.available ||
+      {/* Optional External Links, Copy Contact helpers, or Caller-provided actions */}
+      {(evaluation.links.length > 0 ||
         (!compact && (evaluation.call.configured || evaluation.email.configured)) ||
         secondaryActions) && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          {evaluation.website.available && evaluation.website.href && (
+          {evaluation.links.map((link) => (
             <a
-              href={evaluation.website.href}
+              key={link.id}
+              href={link.href}
               target="_blank"
               rel="noopener noreferrer"
               className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] bg-white text-xs font-semibold text-[#181A1B] inline-flex items-center gap-1.5"
             >
-              <Globe size={14} className="text-[#1B5E3F]" />
-              <span>Visit Website</span>
+              <Globe size={14} className="text-[#1B5E3F] shrink-0" />
+              <span className="truncate max-w-[200px]">{link.label}</span>
             </a>
-          )}
+          ))}
 
           {!compact && evaluation.call.configured && target.phone && (
             <button
