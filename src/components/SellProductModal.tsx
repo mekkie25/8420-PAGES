@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Camera,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   LogIn,
   Mail,
   MapPin,
+  MessageCircle,
   MessageSquare,
   Pencil,
   Phone,
@@ -26,9 +28,11 @@ import { ContactInstructionsEditor } from './ContactInstructionsEditor';
 export interface SellProductPayload {
   sellerName: string;
   sellerPhone: string;
+  sellerWhatsApp?: string;
   sellerEmail?: string;
   title: string;
   priceZar: number;
+  previousPriceZar?: number;
   category: string;
   condition: ProductCondition;
   area: string;
@@ -52,7 +56,14 @@ interface SellProductModalProps {
   onUpdateProduct?: (productId: string, payload: SellProductPayload) => Promise<void>;
 }
 
-const CONDITIONS: ProductCondition[] = ['New', 'Like New', 'Good Used', 'Fair'];
+const PRESET_CONDITIONS: ProductCondition[] = [
+  'New',
+  'Like New',
+  'Good Used',
+  'Fair',
+  'Old / Worn',
+  'For Parts / Damaged',
+];
 
 const POSTMASBURG_AREAS = [
   'Postmasburg Town Centre',
@@ -64,6 +75,8 @@ const POSTMASBURG_AREAS = [
   'Postmasburg Industrial',
   'Other / Plot near 8420',
 ];
+
+const PRESET_AREAS = POSTMASBURG_AREAS.filter((a) => a !== 'Other / Plot near 8420');
 
 export const SellProductModal: React.FC<SellProductModalProps> = ({
   customer,
@@ -78,12 +91,24 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     ? PRODUCT_CATEGORIES.includes(editingProduct.category)
     : true;
 
+  const initialCondIsPreset = editingProduct
+    ? PRESET_CONDITIONS.includes(editingProduct.condition)
+    : true;
+  const initialAreaIsPreset = editingProduct
+    ? PRESET_AREAS.includes(editingProduct.area)
+    : customer.area
+    ? PRESET_AREAS.includes(customer.area)
+    : true;
+
   const [title, setTitle] = useState(editingProduct?.title || '');
   const [priceInput, setPriceInput] = useState(
     editingProduct ? String(editingProduct.priceZar) : ''
   );
   const [isFree, setIsFree] = useState(
     editingProduct ? editingProduct.priceZar <= 0 : false
+  );
+  const [showPreviousPrice, setShowPreviousPrice] = useState(
+    Boolean(editingProduct?.previousPriceZar && editingProduct.previousPriceZar > 0)
   );
   const [category, setCategory] = useState(
     editingProduct
@@ -95,11 +120,37 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
   const [customCategory, setCustomCategory] = useState(
     editingProduct && !initialCatIsStandard ? editingProduct.category : ''
   );
-  const [condition, setCondition] = useState<ProductCondition>(
-    editingProduct?.condition || 'Good Used'
+  const [conditionChoice, setConditionChoice] = useState<string>(
+    editingProduct
+      ? initialCondIsPreset
+        ? editingProduct.condition
+        : 'Custom'
+      : 'Good Used'
   );
-  const [area, setArea] = useState(
-    editingProduct?.area || customer.area || 'Postmasburg Town Centre'
+  const [customCondition, setCustomCondition] = useState(
+    editingProduct && !initialCondIsPreset ? editingProduct.condition : ''
+  );
+  const [areaChoice, setAreaChoice] = useState<string>(
+    editingProduct
+      ? initialAreaIsPreset
+        ? editingProduct.area
+        : 'Other / Plot near 8420'
+      : customer.area && PRESET_AREAS.includes(customer.area)
+      ? customer.area
+      : customer.area
+      ? 'Other / Plot near 8420'
+      : 'Postmasburg Town Centre'
+  );
+  const [customArea, setCustomArea] = useState<string>(
+    editingProduct && !initialAreaIsPreset
+      ? editingProduct.area === 'Other / Plot near 8420'
+        ? ''
+        : editingProduct.area
+      : customer.area &&
+        !PRESET_AREAS.includes(customer.area) &&
+        customer.area !== 'Other / Plot near 8420'
+      ? customer.area
+      : ''
   );
   const [sellerName, setSellerName] = useState(
     editingProduct?.sellerName ||
@@ -107,6 +158,17 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
   );
   const [sellerPhone, setSellerPhone] = useState(
     editingProduct ? editingProduct.sellerPhone : customer.phone || ''
+  );
+  const [sellerWhatsApp, setSellerWhatsApp] = useState(
+    editingProduct
+      ? editingProduct.sellerWhatsApp || editingProduct.sellerPhone || ''
+      : customer.phone || ''
+  );
+  const [whatsAppCustomEdited, setWhatsAppCustomEdited] = useState(
+    Boolean(
+      editingProduct?.sellerWhatsApp &&
+        editingProduct.sellerWhatsApp.trim() !== (editingProduct.sellerPhone || '').trim()
+    )
   );
   const [sellerEmail, setSellerEmail] = useState(
     editingProduct ? editingProduct.sellerEmail || '' : customer.email || ''
@@ -124,10 +186,10 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     editingProduct ? editingProduct.allowInAppChat !== false : true
   );
   const [allowCall, setAllowCall] = useState(
-    editingProduct ? editingProduct.allowCall !== false : true
+    editingProduct ? editingProduct.allowCall !== false : Boolean(customer.phone)
   );
   const [allowWhatsApp, setAllowWhatsApp] = useState(
-    editingProduct ? editingProduct.allowWhatsApp !== false : true
+    editingProduct ? editingProduct.allowWhatsApp !== false : Boolean(customer.phone)
   );
   const [allowEmail, setAllowEmail] = useState(
     editingProduct
@@ -193,6 +255,26 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     }
   };
 
+  const resolvedCondition: ProductCondition =
+    conditionChoice === 'Custom'
+      ? customCondition.trim().slice(0, 40)
+      : (conditionChoice as ProductCondition);
+
+  const resolvedArea: string =
+    areaChoice === 'Other / Plot near 8420'
+      ? customArea.trim().slice(0, 80)
+      : areaChoice;
+
+  const parsedCurrentPrice = isFree ? 0 : Math.max(0, Math.round(Number(priceInput) || 0));
+  const candidatePreviousPrice =
+    isEditing && editingProduct
+      ? parsedCurrentPrice !== editingProduct.priceZar
+        ? editingProduct.priceZar
+        : editingProduct.previousPriceZar || 0
+      : 0;
+  const canShowPriceChangeOption =
+    isEditing && candidatePreviousPrice > 0 && candidatePreviousPrice !== parsedCurrentPrice;
+
   const buildAndValidatePayload = (): SellProductPayload | null => {
     setErrorMsg('');
 
@@ -201,14 +283,39 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       return null;
     }
 
-    const parsedPrice = isFree ? 0 : Math.max(0, Math.round(Number(priceInput) || 0));
     if (!isFree && priceInput.trim() === '') {
       setErrorMsg('Please enter a price in Rand, or tick "Give away for free".');
       return null;
     }
 
-    if ((allowCall || allowWhatsApp) && sellerPhone.trim().length < 7) {
-      setErrorMsg('Please enter a cellphone number, or uncheck Call and WhatsApp below.');
+    if (conditionChoice === 'Custom' && customCondition.trim().length < 2) {
+      setErrorMsg('Please enter a custom condition description (at least 2 letters).');
+      return null;
+    }
+
+    if (areaChoice === 'Other / Plot near 8420' && customArea.trim().length < 2) {
+      setErrorMsg('Please type your suburb, farm, or plot name under Area.');
+      return null;
+    }
+
+    if (!allowInAppChat && !allowCall && !allowWhatsApp && !allowEmail) {
+      setErrorMsg('Please keep at least one option selected under "How buyers can contact you".');
+      return null;
+    }
+
+    if (allowCall && sellerPhone.trim().length < 7) {
+      setErrorMsg('Please enter a valid phone call number, or untick Phone Call.');
+      return null;
+    }
+
+    const effectiveWa = (sellerWhatsApp.trim() || sellerPhone.trim()).slice(0, 30);
+    if (allowWhatsApp && effectiveWa.replace(/\D/g, '').length < 9) {
+      setErrorMsg('Please enter a valid WhatsApp number (at least 9 digits), or untick WhatsApp.');
+      return null;
+    }
+
+    if (allowEmail && (!sellerEmail.trim().includes('@') || !sellerEmail.trim().includes('.'))) {
+      setErrorMsg('Please enter a valid email address, or untick Email.');
       return null;
     }
 
@@ -217,9 +324,14 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
         ? customCategory.trim().slice(0, 60)
         : category;
 
+    const finalCondition = resolvedCondition || 'Good Used';
+    const finalArea = resolvedArea || 'Postmasburg Town Centre';
+
     const mod = checkProhibitedContent([
       { label: 'title', text: title },
       { label: 'category', text: finalCategory },
+      { label: 'condition', text: finalCondition },
+      { label: 'area', text: finalArea },
       { label: 'description', text: description },
       { label: 'sellerName', text: sellerName },
       { label: 'contactInstructions', text: contactInstructions },
@@ -232,16 +344,22 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       return null;
     }
 
+    const finalPreviousPriceZar =
+      canShowPriceChangeOption && showPreviousPrice ? candidatePreviousPrice : 0;
+
     return {
       sellerName: sellerName.trim() || 'Postmasburg Resident',
-      sellerPhone: sellerPhone.trim(),
-      sellerEmail: sellerEmail.trim(),
+      sellerPhone: allowCall ? sellerPhone.trim() : '',
+      sellerWhatsApp: allowWhatsApp ? effectiveWa : '',
+      sellerEmail: allowEmail ? sellerEmail.trim() : '',
       title: title.trim(),
-      priceZar: parsedPrice,
+      priceZar: parsedCurrentPrice,
+      previousPriceZar: finalPreviousPriceZar,
       category: finalCategory,
-      condition,
-      area: area.trim() || 'Postmasburg Town Centre',
-      description: description.trim() || `${condition} ${title.trim()} available in ${area}.`,
+      condition: finalCondition,
+      area: finalArea,
+      description:
+        description.trim() || `${finalCondition} ${title.trim()} available in ${finalArea}.`,
       photos,
       contactStartTime: restrictContactHours ? contactStartTime : '',
       contactEndTime: restrictContactHours ? contactEndTime : '',
@@ -299,21 +417,28 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     category === 'Other' && customCategory.trim().length >= 2
       ? customCategory.trim().slice(0, 60)
       : category;
-  const previewPrice = isFree ? 0 : Math.max(0, Math.round(Number(priceInput) || 0));
+  const previewCondition = resolvedCondition || 'Good Used';
+  const previewArea = resolvedArea || 'Postmasburg Town Centre';
+  const previewPrice = parsedCurrentPrice;
+  const previewPrevPrice =
+    canShowPriceChangeOption && showPreviousPrice ? candidatePreviousPrice : undefined;
+  const previewEffectiveWa = sellerWhatsApp.trim() || sellerPhone.trim();
   const previewProduct: MarketplaceProduct = {
     id: editingProduct?.id || 'preview-draft',
     sellerUid: editingProduct?.sellerUid || customer.uid || 'preview-seller',
     sellerName: sellerName.trim() || 'Postmasburg Resident',
-    sellerPhone: sellerPhone.trim(),
-    sellerEmail: sellerEmail.trim(),
+    sellerPhone: allowCall ? sellerPhone.trim() : '',
+    sellerWhatsApp: allowWhatsApp ? previewEffectiveWa : '',
+    sellerEmail: allowEmail ? sellerEmail.trim() : '',
     title: title.trim() || 'Your item title',
     priceZar: previewPrice,
+    ...(previewPrevPrice ? { previousPriceZar: previewPrevPrice } : {}),
     category: previewFinalCategory,
-    condition,
-    area: area.trim() || 'Postmasburg Town Centre',
+    condition: previewCondition,
+    area: previewArea,
     description:
       description.trim() ||
-      `${condition} ${title.trim() || 'item'} available in ${area || 'Postmasburg'}.`,
+      `${previewCondition} ${title.trim() || 'item'} available in ${previewArea || 'Postmasburg'}.`,
     photos,
     status: editingProduct?.status || 'available',
     createdAt: editingProduct?.createdAt || new Date().toISOString().slice(0, 10),
@@ -385,8 +510,9 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
         {viewMode === 'preview' ? (
           <div className="p-4 sm:p-6 space-y-5 bg-[#FAF9F6]">
             {errorMsg && (
-              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C]">
-                {errorMsg}
+              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C] flex items-start gap-2.5">
+                <AlertTriangle size={17} className="text-[#DC2626] shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
               </div>
             )}
 
@@ -453,9 +579,16 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                       </span>
                     </p>
                   </div>
-                  <p className="font-display text-2xl font-bold text-[#1B5E3F] tabular-nums">
-                    {formatZarPrice(previewProduct.priceZar)}
-                  </p>
+                  <div className="text-right">
+                    {previewProduct.previousPriceZar && (
+                      <p className="text-sm text-[#6B7075] line-through tabular-nums">
+                        {formatZarPrice(previewProduct.previousPriceZar)}
+                      </p>
+                    )}
+                    <p className="font-display text-2xl font-bold text-[#1B5E3F] tabular-nums">
+                      {formatZarPrice(previewProduct.priceZar)}
+                    </p>
+                  </div>
                 </div>
 
                 <div className="space-y-1">
@@ -479,17 +612,17 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                     )}
                     {allowCall && (
                       <span className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[#181A1B] font-medium inline-flex items-center gap-1">
-                        <Phone size={12} /> Call ({sellerPhone || 'phone needed'})
+                        <Phone size={12} /> Call ({sellerPhone || 'number needed'})
                       </span>
                     )}
                     {allowWhatsApp && (
                       <span className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[#181A1B] font-medium inline-flex items-center gap-1">
-                        <MessageSquare size={12} /> WhatsApp
+                        <MessageCircle size={12} /> WhatsApp ({previewEffectiveWa || 'number needed'})
                       </span>
                     )}
                     {allowEmail && sellerEmail.trim() && (
                       <span className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[#181A1B] font-medium inline-flex items-center gap-1">
-                        <Mail size={12} /> Email
+                        <Mail size={12} /> Email ({sellerEmail.trim()})
                       </span>
                     )}
                   </div>
@@ -497,7 +630,7 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                     <p className="text-xs text-[#5E6266] inline-flex items-center gap-1.5">
                       <Clock size={12} />
                       <span>
-                        Call &amp; WhatsApp hours: {contactStartTime} – {contactEndTime}
+                        Contact hours: {contactStartTime} – {contactEndTime}
                       </span>
                     </p>
                   )}
@@ -547,8 +680,9 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
         ) : (
           <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-5">
             {errorMsg && (
-              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C]">
-                {errorMsg}
+              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C] flex items-start gap-2.5">
+                <AlertTriangle size={17} className="text-[#DC2626] shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
               </div>
             )}
 
@@ -643,39 +777,62 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
               />
             </div>
 
-            {/* Price + Free Checkbox */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-              <div>
-                <label htmlFor="sell-price" className="block text-sm font-semibold text-[#181A1B] mb-1.5">
-                  Price (in Rand)
-                </label>
-                <div className="flex items-center rounded-xl border border-[#D4D0C5] overflow-hidden bg-white">
-                  <span className="px-3.5 text-base font-bold text-[#5E6266] bg-[#FAF9F6] min-h-[48px] flex items-center border-r border-[#E5E3DC]">
-                    R
-                  </span>
-                  <input
-                    id="sell-price"
-                    type="number"
-                    min={0}
-                    max={10000000}
-                    disabled={isFree}
-                    value={isFree ? '0' : priceInput}
-                    onChange={(e) => setPriceInput(e.target.value)}
-                    placeholder="e.g. 1500"
-                    className="w-full min-h-[48px] px-3.5 text-base text-[#181A1B] disabled:bg-[#FAF9F6] tabular-nums focus:outline-none"
-                  />
+            {/* Price + Free Checkbox + Optional Price Drop Strikethrough */}
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                <div>
+                  <label htmlFor="sell-price" className="block text-sm font-semibold text-[#181A1B] mb-1.5">
+                    Price (in Rand)
+                  </label>
+                  <div className="flex items-center rounded-xl border border-[#D4D0C5] overflow-hidden bg-white">
+                    <span className="px-3.5 text-base font-bold text-[#5E6266] bg-[#FAF9F6] min-h-[48px] flex items-center border-r border-[#E5E3DC]">
+                      R
+                    </span>
+                    <input
+                      id="sell-price"
+                      type="number"
+                      min={0}
+                      max={10000000}
+                      disabled={isFree}
+                      value={isFree ? '0' : priceInput}
+                      onChange={(e) => setPriceInput(e.target.value)}
+                      placeholder="e.g. 1500"
+                      className="w-full min-h-[48px] px-3.5 text-base text-[#181A1B] disabled:bg-[#FAF9F6] tabular-nums focus:outline-none"
+                    />
+                  </div>
                 </div>
+
+                <label className="min-h-[48px] px-4 rounded-xl border border-[#D4D0C5] bg-[#FAF9F6] flex items-center gap-3 text-sm font-semibold text-[#181A1B] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isFree}
+                    onChange={(e) => setIsFree(e.target.checked)}
+                    className="w-5 h-5 accent-[#1B5E3F]"
+                  />
+                  <span>Give away for Free (R0)</span>
+                </label>
               </div>
 
-              <label className="min-h-[48px] px-4 rounded-xl border border-[#D4D0C5] bg-[#FAF9F6] flex items-center gap-3 text-sm font-semibold text-[#181A1B] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isFree}
-                  onChange={(e) => setIsFree(e.target.checked)}
-                  className="w-5 h-5 accent-[#1B5E3F]"
-                />
-                <span>Give away for Free (R0)</span>
-              </label>
+              {canShowPriceChangeOption && (
+                <label className="p-3.5 rounded-xl border border-[#C6DFCD] bg-[#EEF5F0] flex items-start gap-3 text-xs sm:text-sm text-[#14472F] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showPreviousPrice}
+                    onChange={(e) => setShowPreviousPrice(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-[#1B5E3F] shrink-0"
+                  />
+                  <span>
+                    <strong className="text-[#181A1B]">Highlight price change publicly:</strong>{' '}
+                    Show original price{' '}
+                    <span className="line-through font-semibold text-[#5E6266]">
+                      {formatZarPrice(candidatePreviousPrice)}
+                    </span>{' '}
+                    with a strikethrough and{' '}
+                    <strong className="text-[#1B5E3F]">{formatZarPrice(parsedCurrentPrice)}</strong>{' '}
+                    underneath. (Leave unticked to change the price quietly.)
+                  </span>
+                </label>
+              )}
             </div>
 
             {/* Category & Condition */}
@@ -714,29 +871,41 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                 </label>
                 <select
                   id="sell-cond"
-                  value={condition}
-                  onChange={(e) => setCondition(e.target.value as ProductCondition)}
+                  value={conditionChoice}
+                  onChange={(e) => setConditionChoice(e.target.value)}
                   className="w-full min-h-[48px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-base text-[#181A1B]"
                 >
-                  {CONDITIONS.map((cond) => (
+                  {PRESET_CONDITIONS.map((cond) => (
                     <option key={cond} value={cond}>
                       {cond}
                     </option>
                   ))}
+                  <option value="Custom">Custom (specify condition)</option>
                 </select>
+                {conditionChoice === 'Custom' && (
+                  <input
+                    type="text"
+                    value={customCondition}
+                    onChange={(e) => setCustomCondition(e.target.value)}
+                    maxLength={40}
+                    required
+                    placeholder="e.g. Needs minor repair, Vintage worn, Refurbished"
+                    className="mt-2 w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                  />
+                )}
               </div>
             </div>
 
-            {/* Area, Name, Cellphone */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* Area & Your Name */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="sell-area" className="block text-sm font-semibold text-[#181A1B] mb-1.5">
                   Area in 8420
                 </label>
                 <select
                   id="sell-area"
-                  value={POSTMASBURG_AREAS.includes(area) ? area : 'Other / Plot near 8420'}
-                  onChange={(e) => setArea(e.target.value)}
+                  value={areaChoice}
+                  onChange={(e) => setAreaChoice(e.target.value)}
                   className="w-full min-h-[48px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
                 >
                   {POSTMASBURG_AREAS.map((a) => (
@@ -745,6 +914,17 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                     </option>
                   ))}
                 </select>
+                {areaChoice === 'Other / Plot near 8420' && (
+                  <input
+                    type="text"
+                    value={customArea}
+                    onChange={(e) => setCustomArea(e.target.value)}
+                    maxLength={80}
+                    required
+                    placeholder="Type your suburb, farm, or plot name near 8420"
+                    className="mt-2 w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                  />
+                )}
               </div>
 
               <div>
@@ -761,56 +941,183 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                   className="w-full min-h-[48px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm text-[#181A1B]"
                 />
               </div>
-
-              <div>
-                <label htmlFor="sell-phone" className="block text-sm font-semibold text-[#181A1B] mb-1.5">
-                  Cellphone / WhatsApp
-                </label>
-                <input
-                  id="sell-phone"
-                  type="tel"
-                  required={allowCall || allowWhatsApp}
-                  maxLength={30}
-                  value={sellerPhone}
-                  onChange={(e) => setSellerPhone(e.target.value)}
-                  placeholder="082 123 4567"
-                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm text-[#181A1B]"
-                />
-              </div>
             </div>
 
-            {/* Seller Email & Contact Preferences */}
+            {/* Dynamic Contact Preferences & Channel Inputs */}
             <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+              <div className="space-y-2.5">
                 <div>
-                  <label htmlFor="sell-email" className="block text-sm font-semibold text-[#181A1B] mb-1">
-                    Email address (optional)
-                  </label>
-                  <input
-                    id="sell-email"
-                    type="email"
-                    maxLength={160}
-                    value={sellerEmail}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSellerEmail(val);
-                      if (val.trim() && !allowEmail) setAllowEmail(true);
-                    }}
-                    placeholder="you@example.com"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
-                  />
+                  <p className="text-sm font-semibold text-[#181A1B]">
+                    How buyers can contact you
+                  </p>
+                  <p className="text-xs text-[#5E6266]">
+                    Tick the options you want buyers to use. Details appear only for the options you turn on.
+                  </p>
                 </div>
 
-                <label className="min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white flex items-center gap-2.5 text-sm font-medium text-[#181A1B] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={restrictContactHours}
-                    onChange={(e) => setRestrictContactHours(e.target.checked)}
-                    className="w-4 h-4 accent-[#1B5E3F]"
-                  />
-                  <span>Only answer Calls &amp; WhatsApp between set hours</span>
-                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <label
+                    className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer font-medium ${
+                      allowInAppChat
+                        ? 'bg-[#EEF5F0] border-[#1B5E3F] text-[#1B5E3F]'
+                        : 'bg-white border-[#E5E3DC] text-[#181A1B]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={allowInAppChat}
+                      onChange={(e) => setAllowInAppChat(e.target.checked)}
+                      className="accent-[#1B5E3F]"
+                    />
+                    <span>In-App Chat</span>
+                  </label>
+                  <label
+                    className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer font-medium ${
+                      allowCall
+                        ? 'bg-[#EEF5F0] border-[#1B5E3F] text-[#1B5E3F]'
+                        : 'bg-white border-[#E5E3DC] text-[#181A1B]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={allowCall}
+                      onChange={(e) => setAllowCall(e.target.checked)}
+                      className="accent-[#1B5E3F]"
+                    />
+                    <span>Phone Call</span>
+                  </label>
+                  <label
+                    className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer font-medium ${
+                      allowWhatsApp
+                        ? 'bg-[#EEF5F0] border-[#1B5E3F] text-[#1B5E3F]'
+                        : 'bg-white border-[#E5E3DC] text-[#181A1B]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={allowWhatsApp}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAllowWhatsApp(checked);
+                        if (checked && !sellerWhatsApp.trim() && sellerPhone.trim()) {
+                          setSellerWhatsApp(sellerPhone);
+                          setWhatsAppCustomEdited(false);
+                        }
+                      }}
+                      className="accent-[#1B5E3F]"
+                    />
+                    <span>WhatsApp</span>
+                  </label>
+                  <label
+                    className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer font-medium ${
+                      allowEmail
+                        ? 'bg-[#EEF5F0] border-[#1B5E3F] text-[#1B5E3F]'
+                        : 'bg-white border-[#E5E3DC] text-[#181A1B]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={allowEmail}
+                      onChange={(e) => setAllowEmail(e.target.checked)}
+                      className="accent-[#1B5E3F]"
+                    />
+                    <span>Email</span>
+                  </label>
+                </div>
+
+                {/* Dynamic Contact Detail Inputs */}
+                <div className="space-y-3 pt-1">
+                  {allowCall && (
+                    <div className="p-3 rounded-xl bg-white border border-[#DCE8E0] space-y-1.5">
+                      <label htmlFor="sell-phone" className="block text-xs font-semibold text-[#181A1B]">
+                        Phone Call Number
+                      </label>
+                      <input
+                        id="sell-phone"
+                        type="tel"
+                        required
+                        maxLength={30}
+                        value={sellerPhone}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSellerPhone(val);
+                          if (!whatsAppCustomEdited) {
+                            setSellerWhatsApp(val);
+                          }
+                        }}
+                        placeholder="e.g. 082 123 4567"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm text-[#181A1B]"
+                      />
+                    </div>
+                  )}
+
+                  {allowWhatsApp && (
+                    <div className="p-3 rounded-xl bg-white border border-[#DCE8E0] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="sell-whatsapp" className="block text-xs font-semibold text-[#181A1B]">
+                          WhatsApp Number
+                        </label>
+                        {whatsAppCustomEdited && sellerPhone.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSellerWhatsApp(sellerPhone);
+                              setWhatsAppCustomEdited(false);
+                            }}
+                            className="text-[11px] font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+                          >
+                            Use phone call number
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="sell-whatsapp"
+                        type="tel"
+                        required
+                        maxLength={30}
+                        value={sellerWhatsApp}
+                        onChange={(e) => {
+                          setSellerWhatsApp(e.target.value);
+                          setWhatsAppCustomEdited(true);
+                        }}
+                        placeholder="e.g. 082 123 4567"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm text-[#181A1B]"
+                      />
+                      <p className="text-[11px] text-[#5E6266]">
+                        Automatically uses your cellphone number — you can edit this if your WhatsApp number is different.
+                      </p>
+                    </div>
+                  )}
+
+                  {allowEmail && (
+                    <div className="p-3 rounded-xl bg-white border border-[#DCE8E0] space-y-1.5">
+                      <label htmlFor="sell-email" className="block text-xs font-semibold text-[#181A1B]">
+                        Email Address
+                      </label>
+                      <input
+                        id="sell-email"
+                        type="email"
+                        required
+                        maxLength={160}
+                        value={sellerEmail}
+                        onChange={(e) => setSellerEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
+
+              <label className="min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white flex items-center gap-2.5 text-sm font-medium text-[#181A1B] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={restrictContactHours}
+                  onChange={(e) => setRestrictContactHours(e.target.checked)}
+                  className="w-4 h-4 accent-[#1B5E3F]"
+                />
+                <span>Can only be contacted between set hours</span>
+              </label>
 
               {restrictContactHours && (
                 <div className="grid grid-cols-2 gap-3 pt-1">
@@ -841,58 +1148,14 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                 </div>
               )}
 
-              <div className="space-y-2 pt-1 border-t border-[#ECEAE3]">
-                <p className="text-xs font-semibold text-[#181A1B]">
-                  How buyers can contact you
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                  <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={allowInAppChat}
-                      onChange={(e) => setAllowInAppChat(e.target.checked)}
-                      className="accent-[#1B5E3F]"
-                    />
-                    <span>In-App Chat</span>
-                  </label>
-                  <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={allowCall}
-                      onChange={(e) => setAllowCall(e.target.checked)}
-                      className="accent-[#1B5E3F]"
-                    />
-                    <span>Phone Call</span>
-                  </label>
-                  <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={allowWhatsApp}
-                      onChange={(e) => setAllowWhatsApp(e.target.checked)}
-                      className="accent-[#1B5E3F]"
-                    />
-                    <span>WhatsApp</span>
-                  </label>
-                  <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#E5E3DC] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={allowEmail}
-                      onChange={(e) => setAllowEmail(e.target.checked)}
-                      className="accent-[#1B5E3F]"
-                    />
-                    <span>Email</span>
-                  </label>
-                </div>
-              </div>
-
               <ContactInstructionsEditor
                 value={contactInstructions}
                 onChange={setContactInstructions}
                 userInfo={{
                   name: sellerName,
-                  phone: sellerPhone,
-                  email: sellerEmail,
-                  area,
+                  phone: sellerPhone || sellerWhatsApp,
+                  email: allowEmail ? sellerEmail : '',
+                  area: previewArea,
                   hoursLabel: restrictContactHours ? `${contactStartTime}–${contactEndTime}` : undefined,
                   contextTitle: title,
                   mode: 'product',
@@ -916,15 +1179,18 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
               />
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] text-xs text-[#42464A] space-y-1">
-              <p className="font-semibold text-[#181A1B]">
-                Restriction Mode &amp; Marketplace Disclaimer
-              </p>
-              <p>
-                Illegal drugs, prostitution/adult services, weapons, explosives, stolen goods, and
-                scams are strictly blocked. 8420 Pages is a noticeboard only and is not responsible
-                for any transaction between buyers and sellers.
-              </p>
+            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] flex items-start gap-2.5">
+              <AlertTriangle size={18} className="text-[#DC2626] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold text-[#991B1B]">
+                  Restriction Mode &amp; Marketplace Disclaimer
+                </p>
+                <p>
+                  Illegal drugs, prostitution/adult services, weapons, explosives, stolen goods, and
+                  scams are strictly blocked. 8420 Pages is a noticeboard only and is not responsible
+                  for any transaction between buyers and sellers.
+                </p>
+              </div>
             </div>
 
             <div className="pt-2 border-t border-[#F0EEE8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">

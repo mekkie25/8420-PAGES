@@ -1,0 +1,101 @@
+# 8420 Pages — AI Agent Continuity & Feature Changelog
+
+> **MANDATORY INSTRUCTIONS FOR ALL AI AGENTS & DEVELOPERS WORKING ON THIS REPOSITORY:**
+>
+> 1. **Read this file before modifying existing features or components.**
+> 2. **Do NOT remove, simplify away, or silently disable any working feature listed below** unless the user explicitly asks to remove or replace it. If refactoring a component, preserve all existing capabilities, props, edge cases, and Firestore/API contracts.
+> 3. **Log every new integration, feature, or significant UI/behavior change** by appending a dated entry at the bottom of the **Changelog** section below (listing what was added/changed, why, and which files were touched), so subsequent AI agents know exactly what exists and never break useful work.
+
+---
+
+## Core Integrated Capabilities (Do Not Remove Without Explicit User Request)
+
+- **Services Directory (`src/App.tsx`, `src/components/ProviderCard.tsx`, `src/components/ProviderProfilePage.tsx`, `src/components/ProviderQuickViewModal.tsx`)**
+  - Postmasburg (8420) local trade directory with live approved & active-subscription filtering, 31+ service categories, rating & weekend-hours filtering, sorting (`highest_rated`, `most_reviewed`, `lowest_price`, `alphabetical`), paged & continuous browse modes, and detailed provider profiles with working schedules, special occasions, SA public holiday policies, qualifications, custom price lists/PDF attachments, and verified job-backed reviews.
+- **Universal Smart Search (`src/utils/smartSearch.ts`, `server.ts`, `src/App.tsx`, `src/components/ProductsMarketplace.tsx`, `src/components/AdminPanel.tsx`, `src/components/SavedSection.tsx`)**
+  - Synonym-aware & stem-aware local search engine (`runSmartLocalSearch`, `filterCategoriesSmart`, `getSmartProductScore`, `getSmartProviderMatchScore`, `getSmartTextMatchScore`) supporting South African/Postmasburg domain terms (e.g., searching `"car"` surfaces Mechanics, Auto Body & Tyres, and Vehicles & Parts; `"geyser"`/`"leak"` surfaces Plumbing; `"loadshedding"` surfaces Solar & Backup Power).
+  - Open Town Request fallback when no provider matches a search.
+- **Buy & Sell Marketplace (`src/components/ProductsMarketplace.tsx`, `src/components/SellProductModal.tsx`, `src/components/ProductProfilePage.tsx`, `src/components/ProductDetailModal.tsx`)**
+  - Local Postmasburg items marketplace with smart category dropdown search, smart item search, condition filter, sort options (defaulting `available` before `sold`), `"Show sold"` toggle (intentionally preserved so residents can see recent local prices/completed sales or uncheck to hide sold listings), multi-photo gallery, and seller ratings/reviews.
+- **Saved Library & Previous Engagements (`src/components/SavedSection.tsx`, `src/services/firestoreService.ts`)**
+  - Cloud-synced (`users/{uid}/saved/library`) + `localStorage`-cached bookmarks for trade businesses and Buy & Sell products, Saved Contact Numbers, and Previous Engagements (sent requests, chats, reviews, and search history).
+- **In-App Messenger & Dynamic Contact Availability (`src/components/MessengerCenter.tsx`, `src/components/ContactOptionsPanel.tsx`, `src/utils/contactAvailability.ts`)**
+  - Real-time Firestore conversations, per-channel availability controls (`allowInAppChat`, `allowCall`, `allowWhatsApp`, `allowEmail`), operating-hours/holiday/special-occasion evaluation, and custom contact links/instructions.
+- **Owner Command Center, Telemetry & Moderation (`src/components/AdminPanel.tsx`, `server.ts`, `src/utils/contentModeration.ts`)**
+  - Provider approval workflow, manual & online subscription billing (Yoco/PayFast/Demo), category manager, content moderation, listing flags, account bans & ban appeals, crash/telemetry logging.
+- **PWA Support (`vite.config.ts`, `src/hooks/usePWAInstall.ts`, `src/components/PWAInstallButton.tsx`)**
+  - Installable web app with offline notice and icons.
+
+---
+
+## Changelog
+
+### 2026-12-10 — Smart Category Search, Universal Smart Search, Saved Profiles Visuals & Dynamic Contact Modal, Saved Numbers Sorting/Category Filters
+- **Category Dropdown Smart Search Bars** (`src/App.tsx`, `src/components/ProductsMarketplace.tsx`, `src/utils/smartSearch.ts`):
+  - Added smart search bars inside both the **Services** category dropdown (`serviceCatSearch`) and the **Buy & Sell** category dropdown (`catSearchText`) powered by `filterCategoriesSmart`.
+  - Typing broad terms like `"car"` surfaces matching categories such as *Mechanics* and *Auto Body & Tyres* (Services) or *Vehicles & Parts* (Buy & Sell).
+- **Universal Smart Search Upgrades** (`src/utils/smartSearch.ts`, `src/components/ProductsMarketplace.tsx`, `src/components/AdminPanel.tsx`, `src/components/SavedSection.tsx`, `src/App.tsx`):
+  - Expanded synonym triggers (`car`/`cars`/`vehicle`/`auto` mapped across Mechanics & Auto Body & Tyres; prefix matching gated at 4+ chars to prevent false positives like `"car"` matching `"carpentry"`).
+  - Upgraded Buy & Sell item search, Admin Panel provider/product/user search inputs, and Saved Profiles / Saved Numbers search bars to use smart semantic scoring (`getSmartProductScore`, `getSmartProviderMatchScore`, `getSmartTextMatchScore`).
+  - Updated `App.tsx` `runSearch` to pass merged `allServiceCategories` to `/api/search` and `runSmartLocalSearch`.
+- **Saved Profiles Visual Cards & Dynamic Contact Modal** (`src/components/SavedSection.tsx`, `src/App.tsx`):
+  - Trade business cards in **Saved → Saved Profiles** now render the business cover/background image (with category-gradient fallback and `contain_border` support) plus `ProviderAvatar`, category, owner/area, and rating.
+  - Product cards in **Saved → Saved Profiles** now render the product photo, `SOLD` badge (if sold), price, condition, area, and seller info right inside the card block.
+  - Replaced the single `"WhatsApp"` button with a **`Contact`** button that opens a Contact Options modal displaying **only** the channels configured/enabled for that specific profile (`Contact through App`, `Call`, `WhatsApp`, `Email`, and external links via `evaluateContactChannels`).
+- **Saved Numbers Category Tagging, Toggle Filter & Sorting** (`src/types.ts`, `src/services/firestoreService.ts`, `src/components/SavedSection.tsx`, `src/App.tsx`):
+  - Added optional `category?: string` to `SavedNumberEntry` and preserved it in `sanitizeSavedNumbers`.
+  - Added a Category selector to the "Save a New Contact Number" form, automatic category inference for existing entries linked to providers, interactive category toggle filter buttons (click to filter e.g. *Plumbing*, click again to switch off), smart search, and sorting (**A to Z**, **Z to A**, **By Category**, **Recently Saved**).
+- **Google Sign-In Domain Error Clarity** (`src/App.tsx`):
+  - Improved `auth/unauthorized-domain` error message to explicitly surface the active preview hostname and Firebase project ID (`gen-lang-client-0526337379`).
+- **Agent Continuity Protocol** (`AGENT_CHANGELOG.md`):
+  - Created this changelog file so future AI agents preserve all integrated features and document future changes.
+
+### 2026-12-10 (Update 2) — Multi-Business Onboarding, Payment Confirmation Sync & Admin Approval Visibility
+- **Same-Owner Multi-Business Listings** (`src/components/ProviderOnboardingWizard.tsx`, `src/services/firestoreService.ts`):
+  - Scoped `findDuplicateReason` and `identityLocks` checks so duplicate phone/SA ID numbers continue to block separate accounts and ban evaders, while allowing the same signed-in verified owner (`ownerUid`) to register multiple business listings via **Add Another Business**.
+  - Avoided overwriting existing `identityLocks` documents owned by the same `ownerUid` (preserving `identityLocks` create-only security rules).
+- **Onboarding Payment Confirmation Sync** (`src/components/ProviderOnboardingWizard.tsx`):
+  - Updated `handleFinishAndPay` so `createdProvider` immediately reflects `subscriptionStatus: 'active'` after checkout verification completes.
+- **Admin Panel Approval & Visibility Clarity** (`src/components/AdminPanel.tsx`):
+  - Replaced generic `"Hidden from search"` text in Directory business cards with the exact reason a listing is not yet on the Services tab (pending admin approval, unverified phone, incomplete profile percentage, or inactive subscription needing `"Activate sub"`).
+
+### 2026-12-10 (Update 3) — Sell Form Upgrades, Sold & Price-Drop UX, Seller List, Red Warnings, Owner Privacy & Admin Directory Redesign
+- **Sell / Edit Product Form & Custom Fields** (`src/components/SellProductModal.tsx`, `src/types.ts`, `src/services/firestoreService.ts`, `firebase-blueprint.json`, `firestore.rules`):
+  - Expanded condition choices (`New`, `Like New`, `Good Used`, `Fair`, `Old / Worn`, `For Parts / Damaged`, plus `Custom` free-text input) and added a Custom Area input when `Other / Plot near 8420` is selected.
+  - Changed restricted hours label to `"Can only be contacted between set hours"`.
+  - Dynamic Contact Channels: selecting Phone Call reveals `sellerPhone`, selecting WhatsApp auto-populates from cellphone with editable `sellerWhatsApp`, and checking/unchecking Email dynamically reveals/hides `sellerEmail`.
+  - Added price-drop strikethrough option (`previousPriceZar`) when editing a product so sellers can choose whether to display the old price crossed out.
+- **Buy & Sell Display, Sold State, Quick Look Save & Backend Sold History** (`src/components/ProductsMarketplace.tsx`, `src/components/ProductDetailModal.tsx`, `src/components/ProductProfilePage.tsx`, `src/components/SavedSection.tsx`, `src/components/ProviderDashboard.tsx`, `src/utils/contactAvailability.ts`, `src/App.tsx`):
+  - Set `Show sold` filter in Buy & Sell to `false` (OFF) by default while preserving the toggle so residents can still opt in to view sold items.
+  - Added a Save/Saved bookmark button to the top-left of the Product Quick Look modal (`ProductDetailModal`).
+  - Sold items display a red `SOLD` badge in the top-right corner, a strikethrough price + red `SOLD!` beside it, and preserve `ContactOptionsPanel` on `ProductProfilePage` (supporting `sellerWhatsApp`) so buyers can still inquire about availability.
+  - Added seller toggle (`hiddenFromPublic` via `updateProductVisibilityInCloud`) to hide a sold product from public Buy & Sell while retaining it in the Seller Portal Sold History.
+  - Converted Seller Portal **Sell a Product** section (`ProviderDashboard`) into a clickable list layout showing status badges, price drops, Edit, Mark Sold/Available, Sold History Only toggle, and Delete actions.
+- **Red Exclamation Icons on Warnings & Owner Privacy** (`src/App.tsx`, `src/components/AdminPanel.tsx`, `src/components/BanNoticeCard.tsx`, `src/components/SellProductModal.tsx`, `src/components/ProviderDashboard.tsx`, `src/components/ProviderOnboardingWizard.tsx`, `src/components/PaymentTermsModal.tsx`, `src/components/LegalModal.tsx`, `src/components/SitePopupAdModal.tsx`, `src/components/ContactOptionsPanel.tsx`, `src/components/FlagListingModal.tsx`):
+  - Standardized warning/disclaimer/restriction banners with red exclamation icons (`text-[#DC2626]` / `text-[#EF4444]`).
+  - Removed visible references to the owner's email address from public sign-in prompts, Ban Notice cards, and Admin sign-in screens (keeping only internal auth bootstrap `ADMIN_BOOTSTRAP_EMAIL` in `src/firebase.ts`).
+- **Owner Admin Directory Redesign** (`src/components/AdminPanel.tsx`):
+  - Split Directory into **Services** and **Products** sub-tabs, added separate `Expired` and `Rejected` filters, added sorting dropdowns on both sub-tabs, simplified Services list cards to Logo + Name/Category + quick summary + **Inspect** button (eliminating button overlap), moved Approve/Reject/Sub/Ban/Delete actions to the top of the **Inspect** view, and added two-step confirmation modals for **Approve** and **Reject / Suspend**.
+
+### 2026-12-10 (Update 4) — Header Overlap Fix, Multilingual/Typo Smart Search, Plettenberg Bay Emergency Tab, Quick View & Estimator Upgrades, Notifications, Similar-Item Watch Alerts, Bulk Selection & Easy Guide
+- **Non-Overlapping Two-Row Header & Search Icon** (`src/App.tsx`):
+  - Split the public desktop header into Row 1 (`8420 PAGES` + right-side action buttons) and Row 2 (dedicated scrollable primary tab bar with `Services`, `Buy & Sell`, `Emergency`, `Saved`, `Notifications`, `Messages`, `My Bookings`, `Business Portal`, `Owner Admin`) so `8420 PAGES` never overlaps `Services` or other tabs at any viewport width.
+  - Updated the mobile drawer and 6-column mobile bottom bar to include **Emergency** and **Notifications**.
+  - Replaced `<Sparkles>` on the hero `"Find Help"` button with `<Search>` (magnifying glass icon).
+- **Inclusive Multilingual & Typo-Resilient Smart Search** (`src/utils/smartSearch.ts`, `server.ts`):
+  - Added Unicode NFD diacritic normalization, `-icity`/`-ical`/`-ician` stemming, Damerau-Levenshtein typo tolerance (`isTypoOrRootMatch`, so `"electricity"` cleanly matches `"Electrical"` businesses), and expanded **English, Afrikaans, isiXhosa, and isiZulu** + plain-language rules across both Services and Buy & Sell.
+- **Plettenberg Bay & South Africa Emergency Directory** (`src/components/EmergencyTab.tsx`, `src/App.tsx`):
+  - Added dedicated **Emergency** tab covering **Plettenberg Bay (Bitou Municipality)** emergency contacts (SAPS, Bitou Fire & Rescue, NSRI Station 14 Sea Rescue, Mediclinic, ER24, Disaster Management, 24h Water/Electricity faults), **SA National** numbers (`112`, `10111`, `10177`, Poison Centre, GBV, Childline, LifeLine), and **Postmasburg (8420)** emergency lines, with area/category filters, smart search, 1-tap `tel:` dialling, Copy, and Save Number.
+- **Service Quick View & Instant Estimate Upgrades** (`src/components/ProviderQuickViewModal.tsx`, `src/components/ProviderProfilePage.tsx`, `src/components/ProviderOnboardingWizard.tsx`, `src/components/ProviderDashboard.tsx`, `src/components/WhatWeDoShowcase.tsx`):
+  - Added left/right prev/next chevron arrows, keyboard `ArrowLeft`/`ArrowRight`, and touch swipe navigation in `ProviderQuickViewModal`.
+  - Renamed `"Contact number"` label to `"Contact"` in Quick View.
+  - Added up to 4 configurable **Popular Services** (`popularServiceIds`) + `"More services →"` button that opens `ProviderProfilePage` straight on the `'services'` section (`initialSectionKind`).
+  - Made the 3-photo `"Recent work"` strip optional in Quick View via `showRecentWorkInQuickView` (configurable in Onboarding Step 4 and Business Portal Profile editor).
+  - Added individual red `X` spot-delete buttons beside each item inside `"Your Instant Estimate"` (`WhatWeDoShowcase.tsx`) so residents can remove single estimate rows without clearing all items.
+- **Notifications Tab & Similar-Item Buy & Sell Watch Alerts** (`src/components/NotificationsSection.tsx`, `src/components/ProductDetailModal.tsx`, `src/components/ProductProfilePage.tsx`, `src/types.ts`, `src/services/firestoreService.ts`, `firebase-blueprint.json`, `firestore.rules`, `src/App.tsx`):
+  - Added **Notifications** tab surfacing unread/read notifications for incoming messages, booking approvals/updates, business listing approvals/requests, and Buy & Sell watch matches; clicking opens the target directly and marks read.
+  - Added `"Notify me when something similar comes through"` toggle on sold Buy & Sell items (`ProductDetailModal` & `ProductProfilePage`) storing `ProductWatchAlert` entries in `UserSavedLibrary` matched via `matchAlertToProduct`.
+- **Bulk Select / Select All / Delete Mode** (`src/components/SavedSection.tsx`, `src/components/NotificationsSection.tsx`, `src/App.tsx`):
+  - Added `Select / Select All / Delete Selected` bulk mode across **Saved Profiles**, **Saved Numbers**, **Previous Engagements** (requests, chats, reviews, search history), and **Notifications**.
+- **Accessible Easy Guide Widget** (`src/components/GuideChatbotWidget.tsx`, `server.ts`, `.env.example`):
+  - Added floating `"Need Help?"` guide drawer with large 1-tap navigation shortcuts for users of all ages plus server-side `/api/guide-chat` & `/api/guide-chat/status` backed by `@google/genai` (`gemini-4-hydrogen`) when `GEMINI_API_KEY` is configured.

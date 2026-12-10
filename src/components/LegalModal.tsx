@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, FileText, Lock, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, FileText, Lock, X } from 'lucide-react';
 
 export type LegalTab = 'terms' | 'privacy' | 'takedown';
 
@@ -83,9 +83,9 @@ export const LegalModal: React.FC<LegalModalProps> = ({
         <div className="p-5 sm:p-6 overflow-y-auto space-y-5 text-sm text-[#42464A] leading-relaxed">
           {activeTab === 'terms' && (
             <>
-              <div className="p-4 rounded-xl bg-[#FEF9EC] border border-[#FDE68A] text-[#92400E] space-y-1.5">
-                <p className="font-semibold text-[#181A1B] flex items-center gap-2">
-                  <ShieldCheck size={17} className="text-[#D97706] shrink-0" />
+              <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#7F1D1D] space-y-1.5">
+                <p className="font-semibold text-[#991B1B] flex items-center gap-2">
+                  <AlertTriangle size={17} className="text-[#DC2626] shrink-0" />
                   <span>ECTA Intermediary Noticeboard — R0 Platform Liability</span>
                 </p>
                 <p className="text-xs sm:text-sm">
@@ -251,7 +251,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({
             <>
               <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] space-y-1.5">
                 <p className="font-semibold flex items-center gap-2">
-                  <AlertTriangle size={17} className="shrink-0" />
+                  <AlertTriangle size={17} className="text-[#DC2626] shrink-0" />
                   <span>Notice &amp; Takedown Procedure (ECTA Section 77)</span>
                 </p>
                 <p className="text-xs sm:text-sm">

@@ -220,6 +220,8 @@ export interface ProviderProfile {
   consentAcceptedAt?: string;
   publishedAt?: string;
   hasExtraPriceFiles?: boolean;
+  popularServiceIds?: string[];
+  showRecentWorkInQuickView?: boolean;
 }
 
 export type RequestStatus =
@@ -327,22 +329,32 @@ export interface CustomerAccount {
   area: string;
 }
 
-export type ProductCondition = 'New' | 'Like New' | 'Good Used' | 'Fair';
+export type ProductCondition =
+  | 'New'
+  | 'Like New'
+  | 'Good Used'
+  | 'Fair'
+  | 'Old / Worn'
+  | 'For Parts / Damaged'
+  | (string & {});
 
 export interface MarketplaceProduct {
   id: string;
   sellerUid: string;
   sellerName: string;
   sellerPhone: string;
+  sellerWhatsApp?: string;
   sellerEmail?: string;
   title: string;
   priceZar: number;
+  previousPriceZar?: number;
   category: string;
   condition: ProductCondition;
   area: string;
   description: string;
   photos: string[];
   status: 'available' | 'sold';
+  hiddenFromPublic?: boolean;
   createdAt: string;
   contactStartTime?: string;
   contactEndTime?: string;
@@ -560,14 +572,55 @@ export interface SavedNumberEntry {
   id: string;
   label: string;
   phone: string;
+  category?: string;
   note?: string;
   providerId?: string;
   savedAt: string;
 }
 
+export interface ProductWatchAlert {
+  id: string;
+  sourceProductId: string;
+  title: string;
+  category: string;
+  keywords: string[];
+  maxPriceZar?: number;
+  createdAt: string;
+}
+
+export type NotificationKind =
+  | 'message'
+  | 'booking'
+  | 'quote'
+  | 'approval'
+  | 'product_alert'
+  | 'town_lead';
+
+export type NotificationTarget =
+  | { type: 'conversation'; conversationId: string }
+  | { type: 'customer_bookings'; requestId?: string }
+  | { type: 'provider_portal'; providerId?: string; tab?: 'requests' | 'profile' }
+  | { type: 'product'; productId: string }
+  | { type: 'provider'; providerId: string };
+
+export interface UserNotificationItem {
+  id: string;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  timestampLabel: string;
+  sortMs: number;
+  isRead: boolean;
+  actionLabel: string;
+  target: NotificationTarget;
+}
+
 export interface UserSavedLibrary {
   savedProfiles: SavedProfileEntry[];
   savedNumbers: SavedNumberEntry[];
+  productAlerts?: ProductWatchAlert[];
+  readNotificationKeys?: string[];
+  dismissedNotificationKeys?: string[];
   updatedAt: string;
 }
 

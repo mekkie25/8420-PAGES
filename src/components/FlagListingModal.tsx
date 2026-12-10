@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Flag, LogIn, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, Flag, LogIn, ShieldAlert, X } from 'lucide-react';
 import { ListingFlagReason, ListingFlagTargetType } from '../types';
 
 export const FLAG_REASON_LABELS: Record<ListingFlagReason, string> = {
@@ -159,9 +159,10 @@ export const FlagListingModal: React.FC<FlagListingModalProps> = ({
               </div>
 
               {errorMsg && (
-                <p className="text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] px-3 py-2 rounded-lg">
-                  {errorMsg}
-                </p>
+                <div className="text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 rounded-lg flex items-start gap-2">
+                  <AlertTriangle size={15} className="text-[#DC2626] shrink-0 mt-0.5" />
+                  <span>{errorMsg}</span>
+                </div>
               )}
 
               <div className="flex flex-col-reverse md:flex-row justify-end gap-2.5 pt-2">

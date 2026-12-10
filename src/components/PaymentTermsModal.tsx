@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDown, CheckCircle2, Lock, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, CheckCircle2, ShieldAlert, X } from 'lucide-react';
 import { SubscriptionBillingPlanType } from '../types';
 
 interface PaymentTermsModalProps {
@@ -110,7 +110,7 @@ export const PaymentTermsModal: React.FC<PaymentTermsModalProps> = ({
         >
           <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#7F1D1D] space-y-1">
             <p className="font-bold inline-flex items-center gap-1.5">
-              <AlertTriangle size={16} />
+              <AlertTriangle size={16} className="text-[#DC2626] shrink-0" />
               <span>1. STRICT NO-REFUNDS POLICY (ALL PAYMENTS FINAL)</span>
             </p>
             <p>
@@ -230,9 +230,9 @@ export const PaymentTermsModal: React.FC<PaymentTermsModalProps> = ({
         {/* Footer Scroll Gate + Checkbox + Buttons */}
         <div className="px-5 py-4 border-t border-[#E5E3DC] bg-[#FAF9F6] space-y-3">
           {!hasScrolledToBottom ? (
-            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FEF9EC] border border-[#F5E0A3] text-xs text-[#78350F]">
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D]">
               <span className="inline-flex items-center gap-1.5 font-medium">
-                <Lock size={14} className="shrink-0" />
+                <AlertTriangle size={14} className="text-[#DC2626] shrink-0" />
                 Scroll all the way down to the bottom of the Terms &amp; Conditions to unlock agreement.
               </span>
               <button

@@ -152,7 +152,7 @@ export const SitePopupAdModal: React.FC<SitePopupAdModalProps> = ({
         <div className="px-4 sm:px-6 py-4 bg-[#181A1B] text-white flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#9BE0B8]">
-              <AlertTriangle size={13} />
+              <AlertTriangle size={14} className="text-[#EF4444]" />
               <span>8420 PAGES Community Noticeboard</span>
             </div>
             <h2 className="font-display text-lg sm:text-xl font-bold mt-0.5">

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BellRing,
+  Bookmark,
   Camera,
   CheckCircle2,
   ChevronLeft,
@@ -20,6 +22,10 @@ interface ProductDetailModalProps {
   allProducts: MarketplaceProduct[];
   sellerReviews: SellerReview[];
   swipeCategory: string;
+  isSaved?: boolean;
+  onToggleSave?: (product: MarketplaceProduct) => void;
+  hasSimilarAlert?: boolean;
+  onToggleSimilarAlert?: (product: MarketplaceProduct) => void;
   onChangeSwipeCategory: (category: string) => void;
   onNavigateProduct: (product: MarketplaceProduct) => void;
   onOpenFullProfile: (product: MarketplaceProduct) => void;
@@ -32,6 +38,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   allProducts,
   sellerReviews,
   swipeCategory,
+  isSaved = false,
+  onToggleSave,
+  hasSimilarAlert = false,
+  onToggleSimilarAlert,
   onChangeSwipeCategory,
   onNavigateProduct,
   onOpenFullProfile,
@@ -47,21 +57,26 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     setImgFailed(false);
   }, [product.id]);
 
+  const publicProducts = useMemo(
+    () => allProducts.filter((p) => !p.hiddenFromPublic || p.id === product.id),
+    [allProducts, product.id]
+  );
+
   // Available categories that have at least 1 listing for quick category swiping
   const categoriesWithCounts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const item of allProducts) {
+    for (const item of publicProducts) {
       map.set(item.category, (map.get(item.category) || 0) + 1);
     }
     return Array.from(map.entries()).map(([name, count]) => ({ name, count }));
-  }, [allProducts]);
+  }, [publicProducts]);
 
   // Sequence of products to swipe through based on selected scope ('All' or specific category)
   const swipeList = useMemo(() => {
-    if (swipeCategory === 'All') return allProducts;
-    const catItems = allProducts.filter((p) => p.category === swipeCategory);
-    return catItems.length > 0 ? catItems : allProducts;
-  }, [allProducts, swipeCategory]);
+    if (swipeCategory === 'All') return publicProducts;
+    const catItems = publicProducts.filter((p) => p.category === swipeCategory);
+    return catItems.length > 0 ? catItems : publicProducts;
+  }, [publicProducts, swipeCategory]);
 
   const currentPos = useMemo(() => {
     const idx = swipeList.findIndex((p) => p.id === product.id);
@@ -175,6 +190,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         {/* Top Navigation & Category Swipe Bar */}
         <div className="sticky top-0 z-10 bg-white border-b border-[#E5E3DC] px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
+            {onToggleSave && (
+              <button
+                type="button"
+                onClick={() => onToggleSave(product)}
+                className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+                  isSaved
+                    ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                    : 'bg-[#FAF9F6] border-[#D4D0C5] text-[#181A1B] hover:border-[#1B5E3F]'
+                }`}
+                aria-label={isSaved ? 'Remove item from Saved' : 'Save item to Saved tab'}
+              >
+                <Bookmark size={14} className={isSaved ? 'fill-white' : ''} />
+                <span>{isSaved ? 'Saved' : 'Save'}</span>
+              </button>
+            )}
             <span className="text-xs font-semibold text-[#1B5E3F] truncate">
               Quick Look · {product.category}
             </span>
@@ -194,7 +224,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   const nextCat = e.target.value;
                   onChangeSwipeCategory(nextCat);
                   if (nextCat !== 'All') {
-                    const firstInCat = allProducts.find((p) => p.category === nextCat);
+                    const firstInCat = publicProducts.find((p) => p.category === nextCat);
                     if (firstInCat && product.category !== nextCat) {
                       onNavigateProduct(firstInCat);
                     }
@@ -202,7 +232,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 }}
                 className="min-h-[36px] max-w-[140px] sm:max-w-[180px] px-2 rounded-lg border border-[#D4D0C5] bg-[#FAF9F6] text-xs font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
               >
-                <option value="All">All items ({allProducts.length})</option>
+                <option value="All">All items ({publicProducts.length})</option>
                 {categoriesWithCounts.map((c) => (
                   <option key={c.name} value={c.name}>
                     {c.name} ({c.count})
@@ -249,7 +279,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               )}
 
               {isSold && (
-                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-[#181A1B]/90 text-white text-xs font-bold">
+                <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-[#DC2626] text-white text-xs font-extrabold tracking-wide shadow-xs">
                   SOLD
                 </div>
               )}
@@ -280,16 +310,30 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           <div className="flex flex-col justify-between gap-4">
             <div className="space-y-3.5">
               <div>
-                <div className="flex items-baseline gap-2.5">
+                {!isSold &&
+                  product.previousPriceZar !== undefined &&
+                  product.previousPriceZar > 0 &&
+                  product.previousPriceZar !== product.priceZar && (
+                    <p className="text-sm text-[#6B7075] line-through tabular-nums">
+                      {formatZarPrice(product.previousPriceZar)}
+                    </p>
+                  )}
+                <div className="flex flex-wrap items-baseline gap-2.5">
                   <span
                     className={`font-display text-2xl sm:text-3xl font-bold tabular-nums ${
-                      product.priceZar <= 0 ? 'text-[#1B5E3F]' : 'text-[#181A1B]'
+                      isSold
+                        ? 'line-through text-[#6B7075]'
+                        : product.priceZar <= 0
+                        ? 'text-[#1B5E3F]'
+                        : 'text-[#181A1B]'
                     }`}
                   >
                     {formatZarPrice(product.priceZar)}
                   </span>
                   {isSold && (
-                    <span className="text-xs font-bold text-[#B91C1C]">· Marked as Sold</span>
+                    <span className="text-base sm:text-lg font-extrabold text-[#DC2626] tracking-wide">
+                      SOLD!
+                    </span>
                   )}
                 </div>
                 <h2 className="font-display text-xl sm:text-2xl font-bold text-[#181A1B] mt-1 leading-snug">
@@ -336,7 +380,25 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
             </div>
 
-            <div className="pt-2 space-y-2">
+            <div className="pt-2 space-y-2.5">
+              {isSold && onToggleSimilarAlert && (
+                <button
+                  type="button"
+                  onClick={() => onToggleSimilarAlert(product)}
+                  className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                    hasSimilarAlert
+                      ? 'bg-[#EEF5F0] border-[#1B5E3F] text-[#1B5E3F]'
+                      : 'bg-[#FFFBEB] border-[#F59E0B] text-[#78350F] hover:bg-[#FEF3C7]'
+                  }`}
+                >
+                  <BellRing size={15} />
+                  <span>
+                    {hasSimilarAlert
+                      ? 'Similar-item alert active ✓ (Tap to turn off)'
+                      : 'Notify me when something similar comes through'}
+                  </span>
+                </button>
+              )}
               <p className="text-xs text-[#5E6266]">
                 Open the full profile page to see complete product details, seller profile, seller
                 reviews, and contact options.

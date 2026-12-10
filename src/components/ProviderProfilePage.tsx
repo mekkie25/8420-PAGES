@@ -65,6 +65,7 @@ interface ProviderProfilePageProps {
   requests: ServiceRequest[];
   customer: CustomerAccount;
   isPreview?: boolean;
+  initialSectionKind?: ProfileSectionKind;
   isSaved?: boolean;
   savedNumberAlready?: boolean;
   onToggleSave?: (provider: ProviderProfile) => void;
@@ -119,6 +120,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   requests: _requests,
   customer,
   isPreview = false,
+  initialSectionKind,
   isSaved = false,
   savedNumberAlready = false,
   onToggleSave,
@@ -175,9 +177,26 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   );
   const visibleSections = getVisiblePublicSections(effectiveProvider, visibleReviews);
 
-  const [activeSectionId, setActiveSectionId] = useState<string>(
-    visibleSections[0]?.id || ''
-  );
+  const [activeSectionId, setActiveSectionId] = useState<string>(() => {
+    if (initialSectionKind) {
+      const target = visibleSections.find((s) => s.kind === initialSectionKind);
+      if (target) return target.id;
+    }
+    return visibleSections[0]?.id || '';
+  });
+
+  useEffect(() => {
+    if (initialSectionKind) {
+      const target = visibleSections.find((s) => s.kind === initialSectionKind);
+      if (target) {
+        setActiveSectionId(target.id);
+        return;
+      }
+    }
+    if (!visibleSections.some((s) => s.id === activeSectionId)) {
+      setActiveSectionId(visibleSections[0]?.id || '');
+    }
+  }, [provider.id, initialSectionKind]);
   const [selectedPhotoCategory, setSelectedPhotoCategory] = useState<string>('ALL');
   const [coverFailed, setCoverFailed] = useState(false);
   const [headerNotice, setHeaderNotice] = useState<string | null>(null);

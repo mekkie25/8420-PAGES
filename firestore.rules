@@ -103,6 +103,7 @@ service cloud.firestore {
           'allowCall', 'allowWhatsApp', 'allowEmail', 'contactInstructions', 'websiteUrl', 'customLinks',
           'idNumberHash', 'idNumberMasked', 'registrationIdType',
           'listingTier', 'cipcRegistered', 'tradeCertified', 'consentAcceptedAt',
+          'popularServiceIds', 'showRecentWorkInQuickView',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -162,6 +163,8 @@ service cloud.firestore {
         && (!('cipcRegistered' in data) || data.cipcRegistered is bool)
         && (!('tradeCertified' in data) || data.tradeCertified is bool)
         && (!('consentAcceptedAt' in data) || (data.consentAcceptedAt is string && data.consentAcceptedAt.size() <= 40))
+        && (!('popularServiceIds' in data) || (data.popularServiceIds is list && data.popularServiceIds.size() <= 4 && (data.popularServiceIds.size() == 0 || data.popularServiceIds[0] is string)))
+        && (!('showRecentWorkInQuickView' in data) || data.showRecentWorkInQuickView is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -302,9 +305,9 @@ service cloud.firestore {
           'photos', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'sellerUid', 'sellerName', 'sellerPhone', 'sellerEmail', 'title',
-          'priceZar', 'category', 'condition', 'area', 'description',
-          'photos', 'status', 'contactStartTime', 'contactEndTime',
+          'id', 'sellerUid', 'sellerName', 'sellerPhone', 'sellerWhatsApp', 'sellerEmail', 'title',
+          'priceZar', 'previousPriceZar', 'category', 'condition', 'area', 'description',
+          'photos', 'status', 'hiddenFromPublic', 'contactStartTime', 'contactEndTime',
           'allowInAppChat', 'allowCall', 'allowWhatsApp', 'allowEmail', 'contactInstructions',
           'createdAt', 'updatedAt'
         ])
@@ -313,16 +316,19 @@ service cloud.firestore {
         && isValidId(data.sellerUid)
         && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80
         && data.sellerPhone is string && data.sellerPhone.size() <= 30
+        && (!('sellerWhatsApp' in data) || (data.sellerWhatsApp is string && data.sellerWhatsApp.size() <= 30))
         && (!('sellerEmail' in data) || (data.sellerEmail is string && data.sellerEmail.size() <= 160))
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
         && data.priceZar is int && data.priceZar >= 0 && data.priceZar <= 10000000
+        && (!('previousPriceZar' in data) || (data.previousPriceZar is int && data.previousPriceZar >= 0 && data.previousPriceZar <= 10000000))
         && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
-        && data.condition in ['New', 'Like New', 'Good Used', 'Fair']
+        && data.condition is string && data.condition.size() >= 1 && data.condition.size() <= 40
         && data.area is string && data.area.size() >= 1 && data.area.size() <= 80
         && data.description is string && data.description.size() <= 1000
         && data.photos is list && data.photos.size() <= 4
         && (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 150000))
         && data.status in ['available', 'sold']
+        && (!('hiddenFromPublic' in data) || data.hiddenFromPublic is bool)
         && (!('contactStartTime' in data) || (data.contactStartTime is string && data.contactStartTime.size() <= 10))
         && (!('contactEndTime' in data) || (data.contactEndTime is string && data.contactEndTime.size() <= 10))
         && (!('allowInAppChat' in data) || data.allowInAppChat is bool)
@@ -569,13 +575,20 @@ service cloud.firestore {
 
     function isValidUserSavedLibrary(data, userId) {
       return data.keys().hasAll(['uid', 'savedProfiles', 'savedNumbers', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'savedProfiles', 'savedNumbers', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'savedProfiles', 'savedNumbers',
+          'productAlerts', 'readNotificationKeys', 'dismissedNotificationKeys',
+          'updatedAt'
+        ])
         && isValidId(data.uid)
         && data.uid == userId
         && data.savedProfiles is list && data.savedProfiles.size() <= 100
         && (data.savedProfiles.size() == 0 || data.savedProfiles[0] is map)
         && data.savedNumbers is list && data.savedNumbers.size() <= 100
         && (data.savedNumbers.size() == 0 || data.savedNumbers[0] is map)
+        && (!('productAlerts' in data) || (data.productAlerts is list && data.productAlerts.size() <= 50 && (data.productAlerts.size() == 0 || data.productAlerts[0] is map)))
+        && (!('readNotificationKeys' in data) || (data.readNotificationKeys is list && data.readNotificationKeys.size() <= 200 && (data.readNotificationKeys.size() == 0 || data.readNotificationKeys[0] is string)))
+        && (!('dismissedNotificationKeys' in data) || (data.dismissedNotificationKeys is list && data.dismissedNotificationKeys.size() <= 200 && (data.dismissedNotificationKeys.size() == 0 || data.dismissedNotificationKeys[0] is string)))
         && data.updatedAt is timestamp;
     }
 
@@ -690,6 +703,7 @@ service cloud.firestore {
               'listingTier', 'cipcRegistered', 'tradeCertified', 'consentAcceptedAt',
               'contactStartTime', 'contactEndTime', 'allowInAppChat',
               'allowCall', 'allowWhatsApp', 'allowEmail', 'contactInstructions', 'websiteUrl', 'customLinks',
+              'popularServiceIds', 'showRecentWorkInQuickView',
               'updatedAt'
             ])) ||
           (existing().approvalStatus == 'approved'

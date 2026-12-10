@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI, Type } from '@google/genai';
 import { INITIAL_MARKETPLACE_STATE } from './src/data/seedData.ts';
 import { runSmartLocalSearch } from './src/utils/smartSearch.ts';
 import type {
@@ -1003,6 +1004,122 @@ async function startServer() {
       if (record) record.status = 'paid';
     }
     res.status(200).send('OK');
+  });
+
+  // Guide Chatbot Status & Gemini API Route
+  const ALLOWED_GUIDE_VIEWS = new Set([
+    'home',
+    'products',
+    'emergency',
+    'saved',
+    'notifications',
+    'messages',
+    'customer',
+    'onboarding',
+  ]);
+
+  app.get('/api/guide-chat/status', (_req, res) => {
+    const configured = Boolean(process.env.GEMINI_API_KEY?.trim());
+    res.json({ configured });
+  });
+
+  app.post('/api/guide-chat', async (req, res) => {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'Live AI chat is not enabled yet because GEMINI_API_KEY is not configured on the server. Use the big quick-shortcut buttons above to jump straight to any section.',
+      });
+      return;
+    }
+
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const currentView =
+      typeof req.body?.currentView === 'string' ? req.body.currentView.trim() : 'home';
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-6) : [];
+
+    if (!message) {
+      res.status(400).json({ error: 'Please type a question first.' });
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const historyText = history
+        .map((h: { role?: unknown; text?: unknown }) => {
+          const roleLabel = h?.role === 'user' ? 'User' : 'Guide';
+          const text = typeof h?.text === 'string' ? h.text : '';
+          return text ? `${roleLabel}: ${text}` : '';
+        })
+        .filter(Boolean)
+        .join('\n');
+
+      const prompt = [
+        `Current section the user is viewing: ${currentView}`,
+        historyText ? `Recent conversation:\n${historyText}` : '',
+        `User question: ${message}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction:
+            'You are a friendly, patient website guide for 8420 Pages (a local trade services directory, Buy & Sell marketplace, and Emergency directory for Postmasburg 8420 and Plettenberg Bay). Write clear, plain, short sentences suitable for any age (including an 85-year-old resident). You understand English, Afrikaans, isiXhosa, and isiZulu questions and reply in the user language when clear, otherwise simple English. Never invent phone numbers or prices. Explain which tab/button to tap and optionally set suggestedView to one of: home (Services directory), products (Buy & Sell marketplace), emergency (Plettenberg Bay & SA Emergency numbers), saved (Saved profiles, numbers & past engagements), notifications (Notifications & similar-item watch alerts), messages (In-app chat inbox), customer (My Bookings & quote requests), onboarding (List Your Business). Keep replies under 3 short sentences.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: {
+                type: Type.STRING,
+                description: 'Plain, warm answer in 1 to 3 short sentences.',
+              },
+              suggestedView: {
+                type: Type.STRING,
+                description:
+                  'Optional single view ID to suggest: home, products, emergency, saved, notifications, messages, customer, or onboarding.',
+              },
+            },
+          },
+        },
+      });
+
+      const raw = (response.text ?? '').trim();
+      let parsed: { reply?: unknown; suggestedView?: unknown } = {};
+      try {
+        parsed = JSON.parse(raw) as { reply?: unknown; suggestedView?: unknown };
+      } catch {
+        parsed = { reply: raw };
+      }
+
+      const reply =
+        typeof parsed.reply === 'string' && parsed.reply.trim()
+          ? parsed.reply.trim()
+          : 'Tap one of the shortcut buttons above to jump straight to Services, Buy & Sell, Emergency numbers, or Saved items.';
+      const suggestedViewRaw =
+        typeof parsed.suggestedView === 'string' ? parsed.suggestedView.trim() : '';
+      const suggestedView = ALLOWED_GUIDE_VIEWS.has(suggestedViewRaw)
+        ? suggestedViewRaw
+        : undefined;
+
+      res.json({ reply, ...(suggestedView ? { suggestedView } : {}) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gemini guide service error.';
+      console.error('Guide chat Gemini API error:', msg);
+      res.status(502).json({
+        error: `Could not get an AI guide reply right now (${msg}). You can still use the shortcut buttons above anytime.`,
+      });
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {

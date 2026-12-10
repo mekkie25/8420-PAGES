@@ -9,6 +9,7 @@ import {
 export interface ContactTargetProfile {
   displayName: string;
   phone?: string;
+  whatsappPhone?: string;
   email?: string;
   websiteUrl?: string;
   customLinks?: ExternalLinkItem[];
@@ -390,7 +391,8 @@ export function evaluateContactChannels(
     };
   }
 
-  const waDigitsOnly = (target.phone || '').replace(/\D/g, '');
+  const waSource = (target.whatsappPhone || target.phone || '').trim();
+  const waDigitsOnly = waSource.replace(/\D/g, '');
   const waAllowed = target.allowWhatsApp !== false && waDigitsOnly.length >= 9;
   let whatsapp: ChannelStatus;
   if (!waAllowed) {

@@ -2,18 +2,24 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
+  ArrowUpDown,
   Ban,
   Banknote,
   Building2,
   CheckCircle2,
   CloudUpload,
   Download,
+  Eye,
   EyeOff,
   FileCheck2,
   Flag,
   FolderPlus,
   LayoutDashboard,
   LogIn,
+  Mail,
+  MapPin,
+  Phone,
   RefreshCw,
   Search,
   Server,
@@ -43,6 +49,11 @@ import {
   MultiSeriesTrendChart,
 } from './OwnerAnalyticsCharts';
 import { WaveLoader } from './WaveLoader';
+import {
+  getSmartProductScore,
+  getSmartProviderMatchScore,
+  getSmartTextMatchScore,
+} from '../utils/smartSearch';
 
 interface AdminPanelProps {
   state: MarketplaceState;
@@ -193,9 +204,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onToggleAutoApprove,
 }) => {
   const [section, setSection] = useState<AdminSection>('overview');
+  const [directorySubTab, setDirectorySubTab] = useState<'services' | 'products'>('services');
   const [providerFilter, setProviderFilter] = useState<
-    'all' | 'pending' | 'approved' | 'expired_rejected'
+    'all' | 'pending' | 'approved' | 'expired' | 'rejected'
   >('all');
+  const [serviceSort, setServiceSort] = useState<
+    'priority' | 'newest' | 'oldest' | 'name_asc' | 'name_desc'
+  >('priority');
+  const [productSort, setProductSort] = useState<
+    'newest' | 'oldest' | 'name_asc' | 'name_desc'
+  >('newest');
+  const [inspectProviderId, setInspectProviderId] = useState<string | null>(null);
+  const [confirmApprovalAction, setConfirmApprovalAction] = useState<{
+    type: 'approve' | 'reject';
+    provider: ProviderProfile;
+    reason: string;
+  } | null>(null);
   const [directorySearch, setDirectorySearch] = useState('');
   const [productSearch, setProductSearch] = useState('');
   const [flagFilter, setFlagFilter] = useState<'all' | 'open' | 'resolved'>('open');
@@ -206,7 +230,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [newCategory, setNewCategory] = useState('');
   const [renaming, setRenaming] = useState<{ oldName: string; value: string } | null>(null);
   const [rejectDrafts, setRejectDrafts] = useState<Record<string, string>>({});
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedCrashId, setExpandedCrashId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -245,6 +268,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   );
   const expiredProviders = useMemo(
     () => state.providers.filter((p) => p.subscriptionStatus === 'expired'),
+    [state.providers]
+  );
+  const rejectedProviders = useMemo(
+    () => state.providers.filter((p) => p.approvalStatus === 'rejected'),
     [state.providers]
   );
 
@@ -389,6 +416,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const sortedProviders = useMemo(() => {
     return [...state.providers].sort((a, b) => {
+      if (serviceSort === 'newest') {
+        return (b.joinedAt || '').localeCompare(a.joinedAt || '') || a.businessName.localeCompare(b.businessName);
+      }
+      if (serviceSort === 'oldest') {
+        return (a.joinedAt || '').localeCompare(b.joinedAt || '') || a.businessName.localeCompare(b.businessName);
+      }
+      if (serviceSort === 'name_asc') {
+        return a.businessName.localeCompare(b.businessName);
+      }
+      if (serviceSort === 'name_desc') {
+        return b.businessName.localeCompare(a.businessName);
+      }
+      // Default 'priority'
       const flagsA = openFlagsByTargetId.get(a.id) || 0;
       const flagsB = openFlagsByTargetId.get(b.id) || 0;
       if (flagsB !== flagsA) return flagsB - flagsA;
@@ -398,49 +438,67 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       }
       return (b.joinedAt || '').localeCompare(a.joinedAt || '');
     });
-  }, [state.providers, openFlagsByTargetId]);
+  }, [state.providers, openFlagsByTargetId, serviceSort]);
 
   const filteredProviders = useMemo(() => {
-    const q = directorySearch.trim().toLowerCase();
-    return sortedProviders.filter((p) => {
-      if (providerFilter === 'pending' && p.approvalStatus !== 'pending') return false;
-      if (
-        providerFilter === 'approved' &&
-        !(p.approvalStatus === 'approved' && p.subscriptionStatus === 'active')
-      ) {
-        return false;
-      }
-      if (
-        providerFilter === 'expired_rejected' &&
-        p.approvalStatus !== 'rejected' &&
-        p.subscriptionStatus !== 'expired'
-      ) {
-        return false;
-      }
-      if (q) {
-        const hay = `${p.businessName} ${p.ownerName} ${p.category} ${p.phone} ${p.serviceArea}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [sortedProviders, providerFilter, directorySearch]);
+    const q = directorySearch.trim();
+    return sortedProviders
+      .map((p) => {
+        if (providerFilter === 'pending' && p.approvalStatus !== 'pending') {
+          return { p, score: -1 };
+        }
+        if (
+          providerFilter === 'approved' &&
+          !(p.approvalStatus === 'approved' && p.subscriptionStatus === 'active')
+        ) {
+          return { p, score: -1 };
+        }
+        if (providerFilter === 'expired' && p.subscriptionStatus !== 'expired') {
+          return { p, score: -1 };
+        }
+        if (providerFilter === 'rejected' && p.approvalStatus !== 'rejected') {
+          return { p, score: -1 };
+        }
+        if (!q) return { p, score: 1 };
+        const score = getSmartProviderMatchScore(p, q, state.reviews, state.categories);
+        return { p, score };
+      })
+      .filter((item) => item.score > 0)
+      .sort((a, b) => (q && serviceSort === 'priority' ? b.score - a.score : 0))
+      .map((item) => item.p);
+  }, [sortedProviders, providerFilter, directorySearch, serviceSort, state.reviews, state.categories]);
+
+  const inspectedProvider = useMemo(
+    () => (inspectProviderId ? state.providers.find((p) => p.id === inspectProviderId) || null : null),
+    [inspectProviderId, state.providers]
+  );
 
   const filteredProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
+    const q = productSearch.trim();
     return [...state.products]
-      .filter((prod) => {
-        if (!q) return true;
-        return `${prod.title} ${prod.sellerName} ${prod.category} ${prod.area}`
-          .toLowerCase()
-          .includes(q);
-      })
+      .map((prod) => ({
+        prod,
+        score: q ? getSmartProductScore(prod, q) : 1,
+      }))
+      .filter((item) => item.score > 0)
       .sort((a, b) => {
-        const fa = openFlagsByTargetId.get(a.id) || 0;
-        const fb = openFlagsByTargetId.get(b.id) || 0;
+        if (q && b.score !== a.score) return b.score - a.score;
+        if (productSort === 'oldest') {
+          return a.prod.createdAt.localeCompare(b.prod.createdAt) || a.prod.title.localeCompare(b.prod.title);
+        }
+        if (productSort === 'name_asc') {
+          return a.prod.title.localeCompare(b.prod.title);
+        }
+        if (productSort === 'name_desc') {
+          return b.prod.title.localeCompare(a.prod.title);
+        }
+        const fa = openFlagsByTargetId.get(a.prod.id) || 0;
+        const fb = openFlagsByTargetId.get(b.prod.id) || 0;
         if (fb !== fa) return fb - fa;
-        return b.createdAt.localeCompare(a.createdAt);
-      });
-  }, [state.products, productSearch, openFlagsByTargetId]);
+        return b.prod.createdAt.localeCompare(a.prod.createdAt);
+      })
+      .map((item) => item.prod);
+  }, [state.products, productSearch, productSort, openFlagsByTargetId]);
 
   const filteredFlags = useMemo(() => {
     return state.listingFlags.filter((f) => {
@@ -451,13 +509,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }, [state.listingFlags, flagFilter]);
 
   const filteredUsers = useMemo(() => {
-    const q = userSearch.trim().toLowerCase();
+    const q = userSearch.trim();
     return [...state.users]
-      .filter((u) => {
-        if (!q) return true;
-        return `${u.displayName} ${u.area} ${u.uid}`.toLowerCase().includes(q);
+      .map((u) => ({
+        u,
+        score: q ? getSmartTextMatchScore([u.displayName, u.area, u.uid], q) : 1,
+      }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => {
+        if (q && b.score !== a.score) return b.score - a.score;
+        return b.u.createdAt.localeCompare(a.u.createdAt);
       })
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .map((item) => item.u);
   }, [state.users, userSearch]);
 
   if (!isSignedIn || !isAdmin) {
@@ -471,8 +534,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </h1>
         <p className="text-sm text-[#42464A] leading-relaxed">
           {!isSignedIn
-            ? 'This private portal is for the owner of 8420 Pages (mypostcodepages@gmail.com) to monitor traffic, payments, signups, flagged listings, and system health.'
-            : 'You are currently signed in with a regular customer or business email. Switch to the Website Owner Google account (mypostcodepages@gmail.com) to open the Owner Portal.'}
+            ? 'This private portal is reserved for the authorized Website Owner to monitor traffic, payments, signups, flagged listings, and system health.'
+            : 'You are currently signed in with a regular customer or business account. Switch to the authorized Website Owner account to open the Owner Portal.'}
         </p>
         <button
           type="button"
@@ -673,13 +736,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </div>
         )}
         {errorMsg && (
-          <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C]">
-            {errorMsg}
+          <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C] flex items-start gap-2.5">
+            <AlertTriangle size={17} className="text-[#DC2626] shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
           </div>
         )}
         {telemetryError && (
-          <div className="p-3.5 rounded-xl bg-[#FEF9EC] border border-[#F5E0A3] text-xs text-[#78350F]">
-            Live server telemetry note: {telemetryError}
+          <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] flex items-start gap-2">
+            <AlertTriangle size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
+            <span>Live server telemetry note: {telemetryError}</span>
           </div>
         )}
         {telemetryLoading && (
@@ -778,14 +843,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             {(pendingProviders.length > 0 ||
               openListingFlags.length > 0 ||
               unresolvedCrashes.length > 0) && (
-              <section className="bg-[#FEF9EC] rounded-2xl border border-[#F5E0A3] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="space-y-0.5 text-sm">
-                  <p className="font-bold text-[#78350F]">Owner Attention Required</p>
-                  <p className="text-xs text-[#78350F] font-mono tabular-nums">
-                    {pendingProviders.length} business approvals waiting ·{' '}
-                    {openListingFlags.length} open legitimacy flags ·{' '}
-                    {unresolvedCrashes.length} unresolved crash alerts
-                  </p>
+              <section className="bg-[#FEF2F2] rounded-2xl border border-[#FECACA] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle size={19} className="text-[#DC2626] shrink-0 mt-0.5" />
+                  <div className="space-y-0.5 text-sm">
+                    <p className="font-bold text-[#7F1D1D]">Owner Attention Required</p>
+                    <p className="text-xs text-[#991B1B] font-mono tabular-nums">
+                      {pendingProviders.length} business approvals waiting ·{' '}
+                      {openListingFlags.length} open legitimacy flags ·{' '}
+                      {unresolvedCrashes.length} unresolved crash alerts
+                    </p>
+                  </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {openListingFlags.length > 0 && (
@@ -802,7 +870,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       type="button"
                       onClick={() => {
                         setSection('directory');
+                        setDirectorySubTab('services');
                         setProviderFilter('pending');
+                        setInspectProviderId(null);
                       }}
                       className="min-h-[38px] px-3.5 rounded-xl bg-[#B45309] text-white text-xs font-semibold cursor-pointer"
                     >
@@ -1745,298 +1815,408 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         )}
 
         {/* ============================================================== */}
-        {/* 5. DIRECTORY CONTROL (BUSINESSES & PRODUCTS)                   */}
+        {/* 5. DIRECTORY CONTROL (SERVICES & PRODUCTS SUB-TABS)            */}
         {/* ============================================================== */}
         {section === 'directory' && (
-          <div className="space-y-6">
-            {/* Businesses Moderation */}
-            <section className="space-y-4">
-              <div className="bg-white rounded-2xl border border-[#E5E3DC] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  {(
-                    [
-                      { id: 'all', label: `All (${state.providers.length})` },
-                      { id: 'pending', label: `Pending (${pendingProviders.length})` },
-                      { id: 'approved', label: `Live (${liveProviders.length})` },
-                      {
-                        id: 'expired_rejected',
-                        label: `Expired / Rejected (${expiredProviders.length})`,
-                      },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setProviderFilter(f.id)}
-                      className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold cursor-pointer ${
-                        providerFilter === f.id
-                          ? 'bg-[#181A1B] text-white'
-                          : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A]'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="relative">
-                  <Search
-                    size={14}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B7075]"
-                  />
-                  <input
-                    type="text"
-                    value={directorySearch}
-                    onChange={(e) => setDirectorySearch(e.target.value)}
-                    placeholder="Search business, owner, phone..."
-                    className="w-full md:w-64 min-h-[38px] pl-8 pr-3 rounded-xl border border-[#D4D0C5] text-xs"
-                  />
-                </div>
+          <div className="space-y-5">
+            {/* Sub-Tab Switcher: Services vs Products */}
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-[#E5E3DC] p-3 sm:p-4">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDirectorySubTab('services')}
+                  className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                    directorySubTab === 'services'
+                      ? 'bg-[#1B5E3F] text-white'
+                      : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A] hover:border-[#181A1B]'
+                  }`}
+                >
+                  <Building2 size={15} />
+                  <span>Services ({state.providers.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDirectorySubTab('products')}
+                  className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                    directorySubTab === 'products'
+                      ? 'bg-[#1B5E3F] text-white'
+                      : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A] hover:border-[#181A1B]'
+                  }`}
+                >
+                  <ShoppingBag size={15} />
+                  <span>Products ({state.products.length})</span>
+                </button>
               </div>
+              <p className="text-xs text-[#5E6266]">
+                {directorySubTab === 'services'
+                  ? 'Click Inspect on any business card to open its full profile and owner actions.'
+                  : 'Moderate Buy & Sell marketplace items or suspend sellers.'}
+              </p>
+            </div>
 
-              {filteredProviders.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-[#E5E3DC] p-6 text-sm text-[#5E6266]">
-                  No businesses match this search or filter.
-                </div>
-              ) : (
-                filteredProviders.map((p: ProviderProfile) => {
-                  const comp = evaluateProfileCompleteness(p);
-                  const isExpanded = expandedId === p.id;
-                  const live = isProviderLive(p);
-                  const flagCount = openFlagsByTargetId.get(p.id) || 0;
+            {/* SERVICES SUB-TAB */}
+            {directorySubTab === 'services' && (
+              <div className="space-y-6">
+                {inspectedProvider ? (
+                  /* FULL INSPECT VIEW */
+                  (() => {
+                    const p = inspectedProvider;
+                    const comp = evaluateProfileCompleteness(p);
+                    const live = isProviderLive(p);
+                    const flagCount = openFlagsByTargetId.get(p.id) || 0;
+                    const providerFlags = state.listingFlags.filter(
+                      (f) => f.targetType === 'provider' && f.targetId === p.id
+                    );
 
-                  return (
-                    <article
-                      key={p.id}
-                      className={`bg-white rounded-2xl border p-5 space-y-4 ${
-                        flagCount > 0
-                          ? 'border-[#FECACA] bg-[#FEF2F2]/30'
-                          : p.approvalStatus === 'pending'
-                          ? 'border-[#D97706] bg-[#FFFDF7]'
-                          : 'border-[#E5E3DC]'
-                      }`}
-                    >
-                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                        <div className="flex items-start gap-3.5">
-                          <ProviderAvatar
-                            src={p.profilePhoto}
-                            name={p.businessName}
-                            shape={p.avatarShape}
-                          />
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E6266]">
-                              <span className="font-semibold text-[#181A1B]">{p.category}</span>
-                              <span>·</span>
-                              <span className="font-mono tabular-nums">
-                                Profile {comp.percent}%
-                              </span>
-                              <span>·</span>
-                              <span>
-                                {p.phoneVerified ? 'Phone verified' : 'Phone unverified'}
-                              </span>
-                              <span>·</span>
-                              <span
-                                className={
-                                  p.subscriptionStatus === 'active'
-                                    ? 'text-[#1B5E3F] font-semibold'
-                                    : 'text-[#B91C1C] font-semibold'
-                                }
-                              >
-                                Sub: {p.subscriptionStatus}
-                              </span>
-                              {p.termsConsent?.acceptedAt && (
-                                <>
-                                  <span>·</span>
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EEF5F0] text-[#1B5E3F] font-mono text-[11px] font-semibold">
-                                    <FileCheck2 size={11} />
-                                    Terms signed {p.termsConsent.acceptedAt.slice(0, 10)}
-                                  </span>
-                                </>
-                              )}
-                              {flagCount > 0 && (
-                                <>
-                                  <span>·</span>
-                                  <span className="font-mono font-bold text-[#DC2626]">
-                                    {flagCount} OPEN FLAG{flagCount > 1 ? 'S' : ''}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                            <h3 className="font-display text-lg font-bold text-[#181A1B] mt-0.5">
-                              {p.businessName}
-                            </h3>
-                            <p className="text-sm text-[#42464A]">
-                              {p.ownerName} · <span className="font-mono">{p.phone}</span> ·{' '}
-                              {p.qualifications || 'No qualifications entered'}
-                            </p>
-                            <p className="text-xs mt-1 font-mono tabular-nums text-[#5E6266]">
-                              Status:{' '}
-                              <strong
-                                className={
-                                  p.approvalStatus === 'approved'
-                                    ? 'text-[#1B5E3F]'
-                                    : p.approvalStatus === 'pending'
-                                    ? 'text-[#B45309]'
-                                    : 'text-[#B91C1C]'
-                                }
-                              >
-                                {p.approvalStatus.toUpperCase()}
-                              </strong>{' '}
-                              · {live ? 'Live in search' : 'Hidden from search'} ·{' '}
-                              {p.profileViews} views · {p.requestsReceived} reqs
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setExpandedId(isExpanded ? null : p.id)}
-                            className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] text-xs font-semibold cursor-pointer"
-                          >
-                            {isExpanded ? 'Hide details' : 'Inspect'}
-                          </button>
-
-                          {p.approvalStatus !== 'approved' && (
+                    return (
+                      <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 sm:p-6 space-y-5 shadow-xs">
+                        {/* Top Bar: Back + Action Controls */}
+                        <div className="flex flex-col gap-4 pb-4 border-b border-[#F0EEE8]">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
                             <button
                               type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                handleAction(
-                                  () => onApproveProvider(p.id, 'approved'),
-                                  `${p.businessName} approved!`
-                                )
-                              }
-                              className="min-h-[40px] px-4 rounded-xl bg-[#1B5E3F] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              onClick={() => setInspectProviderId(null)}
+                              className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                             >
-                              <CheckCircle2 size={14} />
-                              <span>Approve</span>
+                              <ArrowLeft size={15} />
+                              <span>Back to Services List</span>
                             </button>
-                          )}
 
-                          {p.approvalStatus !== 'rejected' && (
+                            <span
+                              className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg ${
+                                live
+                                  ? 'bg-[#EEF5F0] text-[#1B5E3F]'
+                                  : p.approvalStatus === 'pending'
+                                  ? 'bg-[#FEF3C7] text-[#B45309]'
+                                  : 'bg-[#FEE2E2] text-[#B91C1C]'
+                              }`}
+                            >
+                              {live
+                                ? 'LIVE ON SERVICES TAB'
+                                : `HIDDEN · ${p.approvalStatus.toUpperCase()} / SUB ${p.subscriptionStatus.toUpperCase()}`}
+                            </span>
+                          </div>
+
+                          {/* Top Action Buttons (Approve / Reject / Sub / Ban / Delete) */}
+                          <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC]">
+                            {p.approvalStatus !== 'approved' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  setConfirmApprovalAction({
+                                    type: 'approve',
+                                    provider: p,
+                                    reason: '',
+                                  })
+                                }
+                                className="min-h-[40px] px-4 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <CheckCircle2 size={14} />
+                                <span>Approve</span>
+                              </button>
+                            )}
+
+                            {p.approvalStatus !== 'rejected' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  setConfirmApprovalAction({
+                                    type: 'reject',
+                                    provider: p,
+                                    reason:
+                                      rejectDrafts[p.id] ||
+                                      'Suspended / rejected by Website Owner',
+                                  })
+                                }
+                                className="min-h-[40px] px-3.5 rounded-xl border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <XCircle size={14} />
+                                <span>Reject / Suspend</span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() =>
                                 handleAction(
                                   () =>
-                                    onApproveProvider(
+                                    onToggleSubscription(
                                       p.id,
-                                      'rejected',
-                                      rejectDrafts[p.id] || 'Suspended / rejected by Website Owner'
+                                      p.subscriptionStatus === 'active' ? 'expire' : 'activate'
                                     ),
-                                  `${p.businessName} rejected & hidden.`
+                                  `Updated subscription for ${p.businessName}.`
                                 )
                               }
-                              className="min-h-[40px] px-3.5 rounded-xl border border-[#FECACA] text-[#B91C1C] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-xs font-semibold cursor-pointer"
                             >
-                              <XCircle size={14} />
-                              <span>Reject / Suspend</span>
+                              {p.subscriptionStatus === 'active'
+                                ? 'Mark Sub Expired'
+                                : 'Activate Sub'}
                             </button>
-                          )}
 
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              handleAction(
-                                () =>
-                                  onToggleSubscription(
-                                    p.id,
-                                    p.subscriptionStatus === 'active' ? 'expire' : 'activate'
-                                  ),
-                                `Updated subscription for ${p.businessName}.`
-                              )
-                            }
-                            className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] text-xs font-medium cursor-pointer"
-                          >
-                            {p.subscriptionStatus === 'active'
-                              ? 'Mark sub expired'
-                              : 'Activate sub'}
-                          </button>
+                            {onBanUser && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setBanReasonInput(rejectDrafts[p.id] || '');
+                                  setBanModalError('');
+                                  setBanTarget({
+                                    targetUid: p.ownerUid,
+                                    targetEmail: p.email,
+                                    targetPhone: p.phone,
+                                    targetIdNumberHash: p.idNumberHash,
+                                    targetBusinessName: p.businessName,
+                                    label: `${p.businessName} (${p.ownerName})`,
+                                  });
+                                }}
+                                className="min-h-[40px] px-3.5 rounded-xl border border-[#FECACA] bg-white text-[#B91C1C] hover:bg-[#FEF2F2] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Ban size={13} />
+                                <span>Ban User</span>
+                              </button>
+                            )}
 
-                          {onBanUser && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => {
-                                setBanReasonInput(rejectDrafts[p.id] || '');
-                                setBanModalError('');
-                                setBanTarget({
-                                  targetUid: p.ownerUid,
-                                  targetEmail: p.email,
-                                  targetPhone: p.phone,
-                                  targetIdNumberHash: p.idNumberHash,
-                                  targetBusinessName: p.businessName,
-                                  label: `${p.businessName} (${p.ownerName})`,
-                                });
-                              }}
-                              className="min-h-[40px] px-3 rounded-xl border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Ban size={13} />
-                              <span>Ban User</span>
-                            </button>
-                          )}
-
-                          {onDeleteProvider && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => {
-                                setDeleteSafetyCode(String(Math.floor(10000 + Math.random() * 90000)));
-                                setDeleteSafetyInput('');
-                                setDeleteReasonInput('');
-                                setDeleteModalError('');
-                                setDeleteTargetProvider(p);
-                              }}
-                              className="min-h-[40px] px-3 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 size={13} />
-                              <span>Delete</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {isExpanded && (
-                        <div className="pt-4 border-t border-[#F0EEE8] space-y-4 text-sm">
-                          <p className="text-[#42464A]">{p.description}</p>
-                          {p.termsConsent ? (
-                            <div className="p-3.5 rounded-xl bg-[#EEF5F0]/70 border border-[#C6DFCD] space-y-1.5 text-xs">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-semibold text-[#1B5E3F] inline-flex items-center gap-1.5">
-                                  <FileCheck2 size={14} />
-                                  Legal Terms &amp; Billing Consent Proof
-                                </span>
-                                <span className="font-mono text-[11px] text-[#42464A]">
-                                  Version {p.termsConsent.version} · Signed{' '}
-                                  {p.termsConsent.acceptedAt}
-                                </span>
-                              </div>
-                              <p className="text-[#181A1B]">
-                                <strong>Signed by:</strong> {p.termsConsent.signerName} ·{' '}
-                                <strong>Plan:</strong>{' '}
-                                {p.termsConsent.planType === 'monthly_recurring'
-                                  ? `Monthly recurring (Debit Day ${p.termsConsent.billingDayOfMonth || 1})`
-                                  : p.termsConsent.planType === 'multi_month'
-                                  ? `${p.termsConsent.months} months advance`
-                                  : '1-month standard'}{' '}
-                                · <strong>Total:</strong> R{p.termsConsent.totalAmountZar}
-                              </p>
-                              <p className="text-[#42464A]">{p.termsConsent.summary}</p>
-                            </div>
-                          ) : (
-                            <p className="text-xs font-mono text-[#6B7075] bg-[#FAF9F6] border border-[#E5E3DC] rounded-xl px-3 py-2">
-                              No digital payment terms consent record captured for this listing yet.
-                            </p>
-                          )}
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            {p.workPhotos.map((wp) => (
-                              <WorkPhotoTile key={wp.id} url={wp.url} caption={wp.caption} />
-                            ))}
+                            {onDeleteProvider && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setDeleteSafetyCode(
+                                    String(Math.floor(10000 + Math.random() * 90000))
+                                  );
+                                  setDeleteSafetyInput('');
+                                  setDeleteReasonInput('');
+                                  setDeleteModalError('');
+                                  setDeleteTargetProvider(p);
+                                }}
+                                className="min-h-[40px] px-3.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Trash2 size={13} />
+                                <span>Delete</span>
+                              </button>
+                            )}
                           </div>
-                          {p.approvalStatus !== 'rejected' && (
+                        </div>
+
+                        {/* Open Flag Alert Banner */}
+                        {flagCount > 0 && (
+                          <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] flex items-start gap-2.5">
+                            <AlertTriangle
+                              size={17}
+                              className="text-[#DC2626] shrink-0 mt-0.5"
+                            />
+                            <div className="space-y-1">
+                              <p className="font-bold text-[#991B1B]">
+                                {flagCount} Open Legitimacy Flag{flagCount > 1 ? 's' : ''}
+                              </p>
+                              {providerFlags
+                                .filter((f) => f.status === 'open')
+                                .map((f) => (
+                                  <p key={f.id}>
+                                    <strong>{FLAG_REASON_LABELS[f.reasonCategory]}:</strong>{' '}
+                                    {f.details}
+                                  </p>
+                                ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Identity Header */}
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                          <ProviderAvatar
+                            src={p.profilePhoto}
+                            name={p.businessName}
+                            shape={p.avatarShape}
+                            sizeClass="w-16 h-16"
+                          />
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E6266]">
+                              <span className="font-semibold text-[#1B5E3F]">{p.category}</span>
+                              <span>·</span>
+                              <span className="font-mono tabular-nums">
+                                Profile {comp.percent}% complete
+                              </span>
+                              <span>·</span>
+                              <span>Joined {p.joinedAt || '—'}</span>
+                              <span>·</span>
+                              <span className="font-mono tabular-nums">
+                                {p.profileViews} views · {p.requestsReceived} reqs
+                              </span>
+                            </div>
+                            <h2 className="font-display text-2xl font-bold text-[#181A1B]">
+                              {p.businessName}
+                            </h2>
+                            <p className="text-sm text-[#42464A]">
+                              Owner: <strong>{p.ownerName}</strong> ·{' '}
+                              {p.qualifications || 'No qualifications entered'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Contact, Location & Completeness Breakdown */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                          <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] space-y-2">
+                            <p className="font-semibold text-sm text-[#181A1B]">
+                              Contact &amp; Location Details
+                            </p>
+                            <p className="flex items-center gap-2 text-[#42464A]">
+                              <Phone size={14} className="text-[#1B5E3F] shrink-0" />
+                              <span className="font-mono">{p.phone}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${
+                                  p.phoneVerified
+                                    ? 'bg-[#EEF5F0] text-[#1B5E3F]'
+                                    : 'bg-[#FEE2E2] text-[#B91C1C]'
+                                }`}
+                              >
+                                {p.phoneVerified ? 'VERIFIED' : 'UNVERIFIED'}
+                              </span>
+                            </p>
+                            {p.email && (
+                              <p className="flex items-center gap-2 text-[#42464A]">
+                                <Mail size={14} className="text-[#1B5E3F] shrink-0" />
+                                <span className="font-mono">{p.email}</span>
+                              </p>
+                            )}
+                            <p className="flex items-center gap-2 text-[#42464A]">
+                              <MapPin size={14} className="text-[#1B5E3F] shrink-0" />
+                              <span>{p.serviceArea || 'Postmasburg (8420)'}</span>
+                            </p>
+                            <p className="text-[#5E6266] pt-1">
+                              <strong>Channels:</strong>{' '}
+                              {[
+                                p.allowInAppChat !== false && 'In-App Chat',
+                                p.allowCall !== false && 'Phone Call',
+                                p.allowWhatsApp !== false && 'WhatsApp',
+                                p.allowEmail !== false && p.email && 'Email',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ') || 'Default'}
+                            </p>
+                          </div>
+
+                          <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] space-y-2">
+                            <p className="font-semibold text-sm text-[#181A1B]">
+                              Visibility &amp; Subscription Audit
+                            </p>
+                            <p className="text-[#42464A]">
+                              <strong>Approval:</strong> {p.approvalStatus.toUpperCase()}
+                              {p.rejectionReason ? ` (${p.rejectionReason})` : ''}
+                            </p>
+                            <p className="text-[#42464A]">
+                              <strong>Subscription:</strong> {p.subscriptionStatus.toUpperCase()}
+                              {p.subscriptionEndsAt ? ` · Ends ${p.subscriptionEndsAt}` : ''}
+                            </p>
+                            {!live && (
+                              <p className="text-[#B91C1C] font-medium flex items-start gap-1.5">
+                                <AlertTriangle size={14} className="text-[#DC2626] shrink-0 mt-0.5" />
+                                <span>
+                                  Hidden from Services tab:{' '}
+                                  {p.approvalStatus === 'pending'
+                                    ? 'needs Admin Approve'
+                                    : p.approvalStatus === 'rejected'
+                                    ? 'rejected / suspended'
+                                    : !p.phoneVerified
+                                    ? 'phone unverified'
+                                    : !comp.isComplete
+                                    ? `profile ${comp.percent}% complete (missing: ${comp.missingLabels.join(', ')})`
+                                    : 'needs active subscription — click Activate Sub'}
+                                </span>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* About / Description */}
+                        <div className="space-y-1.5">
+                          <h3 className="font-semibold text-sm text-[#181A1B]">
+                            Business Description
+                          </h3>
+                          <p className="text-sm text-[#42464A] leading-relaxed bg-[#FAF9F6] p-3.5 rounded-xl border border-[#E5E3DC]">
+                            {p.description || 'No description provided.'}
+                          </p>
+                        </div>
+
+                        {/* Service Catalog / Prices */}
+                        {p.services && p.services.length > 0 && (
+                          <div className="space-y-2">
+                            <h3 className="font-semibold text-sm text-[#181A1B]">
+                              Listed Services &amp; Prices ({p.services.length})
+                            </h3>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                              {p.services.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="p-3 rounded-xl border border-[#E5E3DC] flex items-center justify-between gap-2"
+                                >
+                                  <span className="font-medium text-[#181A1B]">{item.name}</span>
+                                  <span className="font-mono font-bold text-[#1B5E3F] shrink-0">
+                                    {item.priceRange ||
+                                      (typeof item.unitPriceZar === 'number'
+                                        ? `R${item.unitPriceZar}${item.unitLabel ? ` / ${item.unitLabel}` : ''}`
+                                        : 'Quote')}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Legal Terms Consent Proof */}
+                        {p.termsConsent ? (
+                          <div className="p-3.5 rounded-xl bg-[#EEF5F0]/70 border border-[#C6DFCD] space-y-1.5 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-[#1B5E3F] inline-flex items-center gap-1.5">
+                                <FileCheck2 size={14} />
+                                Legal Terms &amp; Billing Consent Proof
+                              </span>
+                              <span className="font-mono text-[11px] text-[#42464A]">
+                                Version {p.termsConsent.version} · Signed{' '}
+                                {p.termsConsent.acceptedAt}
+                              </span>
+                            </div>
+                            <p className="text-[#181A1B]">
+                              <strong>Signed by:</strong> {p.termsConsent.signerName} ·{' '}
+                              <strong>Plan:</strong>{' '}
+                              {p.termsConsent.planType === 'monthly_recurring'
+                                ? `Monthly recurring (Debit Day ${p.termsConsent.billingDayOfMonth || 1})`
+                                : p.termsConsent.planType === 'multi_month'
+                                ? `${p.termsConsent.months} months advance`
+                                : '1-month standard'}{' '}
+                              · <strong>Total:</strong> R{p.termsConsent.totalAmountZar}
+                            </p>
+                            <p className="text-[#42464A]">{p.termsConsent.summary}</p>
+                          </div>
+                        ) : (
+                          <p className="text-xs font-mono text-[#6B7075] bg-[#FAF9F6] border border-[#E5E3DC] rounded-xl px-3 py-2">
+                            No digital payment terms consent record captured for this listing yet.
+                          </p>
+                        )}
+
+                        {/* Work Photos */}
+                        {p.workPhotos.length > 0 && (
+                          <div className="space-y-2">
+                            <h3 className="font-semibold text-sm text-[#181A1B]">
+                              Portfolio Work Photos ({p.workPhotos.length})
+                            </h3>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              {p.workPhotos.map((wp) => (
+                                <WorkPhotoTile key={wp.id} url={wp.url} caption={wp.caption} />
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Optional Rejection Reason Draft */}
+                        {p.approvalStatus !== 'rejected' && (
+                          <div className="space-y-1 pt-2 border-t border-[#F0EEE8]">
+                            <label className="block text-xs font-semibold text-[#181A1B]">
+                              Rejection / Suspension Note (optional — carried into confirmation dialog)
+                            </label>
                             <input
                               type="text"
                               value={rejectDrafts[p.id] || ''}
@@ -2049,165 +2229,364 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               placeholder="Optional rejection or suspension reason..."
                               className="w-full min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] text-xs"
                             />
-                          )}
-                        </div>
-                      )}
-                    </article>
-                  );
-                })
-              )}
-            </section>
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })()
+                ) : (
+                  /* COMPACT SERVICES LIST VIEW */
+                  <section className="space-y-4">
+                    <div className="bg-white rounded-2xl border border-[#E5E3DC] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(
+                          [
+                            { id: 'all', label: `All (${state.providers.length})` },
+                            { id: 'pending', label: `Pending (${pendingProviders.length})` },
+                            { id: 'approved', label: `Live (${liveProviders.length})` },
+                            { id: 'expired', label: `Expired (${expiredProviders.length})` },
+                            { id: 'rejected', label: `Rejected (${rejectedProviders.length})` },
+                          ] as const
+                        ).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setProviderFilter(f.id)}
+                            className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold cursor-pointer ${
+                              providerFilter === f.id
+                                ? 'bg-[#181A1B] text-white'
+                                : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A]'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
 
-            {/* Buy & Sell Products Moderation */}
-            <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#F0EEE8] pb-3">
-                <div className="flex items-center gap-2">
-                  <ShoppingBag size={18} className="text-[#1B5E3F]" />
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-[#181A1B]">
-                      Buy &amp; Sell Products ({state.products.length})
-                    </h2>
-                    <p className="text-xs text-[#5E6266]">
-                      Flagged items appear first. Remove counterfeit, scam, or prohibited goods.
-                    </p>
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <div className="relative">
+                          <ArrowUpDown
+                            size={13}
+                            className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B7075] pointer-events-none"
+                          />
+                          <select
+                            aria-label="Sort businesses"
+                            value={serviceSort}
+                            onChange={(e) =>
+                              setServiceSort(
+                                e.target.value as
+                                  | 'priority'
+                                  | 'newest'
+                                  | 'oldest'
+                                  | 'name_asc'
+                                  | 'name_desc'
+                              )
+                            }
+                            className="min-h-[38px] pl-8 pr-3 rounded-xl border border-[#D4D0C5] bg-white text-xs font-medium cursor-pointer"
+                          >
+                            <option value="priority">Sort: Priority (Pending / Flagged)</option>
+                            <option value="newest">Sort: Latest to Oldest</option>
+                            <option value="oldest">Sort: Oldest to Latest</option>
+                            <option value="name_asc">Sort: Name (A–Z)</option>
+                            <option value="name_desc">Sort: Name (Z–A)</option>
+                          </select>
+                        </div>
+
+                        <div className="relative">
+                          <Search
+                            size={14}
+                            className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B7075]"
+                          />
+                          <input
+                            type="text"
+                            value={directorySearch}
+                            onChange={(e) => setDirectorySearch(e.target.value)}
+                            placeholder="Search business, trade, phone..."
+                            className="w-full sm:w-56 min-h-[38px] pl-8 pr-3 rounded-xl border border-[#D4D0C5] text-xs"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {filteredProviders.length === 0 ? (
+                      <div className="bg-white rounded-2xl border border-[#E5E3DC] p-6 text-sm text-[#5E6266]">
+                        No businesses match this search or filter.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                        {filteredProviders.map((p: ProviderProfile) => {
+                          const live = isProviderLive(p);
+                          const flagCount = openFlagsByTargetId.get(p.id) || 0;
+
+                          return (
+                            <article
+                              key={p.id}
+                              className={`bg-white rounded-2xl border p-4 flex items-center justify-between gap-3 transition-colors ${
+                                flagCount > 0
+                                  ? 'border-[#FECACA] bg-[#FEF2F2]/30'
+                                  : p.approvalStatus === 'pending'
+                                  ? 'border-[#D97706] bg-[#FFFDF7]'
+                                  : 'border-[#E5E3DC]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <ProviderAvatar
+                                  src={p.profilePhoto}
+                                  name={p.businessName}
+                                  shape={p.avatarShape}
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                                    <span className="font-semibold text-[#1B5E3F] truncate">
+                                      {p.category}
+                                    </span>
+                                    <span>·</span>
+                                    <span
+                                      className={`font-bold ${
+                                        live
+                                          ? 'text-[#1B5E3F]'
+                                          : p.approvalStatus === 'pending'
+                                          ? 'text-[#B45309]'
+                                          : 'text-[#B91C1C]'
+                                      }`}
+                                    >
+                                      {live ? 'LIVE' : p.approvalStatus.toUpperCase()}
+                                    </span>
+                                    {p.subscriptionStatus === 'expired' && (
+                                      <span className="text-[#DC2626] font-bold">· SUB EXPIRED</span>
+                                    )}
+                                    {flagCount > 0 && (
+                                      <span className="inline-flex items-center gap-0.5 text-[#DC2626] font-bold">
+                                        · <AlertTriangle size={11} className="text-[#DC2626]" />
+                                        {flagCount}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <h3 className="font-display text-base font-bold text-[#181A1B] truncate">
+                                    {p.businessName}
+                                  </h3>
+                                  <p className="text-xs text-[#5E6266] truncate">
+                                    {p.ownerName} · {p.serviceArea || 'Postmasburg'}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => setInspectProviderId(p.id)}
+                                className="min-h-[40px] px-3.5 rounded-xl bg-[#181A1B] hover:bg-[#1B5E3F] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                              >
+                                <Eye size={14} />
+                                <span>Inspect</span>
+                              </button>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {/* Deleted Businesses & Removal Reasons Audit */}
+                {!inspectedProvider && (
+                  <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
+                    <div className="border-b border-[#F0EEE8] pb-3">
+                      <h2 className="font-display text-lg font-bold text-[#181A1B]">
+                        Deleted Businesses &amp; Closure Reasons (
+                        {(state.deletedBusinesses || []).length})
+                      </h2>
+                      <p className="text-xs text-[#5E6266]">
+                        Permanent record of why business profiles were closed by owners or removed
+                        by admin.
+                      </p>
+                    </div>
+                    {(state.deletedBusinesses || []).length === 0 ? (
+                      <p className="text-sm text-[#5E6266]">No deleted business records yet.</p>
+                    ) : (
+                      <div className="divide-y divide-[#F0EEE8]">
+                        {(state.deletedBusinesses || []).map((rec) => (
+                          <div
+                            key={rec.id}
+                            className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="space-y-0.5">
+                              <p className="font-semibold text-sm text-[#181A1B]">
+                                {rec.businessName}{' '}
+                                <span className="font-normal text-xs text-[#5E6266]">
+                                  ({rec.category})
+                                </span>
+                              </p>
+                              <p className="text-[#42464A]">
+                                <strong>Reason:</strong> {rec.reason}
+                              </p>
+                            </div>
+                            <div className="font-mono text-[11px] text-[#5E6266] sm:text-right shrink-0">
+                              <p>Removed by: {rec.deletedByRole.toUpperCase()}</p>
+                              <p>{rec.deletedAt}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+              </div>
+            )}
+
+            {/* PRODUCTS SUB-TAB */}
+            {directorySubTab === 'products' && (
+              <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#F0EEE8] pb-3">
+                  <div className="flex items-center gap-2">
+                    <ShoppingBag size={18} className="text-[#1B5E3F]" />
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-[#181A1B]">
+                        Buy &amp; Sell Products ({state.products.length})
+                      </h2>
+                      <p className="text-xs text-[#5E6266]">
+                        Flagged items appear first in Latest sort. Remove counterfeit, scam, or
+                        prohibited goods.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <div className="relative">
+                      <ArrowUpDown
+                        size={13}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B7075] pointer-events-none"
+                      />
+                      <select
+                        aria-label="Sort products"
+                        value={productSort}
+                        onChange={(e) =>
+                          setProductSort(
+                            e.target.value as 'newest' | 'oldest' | 'name_asc' | 'name_desc'
+                          )
+                        }
+                        className="min-h-[38px] pl-8 pr-3 rounded-xl border border-[#D4D0C5] bg-white text-xs font-medium cursor-pointer"
+                      >
+                        <option value="newest">Sort: Latest to Oldest</option>
+                        <option value="oldest">Sort: Oldest to Latest</option>
+                        <option value="name_asc">Sort: Title (A–Z)</option>
+                        <option value="name_desc">Sort: Title (Z–A)</option>
+                      </select>
+                    </div>
+                    <div className="relative">
+                      <Search
+                        size={14}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B7075]"
+                      />
+                      <input
+                        type="text"
+                        value={productSearch}
+                        onChange={(e) => setProductSearch(e.target.value)}
+                        placeholder="Search items or seller..."
+                        className="w-full sm:w-56 min-h-[38px] pl-8 pr-3 rounded-xl border border-[#D4D0C5] text-xs"
+                      />
+                    </div>
                   </div>
                 </div>
-                <div className="relative">
-                  <Search
-                    size={14}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B7075]"
-                  />
-                  <input
-                    type="text"
-                    value={productSearch}
-                    onChange={(e) => setProductSearch(e.target.value)}
-                    placeholder="Search items or seller..."
-                    className="w-full sm:w-56 min-h-[38px] pl-8 pr-3 rounded-xl border border-[#D4D0C5] text-xs"
-                  />
-                </div>
-              </div>
 
-              {filteredProducts.length === 0 ? (
-                <p className="text-sm text-[#5E6266]">No products match your search.</p>
-              ) : (
-                <div className="divide-y divide-[#F0EEE8]">
-                  {filteredProducts.map((prod: MarketplaceProduct) => {
-                    const flagCount = openFlagsByTargetId.get(prod.id) || 0;
-                    return (
-                      <div
-                        key={prod.id}
-                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          {prod.photos[0] && (
-                            <img
-                              src={prod.photos[0]}
-                              alt={prod.title}
-                              className="w-16 h-12 rounded-lg object-cover shrink-0 border border-[#E5E3DC]"
-                            />
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-xs text-[#5E6266] font-mono">
-                              {prod.category} · {prod.area} · {prod.status.toUpperCase()}
-                              {flagCount > 0 && (
-                                <span className="text-[#DC2626] font-bold">
-                                  {' '}
-                                  · {flagCount} OPEN FLAG{flagCount > 1 ? 'S' : ''}
+                {filteredProducts.length === 0 ? (
+                  <p className="text-sm text-[#5E6266]">No products match your search.</p>
+                ) : (
+                  <div className="divide-y divide-[#F0EEE8]">
+                    {filteredProducts.map((prod: MarketplaceProduct) => {
+                      const flagCount = openFlagsByTargetId.get(prod.id) || 0;
+                      const isSold = prod.status === 'sold';
+                      return (
+                        <div
+                          key={prod.id}
+                          className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            {prod.photos[0] && (
+                              <img
+                                src={prod.photos[0]}
+                                alt={prod.title}
+                                className="w-16 h-12 rounded-lg object-cover shrink-0 border border-[#E5E3DC]"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-xs text-[#5E6266] font-mono flex flex-wrap items-center gap-1.5">
+                                <span>
+                                  {prod.category} · {prod.area} ·{' '}
+                                  <strong className={isSold ? 'text-[#DC2626]' : 'text-[#1B5E3F]'}>
+                                    {isSold ? 'SOLD' : 'AVAILABLE'}
+                                  </strong>
                                 </span>
-                              )}
-                            </p>
-                            <p className="font-semibold text-sm text-[#181A1B] truncate">
-                              {prod.title} — {formatZarPrice(prod.priceZar)}
-                            </p>
-                            <p className="text-xs text-[#42464A] truncate">
-                              Seller: {prod.sellerName} ({prod.sellerPhone}) · {prod.createdAt}
-                            </p>
+                                {prod.hiddenFromPublic && (
+                                  <span className="text-[#6B7075]">· SELLER ARCHIVED</span>
+                                )}
+                                {flagCount > 0 && (
+                                  <span className="inline-flex items-center gap-1 text-[#DC2626] font-bold">
+                                    · <AlertTriangle size={12} className="text-[#DC2626]" />
+                                    {flagCount} OPEN FLAG{flagCount > 1 ? 'S' : ''}
+                                  </span>
+                                )}
+                              </p>
+                              <p className="font-semibold text-sm text-[#181A1B] truncate">
+                                {prod.title} —{' '}
+                                {isSold ? (
+                                  <>
+                                    <span className="line-through text-[#6B7075]">
+                                      {formatZarPrice(prod.priceZar)}
+                                    </span>{' '}
+                                    <span className="text-[#DC2626] font-bold">SOLD!</span>
+                                  </>
+                                ) : (
+                                  formatZarPrice(prod.priceZar)
+                                )}
+                              </p>
+                              <p className="text-xs text-[#42464A] truncate">
+                                Seller: {prod.sellerName} ({prod.sellerPhone}) · {prod.createdAt}
+                              </p>
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
-                          {onBanUser && (
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+                            {onBanUser && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setBanReasonInput('');
+                                  setBanModalError('');
+                                  setBanTarget({
+                                    targetUid: prod.sellerUid,
+                                    targetEmail: prod.sellerEmail,
+                                    targetPhone: prod.sellerPhone,
+                                    label: `${prod.sellerName} (Seller of ${prod.title})`,
+                                  });
+                                }}
+                                className="min-h-[38px] px-3 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#B91C1C] hover:text-[#B91C1C] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Ban size={13} />
+                                <span>Ban Seller</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => {
-                                setBanReasonInput('');
-                                setBanModalError('');
-                                setBanTarget({
-                                  targetUid: prod.sellerUid,
-                                  targetEmail: prod.sellerEmail,
-                                  targetPhone: prod.sellerPhone,
-                                  label: `${prod.sellerName} (Seller of ${prod.title})`,
-                                });
-                              }}
-                              className="min-h-[38px] px-3 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#B91C1C] hover:text-[#B91C1C] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              onClick={() =>
+                                handleAction(
+                                  () => onDeleteProduct(prod.id),
+                                  `Removed "${prod.title}" from Buy & Sell.`
+                                )
+                              }
+                              className="min-h-[38px] px-3.5 rounded-xl border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                             >
-                              <Ban size={13} />
-                              <span>Ban Seller</span>
+                              <Trash2 size={14} />
+                              <span>Remove Item</span>
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              handleAction(
-                                () => onDeleteProduct(prod.id),
-                                `Removed "${prod.title}" from Buy & Sell.`
-                              )
-                            }
-                            className="min-h-[38px] px-3.5 rounded-xl border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Trash2 size={14} />
-                            <span>Remove Item</span>
-                          </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Deleted Businesses & Removal Reasons Audit */}
-            <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-4">
-              <div className="border-b border-[#F0EEE8] pb-3">
-                <h2 className="font-display text-lg font-bold text-[#181A1B]">
-                  Deleted Businesses &amp; Closure Reasons ({(state.deletedBusinesses || []).length})
-                </h2>
-                <p className="text-xs text-[#5E6266]">
-                  Permanent record of why business profiles were closed by owners or removed by
-                  admin.
-                </p>
-              </div>
-              {(state.deletedBusinesses || []).length === 0 ? (
-                <p className="text-sm text-[#5E6266]">No deleted business records yet.</p>
-              ) : (
-                <div className="divide-y divide-[#F0EEE8]">
-                  {(state.deletedBusinesses || []).map((rec) => (
-                    <div
-                      key={rec.id}
-                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="space-y-0.5">
-                        <p className="font-semibold text-sm text-[#181A1B]">
-                          {rec.businessName}{' '}
-                          <span className="font-normal text-xs text-[#5E6266]">
-                            ({rec.category})
-                          </span>
-                        </p>
-                        <p className="text-[#42464A]">
-                          <strong>Reason:</strong> {rec.reason}
-                        </p>
-                      </div>
-                      <div className="font-mono text-[11px] text-[#5E6266] sm:text-right shrink-0">
-                        <p>Removed by: {rec.deletedByRole.toUpperCase()}</p>
-                        <p>{rec.deletedAt}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
         )}
 
@@ -2696,7 +3075,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2 text-[#B91C1C]">
-                <AlertTriangle size={20} />
+                <AlertTriangle size={20} className="text-[#DC2626]" />
                 <h3 className="font-display text-lg font-bold">Delete Business Listing</h3>
               </div>
               <button
@@ -2738,9 +3117,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               className="w-full px-3.5 py-2 rounded-xl border border-[#D4D0C5] text-sm"
             />
             {deleteModalError && (
-              <p className="text-xs text-[#B91C1C] bg-[#FEF2F2] px-3 py-2 rounded-lg">
-                {deleteModalError}
-              </p>
+              <div className="text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 rounded-lg flex items-start gap-2">
+                <AlertTriangle size={15} className="text-[#DC2626] shrink-0 mt-0.5" />
+                <span>{deleteModalError}</span>
+              </div>
             )}
             <div className="flex justify-end gap-2">
               <button
@@ -2759,6 +3139,122 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Admin Two-Step Approve / Reject Confirmation Modal */}
+      {confirmApprovalAction && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-2xl border border-[#E5E3DC] max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div
+                className={`flex items-center gap-2 ${
+                  confirmApprovalAction.type === 'approve' ? 'text-[#1B5E3F]' : 'text-[#B91C1C]'
+                }`}
+              >
+                {confirmApprovalAction.type === 'approve' ? (
+                  <CheckCircle2 size={20} />
+                ) : (
+                  <AlertTriangle size={20} className="text-[#DC2626]" />
+                )}
+                <h3 className="font-display text-lg font-bold">
+                  {confirmApprovalAction.type === 'approve'
+                    ? 'Confirm Business Approval'
+                    : 'Confirm Reject / Suspend'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmApprovalAction(null)}
+                className="p-1 rounded-lg hover:bg-[#F3F1EB] cursor-pointer"
+                aria-label="Close confirmation"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {confirmApprovalAction.type === 'approve' ? (
+              <p className="text-sm text-[#42464A] leading-relaxed">
+                Are you sure you want to approve{' '}
+                <strong>{confirmApprovalAction.provider.businessName}</strong>? Once approved (and
+                subscription is active), customers can view and contact this business on the Services
+                tab.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] flex items-start gap-2">
+                  <AlertTriangle size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
+                  <span>
+                    Are you sure you want to reject or suspend{' '}
+                    <strong>{confirmApprovalAction.provider.businessName}</strong>? It will be
+                    immediately hidden from public Services search.
+                  </span>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#181A1B] mb-1">
+                    Reason shown to business owner (optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={400}
+                    value={confirmApprovalAction.reason}
+                    onChange={(e) =>
+                      setConfirmApprovalAction((prev) =>
+                        prev ? { ...prev, reason: e.target.value } : prev
+                      )
+                    }
+                    placeholder="Reason for rejection or suspension..."
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#D4D0C5] text-sm"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmApprovalAction(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-[#D4D0C5] text-xs font-semibold cursor-pointer"
+              >
+                No, Go Back
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  const action = confirmApprovalAction;
+                  setConfirmApprovalAction(null);
+                  if (action.type === 'approve') {
+                    await handleAction(
+                      () => onApproveProvider(action.provider.id, 'approved'),
+                      `${action.provider.businessName} approved!`
+                    );
+                  } else {
+                    const reasonText =
+                      action.reason.trim() || 'Suspended / rejected by Website Owner';
+                    await handleAction(
+                      () => onApproveProvider(action.provider.id, 'rejected', reasonText),
+                      `${action.provider.businessName} rejected & hidden.`
+                    );
+                  }
+                }}
+                className={`min-h-[40px] px-4 rounded-xl text-white text-xs font-semibold cursor-pointer ${
+                  confirmApprovalAction.type === 'approve'
+                    ? 'bg-[#1B5E3F] hover:bg-[#154A31]'
+                    : 'bg-[#DC2626] hover:bg-[#B91C1C]'
+                }`}
+              >
+                {confirmApprovalAction.type === 'approve'
+                  ? 'Yes, Approve Business'
+                  : 'Yes, Reject / Suspend'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2798,7 +3294,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2 text-[#B91C1C]">
-                <Ban size={20} />
+                <AlertTriangle size={20} className="text-[#DC2626]" />
                 <h3 className="font-display text-lg font-bold">Ban Account</h3>
               </div>
               <button
@@ -2824,9 +3320,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               className="w-full px-3.5 py-2 rounded-xl border border-[#D4D0C5] text-sm"
             />
             {banModalError && (
-              <p className="text-xs text-[#B91C1C] bg-[#FEF2F2] px-3 py-2 rounded-lg">
-                {banModalError}
-              </p>
+              <div className="text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 rounded-lg flex items-start gap-2">
+                <AlertTriangle size={15} className="text-[#DC2626] shrink-0 mt-0.5" />
+                <span>{banModalError}</span>
+              </div>
             )}
             <div className="flex justify-end gap-2">
               <button

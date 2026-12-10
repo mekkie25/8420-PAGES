@@ -166,6 +166,8 @@ function createInitialForm(userName: string, userEmail: string, defaultCategory:
     coverFitMode: 'cover',
     coverAspectPreset: 'facebook',
     workPhotos: [],
+    popularServiceIds: [],
+    showRecentWorkInQuickView: true,
     typedPriceList: '',
     priceListAttachments: [],
     yearsExperience: 3,
@@ -685,16 +687,20 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     const myPhone = normalizeZaPhoneDigits(form.phone || '');
     if (myPhone.length >= 9) {
       const dupPhone = existingProviders.find(
-        (p) => normalizeZaPhoneDigits(p.phone || '') === myPhone
+        (p) =>
+          normalizeZaPhoneDigits(p.phone || '') === myPhone &&
+          (!userUid || p.ownerUid !== userUid)
       );
       if (dupPhone) {
-        return `This cellphone number (${form.phone}) is already linked to "${dupPhone.businessName}". Only one account per cellphone number is allowed.`;
+        return `This cellphone number (${form.phone}) is already linked to "${dupPhone.businessName}" on another account. Only one account per cellphone number is allowed.`;
       }
     }
     if (form.idNumberHash) {
-      const dupId = existingProviders.find((p) => p.idNumberHash === form.idNumberHash);
+      const dupId = existingProviders.find(
+        (p) => p.idNumberHash === form.idNumberHash && (!userUid || p.ownerUid !== userUid)
+      );
       if (dupId) {
-        return `This South African ID number is already registered on 8420 PAGES (${dupId.businessName}). Duplicate accounts are blocked.`;
+        return `This South African ID number is already registered on another 8420 PAGES account (${dupId.businessName}). Duplicate accounts are blocked.`;
       }
     }
     return null;
@@ -768,7 +774,16 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
 
       setSubmittingProgress(100);
       clearSavedDraft();
-      setCreatedProvider(created);
+      setCreatedProvider(
+        payNow
+          ? {
+              ...created,
+              subscriptionStatus: 'active',
+              ...(billingPlan ? { subscriptionPlan: billingPlan } : {}),
+              ...(termsConsent ? { termsConsent } : {}),
+            }
+          : created
+      );
     } catch (err) {
       setDiagnosticReport(diagnoseCloudSaveError(err));
     } finally {
@@ -1346,7 +1361,16 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               <ServiceCatalogEditor
                 category={resolvedCategory}
                 services={form.services}
-                onChange={(nextServices) => setForm({ ...form, services: nextServices })}
+                onChange={(nextServices) => {
+                  const validIds = new Set(nextServices.map((s) => s.id));
+                  setForm({
+                    ...form,
+                    services: nextServices,
+                    popularServiceIds: (form.popularServiceIds || []).filter((id) =>
+                      validIds.has(id)
+                    ),
+                  });
+                }}
                 typedPriceList={form.typedPriceList || ''}
                 onChangeTypedPriceList={(nextText) =>
                   setForm({ ...form, typedPriceList: nextText })
@@ -1356,6 +1380,59 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   setForm({ ...form, priceListAttachments: nextDocs })
                 }
               />
+
+              {form.services.length > 0 && (
+                <div className="mt-4 p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-[#181A1B]">
+                        Popular Services in Quick View (Pick up to 4)
+                      </p>
+                      <p className="text-xs text-[#5E6266]">
+                        Choose which services highlight first when customers open your Quick Summary.
+                      </p>
+                    </div>
+                    <span className="text-xs font-semibold text-[#1B5E3F] tabular-nums">
+                      {(form.popularServiceIds || []).length}/4 selected
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {form.services.map((srv) => {
+                      const currentIds = form.popularServiceIds || [];
+                      const selected = currentIds.includes(srv.id);
+                      return (
+                        <button
+                          key={srv.id}
+                          type="button"
+                          onClick={() => {
+                            if (selected) {
+                              setForm({
+                                ...form,
+                                popularServiceIds: currentIds.filter((id) => id !== srv.id),
+                              });
+                            } else if (currentIds.length < 4) {
+                              setForm({
+                                ...form,
+                                popularServiceIds: [...currentIds, srv.id],
+                              });
+                            }
+                          }}
+                          className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                            selected
+                              ? 'bg-[#1B5E3F] text-white border-[#1B5E3F]'
+                              : currentIds.length >= 4
+                                ? 'bg-white text-[#9CA3AF] border-[#E5E3DC] cursor-not-allowed'
+                                : 'bg-white text-[#181A1B] border-[#D4D0C5] hover:border-[#1B5E3F]'
+                          }`}
+                        >
+                          {selected ? '★ ' : '+ '}
+                          {srv.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1609,6 +1686,21 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   setCropSession({ imageSrc: currentUrl, mode: 'work', photoId })
                 }
               />
+
+              <label className="mt-3 flex items-center gap-2.5 p-3 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] text-xs sm:text-sm text-[#181A1B] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.showRecentWorkInQuickView !== false}
+                  onChange={(e) =>
+                    setForm({ ...form, showRecentWorkInQuickView: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-[#1B5E3F]"
+                />
+                <span>
+                  Show up to 3 &ldquo;Recent work&rdquo; photos inside your Quick View popup
+                  (uncheck to keep work photos only on your full profile)
+                </span>
+              </label>
             </div>
           </div>
         )}
@@ -1760,11 +1852,14 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                       className="ml-6 space-y-3 pt-2 border-t border-[#C6DFCD]"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <div className="p-3 rounded-lg bg-[#FEF9EC] border border-[#F5E0A3] text-xs text-[#78350F]">
-                        <strong>Auto-Deduction Disclaimer:</strong> This is a recurring monthly
-                        subscription fee of <strong>R{monthlyPriceZar}/month</strong> that will{' '}
-                        <strong>automatically deduct</strong> on your chosen day each month until
-                        cancelled.
+                      <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] flex items-start gap-2">
+                        <AlertTriangle size={15} className="text-[#DC2626] shrink-0 mt-0.5" />
+                        <p>
+                          <strong>Auto-Deduction Disclaimer:</strong> This is a recurring monthly
+                          subscription fee of <strong>R{monthlyPriceZar}/month</strong> that will{' '}
+                          <strong>automatically deduct</strong> on your chosen day each month until
+                          cancelled.
+                        </p>
                       </div>
 
                       <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">

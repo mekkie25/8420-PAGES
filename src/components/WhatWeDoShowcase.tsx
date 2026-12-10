@@ -12,6 +12,7 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  X,
 } from 'lucide-react';
 import { AttachmentDoc, ProviderProfile, ServiceItem } from '../types';
 import {
@@ -174,6 +175,22 @@ export const WhatWeDoShowcase: React.FC<WhatWeDoShowcaseProps> = ({
   const resetQuote = () => {
     setUnitQuantities({});
     setSelectedFixedIds({});
+  };
+
+  const removeQuoteLine = (line: QuoteLineItem) => {
+    if (line.mode === 'per_unit') {
+      setUnitQuantities((prev) => {
+        const copy = { ...prev };
+        delete copy[line.service.id];
+        return copy;
+      });
+    } else {
+      setSelectedFixedIds((prev) => {
+        const copy = { ...prev };
+        delete copy[line.service.id];
+        return copy;
+      });
+    }
   };
 
   return (
@@ -596,20 +613,31 @@ export const WhatWeDoShowcase: React.FC<WhatWeDoShowcaseProps> = ({
             {quoteLines.map((line) => (
               <div
                 key={line.service.id}
-                className="flex items-center justify-between gap-3 py-1"
+                className="flex items-center justify-between gap-3 py-1.5 border-b border-[#F6F5F0] last:border-b-0"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <span className="font-medium text-[#181A1B]">
                     {line.mode === 'per_unit' ? `${line.qty} × ` : ''}
                     {line.service.name}
                   </span>
                   <span className="text-xs text-[#5E6266] ml-2">({line.subCategory})</span>
                 </div>
-                <span className="font-semibold text-[#181A1B] tabular-nums shrink-0">
-                  {line.lineTotal !== null
-                    ? formatZarAmount(line.lineTotal)
-                    : formatServicePriceDisplay(line.service)}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-semibold text-[#181A1B] tabular-nums">
+                    {line.lineTotal !== null
+                      ? formatZarAmount(line.lineTotal)
+                      : formatServicePriceDisplay(line.service)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeQuoteLine(line)}
+                    aria-label={`Remove ${line.service.name} from estimate`}
+                    title={`Remove ${line.service.name}`}
+                    className="w-7 h-7 rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
               </div>
             ))}
           </div>

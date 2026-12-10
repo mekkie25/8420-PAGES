@@ -8,6 +8,7 @@ import {
   LISTINGS_PER_PAGE,
   PaginationBar,
 } from './PaginationControls';
+import { filterCategoriesSmart, getSmartProductScore } from '../utils/smartSearch';
 
 export type ProductSortOption =
   | 'newest'
@@ -19,12 +20,13 @@ export type ProductSortOption =
   | 'rating_desc'
   | 'rating_asc';
 
-const PRODUCT_CONDITION_FILTERS: Array<'All' | ProductCondition> = [
-  'All',
+const PRESET_PRODUCT_CONDITION_FILTERS: ProductCondition[] = [
   'New',
   'Like New',
   'Good Used',
   'Fair',
+  'Old / Worn',
+  'For Parts / Damaged',
 ];
 
 export function formatZarPrice(priceZar: number): string {
@@ -83,12 +85,6 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             </div>
           )}
 
-          {isSold && (
-            <div className="absolute top-2 left-2 md:top-3 md:left-3 px-1.5 py-0.5 md:px-2.5 md:py-1 rounded-md md:rounded-lg bg-[#181A1B]/90 text-white text-[10px] md:text-xs font-bold tracking-wide">
-              SOLD
-            </div>
-          )}
-
           {onToggleSave && (
             <button
               type="button"
@@ -96,7 +92,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 e.stopPropagation();
                 onToggleSave(product);
               }}
-              className={`absolute top-2 right-2 min-h-[36px] min-w-[36px] rounded-xl border flex items-center justify-center cursor-pointer shadow-xs ${
+              className={`absolute top-2 left-2 md:top-3 md:left-3 min-h-[36px] min-w-[36px] rounded-xl border flex items-center justify-center cursor-pointer shadow-xs ${
                 isSaved
                   ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
                   : 'bg-white/95 border-white/80 text-[#181A1B] hover:bg-[#EEF5F0]'
@@ -105,6 +101,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             >
               <Bookmark size={14} className={isSaved ? 'fill-white' : ''} />
             </button>
+          )}
+
+          {isSold && (
+            <div className="absolute top-2 right-2 md:top-3 md:right-3 px-2 py-0.5 md:px-2.5 md:py-1 rounded-md md:rounded-lg bg-[#DC2626] text-white text-[10px] md:text-xs font-extrabold tracking-wide shadow-xs">
+              SOLD
+            </div>
           )}
 
           {product.photos.length > 1 && (
@@ -116,15 +118,36 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
         <div className="p-2.5 md:p-4 flex-1 flex flex-col justify-between gap-1.5 md:gap-2">
           <div>
-            <div className="flex items-baseline justify-between gap-1.5">
-              <span
-                className={`font-display text-sm sm:text-lg md:text-xl font-bold tabular-nums ${
-                  product.priceZar <= 0 ? 'text-[#1B5E3F]' : 'text-[#181A1B]'
-                }`}
-              >
-                {formatZarPrice(product.priceZar)}
-              </span>
-              <span className="text-[10px] md:text-xs text-[#5E6266] truncate">
+            <div className="flex items-start justify-between gap-1.5">
+              <div className="flex flex-col">
+                {!isSold &&
+                  product.previousPriceZar !== undefined &&
+                  product.previousPriceZar > 0 &&
+                  product.previousPriceZar !== product.priceZar && (
+                    <span className="text-[11px] md:text-xs text-[#6B7075] line-through tabular-nums leading-tight">
+                      {formatZarPrice(product.previousPriceZar)}
+                    </span>
+                  )}
+                <div className="flex flex-wrap items-baseline gap-1.5">
+                  <span
+                    className={`font-display text-sm sm:text-lg md:text-xl font-bold tabular-nums ${
+                      isSold
+                        ? 'line-through text-[#6B7075]'
+                        : product.priceZar <= 0
+                        ? 'text-[#1B5E3F]'
+                        : 'text-[#181A1B]'
+                    }`}
+                  >
+                    {formatZarPrice(product.priceZar)}
+                  </span>
+                  {isSold && (
+                    <span className="text-[11px] sm:text-xs md:text-sm font-extrabold text-[#DC2626] tracking-wide">
+                      SOLD!
+                    </span>
+                  )}
+                </div>
+              </div>
+              <span className="text-[10px] md:text-xs text-[#5E6266] truncate pt-0.5">
                 {product.category}
               </span>
             </div>
@@ -182,9 +205,10 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
   const [searchText, setSearchText] = useState('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [catMenuOpen, setCatMenuOpen] = useState(false);
+  const [catSearchText, setCatSearchText] = useState('');
   const [selectedCondition, setSelectedCondition] = useState<'All' | ProductCondition>('All');
   const [sortBy, setSortBy] = useState<ProductSortOption>('newest');
-  const [showSold, setShowSold] = useState(true);
+  const [showSold, setShowSold] = useState(false);
   const [browseMode, setBrowseMode] = useState<BrowseMode>(() => {
     try {
       return localStorage.getItem('8420_products_browse_mode') === 'continuous'
@@ -209,18 +233,41 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [catMenuOpen]);
 
-  const myListingsCount = currentUserUid
-    ? products.filter((p) => p.sellerUid === currentUserUid).length
-    : 0;
-
-  const allProductCategories = useMemo(
-    () => mergeCategoryLists(PRODUCT_CATEGORIES, products.map((p) => p.category)),
+  const publicProducts = useMemo(
+    () => products.filter((p) => !p.hiddenFromPublic),
     [products]
   );
 
+  const conditionFilterOptions = useMemo(() => {
+    const extra = Array.from(
+      new Set(
+        publicProducts
+          .map((p) => p.condition)
+          .filter((c) => c && !PRESET_PRODUCT_CONDITION_FILTERS.includes(c))
+      )
+    );
+    return ['All', ...PRESET_PRODUCT_CONDITION_FILTERS, ...extra] as Array<
+      'All' | ProductCondition
+    >;
+  }, [publicProducts]);
+
+  const myListingsCount = currentUserUid
+    ? publicProducts.filter((p) => p.sellerUid === currentUserUid).length
+    : 0;
+
+  const allProductCategories = useMemo(
+    () => mergeCategoryLists(PRODUCT_CATEGORIES, publicProducts.map((p) => p.category)),
+    [publicProducts]
+  );
+
+  const visibleProductCategories = useMemo(
+    () => filterCategoriesSmart(allProductCategories, catSearchText, 'product'),
+    [allProductCategories, catSearchText]
+  );
+
   const filteredProducts = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    const list = products.filter((p) => {
+    const q = searchText.trim();
+    const list = publicProducts.filter((p) => {
       if (!showSold && p.status === 'sold') return false;
       if (selectedCategories.length > 0) {
         const matchesMyListings =
@@ -234,9 +281,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
         return false;
       }
       if (q) {
-        const hay =
-          `${p.title} ${p.description} ${p.area} ${p.category} ${p.sellerName} ${p.condition}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (getSmartProductScore(p, q) <= 0) return false;
       }
       return true;
     });
@@ -275,7 +320,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
       }
     });
   }, [
-    products,
+    publicProducts,
     searchText,
     selectedCategories,
     selectedCondition,
@@ -328,7 +373,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
     selectedCategories.length > 0 ||
     selectedCondition !== 'All' ||
     sortBy !== 'newest' ||
-    !showSold;
+    showSold;
 
   const activeSwipeScope =
     selectedCategories.length === 1 && selectedCategories[0] !== 'My Listings'
@@ -416,7 +461,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               >
                 <span className="truncate">
                   {selectedCategories.length === 0
-                    ? `All categories (${products.length})`
+                    ? `All categories (${publicProducts.length})`
                     : selectedCategories.length === 1
                     ? selectedCategories[0]
                     : `${selectedCategories.length} categories`}
@@ -425,39 +470,66 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               </button>
 
               {catMenuOpen && (
-                <div className="absolute left-0 right-0 sm:right-auto sm:w-80 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-2 space-y-1 max-h-72 overflow-y-auto">
-                  <div className="flex items-center justify-between px-2 py-1 border-b border-[#F0EEE8] text-[11px]">
-                    <span className="font-semibold text-[#5E6266]">
-                      All categories ({allProductCategories.length})
-                    </span>
-                    {selectedCategories.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedCategories([])}
-                        className="font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
-                      >
-                        Clear all
-                      </button>
-                    )}
+                <div className="absolute left-0 right-0 sm:right-auto sm:w-80 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-2 space-y-1.5 max-h-80 overflow-y-auto">
+                  <div className="sticky top-0 bg-white pt-0.5 pb-1.5 space-y-1.5 border-b border-[#F0EEE8] z-10">
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#D4D0C5] focus-within:border-[#1B5E3F] bg-[#FAF9F6]">
+                      <Search size={13} className="text-[#5E6266] shrink-0" />
+                      <input
+                        type="text"
+                        value={catSearchText}
+                        onChange={(e) => setCatSearchText(e.target.value)}
+                        placeholder="Smart search categories (e.g. car, solar)..."
+                        aria-label="Search product categories"
+                        className="w-full text-xs text-[#181A1B] placeholder:text-[#7A7E82] bg-transparent focus:outline-none"
+                      />
+                      {catSearchText && (
+                        <button
+                          type="button"
+                          onClick={() => setCatSearchText('')}
+                          className="text-[#5E6266] hover:text-[#181A1B] cursor-pointer"
+                          aria-label="Clear category search"
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between px-1 text-[11px]">
+                      <span className="font-semibold text-[#5E6266]">
+                        {catSearchText.trim()
+                          ? `${visibleProductCategories.length} matching categories`
+                          : `All categories (${allProductCategories.length})`}
+                      </span>
+                      {selectedCategories.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCategories([])}
+                          className="font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+                        >
+                          Clear all
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategories([]);
-                      setCatMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
-                      selectedCategories.length === 0
-                        ? 'bg-[#EEF5F0] text-[#1B5E3F] font-semibold'
-                        : 'hover:bg-[#FAF9F6] text-[#181A1B]'
-                    }`}
-                  >
-                    <span>All categories</span>
-                    <span className="tabular-nums">{products.length}</span>
-                  </button>
+                  {!catSearchText.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategories([]);
+                        setCatMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
+                        selectedCategories.length === 0
+                          ? 'bg-[#EEF5F0] text-[#1B5E3F] font-semibold'
+                          : 'hover:bg-[#FAF9F6] text-[#181A1B]'
+                      }`}
+                    >
+                      <span>All categories</span>
+                      <span className="tabular-nums">{publicProducts.length}</span>
+                    </button>
+                  )}
 
-                  {currentUserUid && (
+                  {currentUserUid && !catSearchText.trim() && (
                     <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F6] text-xs cursor-pointer">
                       <span className="flex items-center gap-2 font-medium text-[#1B5E3F]">
                         <input
@@ -472,27 +544,33 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
                     </label>
                   )}
 
-                  {allProductCategories.map((cat) => {
-                    const count = products.filter((p) => p.category === cat).length;
-                    const checked = selectedCategories.includes(cat);
-                    return (
-                      <label
-                        key={cat}
-                        className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F6] text-xs cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2 text-[#181A1B] min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => handleToggleCategoryFromList(cat)}
-                            className="accent-[#1B5E3F] w-4 h-4 shrink-0"
-                          />
-                          <span className="truncate">{cat}</span>
-                        </span>
-                        <span className="text-[#5E6266] tabular-nums shrink-0">{count}</span>
-                      </label>
-                    );
-                  })}
+                  {visibleProductCategories.length === 0 ? (
+                    <p className="px-2 py-3 text-xs text-[#5E6266] text-center">
+                      No categories match &ldquo;{catSearchText}&rdquo;.
+                    </p>
+                  ) : (
+                    visibleProductCategories.map((cat) => {
+                      const count = publicProducts.filter((p) => p.category === cat).length;
+                      const checked = selectedCategories.includes(cat);
+                      return (
+                        <label
+                          key={cat}
+                          className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F6] text-xs cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 text-[#181A1B] min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleCategoryFromList(cat)}
+                              className="accent-[#1B5E3F] w-4 h-4 shrink-0"
+                            />
+                            <span className="truncate">{cat}</span>
+                          </span>
+                          <span className="text-[#5E6266] tabular-nums shrink-0">{count}</span>
+                        </label>
+                      );
+                    })
+                  )}
                 </div>
               )}
             </div>
@@ -510,7 +588,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
                 onChange={(e) => setSelectedCondition(e.target.value as 'All' | ProductCondition)}
                 className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
               >
-                {PRODUCT_CONDITION_FILTERS.map((cond) => (
+                {conditionFilterOptions.map((cond) => (
                   <option key={cond} value={cond}>
                     {cond === 'All' ? 'All conditions' : cond}
                   </option>
@@ -564,7 +642,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
                     setCatMenuOpen(false);
                     setSelectedCondition('All');
                     setSortBy('newest');
-                    setShowSold(true);
+                    setShowSold(false);
                   }}
                   className="w-full sm:w-auto min-h-[38px] md:min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
                 >
@@ -614,7 +692,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
                 setCatMenuOpen(false);
                 setSelectedCondition('All');
                 setSortBy('newest');
-                setShowSold(true);
+                setShowSold(false);
               }}
               className="min-h-[42px] px-5 py-2 rounded-xl bg-[#181A1B] text-white text-sm font-semibold cursor-pointer"
             >

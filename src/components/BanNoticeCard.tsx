@@ -89,8 +89,8 @@ export const BanNoticeCard: React.FC<BanNoticeCardProps> = ({
           <div className="space-y-1">
             <p className="font-semibold text-[#181A1B]">Appeal submitted for admin review</p>
             <p className="text-xs text-[#42464A]">
-              Your appeal has been logged for mypostcodepages@gmail.com. If reinstated, your ability
-              to sign up or manage listings will be restored automatically.
+              Your appeal has been logged for review by the Website Owner. If reinstated, your
+              ability to sign up or manage listings will be restored automatically.
             </p>
           </div>
         </div>

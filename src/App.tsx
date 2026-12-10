@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  AlertTriangle,
   ArrowLeft,
+  Bell,
   Bookmark,
   ChevronDown,
   ClipboardList,
@@ -16,7 +18,7 @@ import {
   Send,
   Shield,
   ShoppingBag,
-  Sparkles,
+  Siren,
   Store,
   User as UserIcon,
   X,
@@ -34,7 +36,8 @@ import {
   ListingFlagTargetType,
   MarketplaceProduct,
   MarketplaceState,
-  ProductCondition,
+  ProductWatchAlert,
+  ProfileSectionKind,
   ProviderProfile,
   SavedNumberEntry,
   SavedProfileEntry,
@@ -42,6 +45,7 @@ import {
   SearchResponse,
   SubscriptionBillingPlan,
   TermsConsentRecord,
+  UserNotificationItem,
   UserSavedLibrary,
 } from './types';
 import { INITIAL_CATEGORIES, INITIAL_MARKETPLACE_STATE, mergeCategoryLists } from './data/seedData';
@@ -87,6 +91,7 @@ import {
   subscribeToUserConversations,
   updateProductInCloud,
   updateProductStatusInCloud,
+  updateProductVisibilityInCloud,
   updateProviderInCloud,
   updateRequestStatusInCloud,
   writeLocalSavedLibrary,
@@ -116,7 +121,14 @@ import { ShareAppModal } from './components/ShareAppModal';
 import { WaveLoader } from './components/WaveLoader';
 import { SitePopupAdModal } from './components/SitePopupAdModal';
 import { SavedSection } from './components/SavedSection';
-import { runSmartLocalSearch } from './utils/smartSearch';
+import { EmergencyTab } from './components/EmergencyTab';
+import { NotificationsSection } from './components/NotificationsSection';
+import { GuideChatbotWidget } from './components/GuideChatbotWidget';
+import {
+  filterCategoriesSmart,
+  matchAlertToProduct,
+  runSmartLocalSearch,
+} from './utils/smartSearch';
 import { checkProhibitedContent } from './utils/contentModeration';
 import {
   BrowseMode,
@@ -129,7 +141,9 @@ type AppView =
   | 'home'
   | 'products'
   | 'product_profile'
+  | 'emergency'
   | 'saved'
+  | 'notifications'
   | 'messages'
   | 'profile'
   | 'customer'
@@ -173,6 +187,25 @@ function normalizeSavedPhone(phone: string): string {
     return `0${digits.slice(2)}`;
   }
   return digits;
+}
+
+function readLocalSearchHistory(uid: string): SearchHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(`8420_search_history_v1_${uid || 'guest'}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SearchHistoryEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalSearchHistory(uid: string, list: SearchHistoryEntry[]): void {
+  try {
+    localStorage.setItem(`8420_search_history_v1_${uid || 'guest'}`, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 const DEFAULT_INTEGRATION_STATUS: IntegrationStatus = {
@@ -239,6 +272,10 @@ export default function App() {
     matchReason?: string;
   } | null>(null);
   const [activeProfileProviderId, setActiveProfileProviderId] = useState<string | null>(null);
+  const [profileInitialSectionKind, setProfileInitialSectionKind] = useState<
+    ProfileSectionKind | undefined
+  >(undefined);
+  const heroSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [showSellModal, setShowSellModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState<MarketplaceProduct | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<MarketplaceProduct | null>(null);
@@ -275,10 +312,13 @@ export default function App() {
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [serviceCatMenuOpen, setServiceCatMenuOpen] = useState(false);
+  const [serviceCatSearch, setServiceCatSearch] = useState('');
   const serviceCatDropdownRef = useRef<HTMLDivElement | null>(null);
   const [ratingFilter, setRatingFilter] = useState<'all' | '4_plus' | 'weekends'>('all');
   const [serviceSort, setServiceSort] = useState<ServiceSortOption>('highest_rated');
-  const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([]);
+  const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>(() =>
+    readLocalSearchHistory('guest')
+  );
   const [servicesBrowseMode, setServicesBrowseMode] = useState<BrowseMode>(() => {
     try {
       return localStorage.getItem('8420_services_browse_mode') === 'continuous'
@@ -292,7 +332,10 @@ export default function App() {
   const servicesSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!serviceCatMenuOpen) return;
+    if (!serviceCatMenuOpen) {
+      setServiceCatSearch('');
+      return;
+    }
     const handleOutside = (ev: MouseEvent) => {
       if (
         serviceCatDropdownRef.current &&
@@ -505,7 +548,13 @@ export default function App() {
   );
 
   const handleSaveNumber = useCallback(
-    (payload: { label: string; phone: string; note?: string; providerId?: string }) => {
+    (payload: {
+      label: string;
+      phone: string;
+      category?: string;
+      note?: string;
+      providerId?: string;
+    }) => {
       const cleanPhone = payload.phone.trim();
       if (!cleanPhone) return;
       const norm = normalizeSavedPhone(cleanPhone);
@@ -518,6 +567,7 @@ export default function App() {
           next[existingIdx] = {
             ...next[existingIdx],
             label: payload.label.trim() || next[existingIdx].label,
+            category: payload.category?.trim() || next[existingIdx].category,
             note: payload.note || next[existingIdx].note,
             providerId: payload.providerId || next[existingIdx].providerId,
           };
@@ -527,6 +577,7 @@ export default function App() {
           id: `num-${Date.now()}`,
           label: payload.label.trim() || 'Local Contact',
           phone: cleanPhone,
+          ...(payload.category?.trim() ? { category: payload.category.trim() } : {}),
           note: payload.note,
           providerId: payload.providerId,
           savedAt: new Date().toISOString(),
@@ -548,12 +599,124 @@ export default function App() {
     [updateSavedLibrary]
   );
 
+  const handleBulkRemoveSavedProfiles = useCallback(
+    (items: Array<{ targetType: 'provider' | 'product'; targetId: string }>) => {
+      if (items.length === 0) return;
+      const keySet = new Set(items.map((item) => `${item.targetType}:${item.targetId}`));
+      updateSavedLibrary((prev) => ({
+        ...prev,
+        savedProfiles: prev.savedProfiles.filter(
+          (p) => !keySet.has(`${p.targetType}:${p.targetId}`)
+        ),
+      }));
+      setStatusBanner(`Removed ${items.length} saved item(s).`);
+    },
+    [updateSavedLibrary]
+  );
+
+  const handleBulkRemoveSavedNumbers = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      updateSavedLibrary((prev) => ({
+        ...prev,
+        savedNumbers: prev.savedNumbers.filter((n) => !idSet.has(n.id)),
+      }));
+      setStatusBanner(`Removed ${ids.length} saved contact number(s).`);
+    },
+    [updateSavedLibrary]
+  );
+
+  const handleBulkDeleteEngagements = useCallback(
+    (items: Array<{ kind: 'request' | 'conversation' | 'review' | 'search'; id: string }>) => {
+      if (items.length === 0) return;
+      const searchIdsToRemove = new Set(
+        items.filter((i) => i.kind === 'search').map((i) => i.id)
+      );
+      if (searchIdsToRemove.size > 0) {
+        const uid = firebaseUser?.uid || 'guest';
+        setSearchHistory((prev) => {
+          const next = prev.filter((h) => !searchIdsToRemove.has(h.id));
+          writeLocalSearchHistory(uid, next);
+          return next;
+        });
+      }
+      const dismissKeys = items
+        .filter((i) => i.kind !== 'search')
+        .map((i) => `eng:${i.kind}:${i.id}`);
+      if (dismissKeys.length > 0) {
+        updateSavedLibrary((prev) => {
+          const merged = new Set([...(prev.dismissedNotificationKeys || []), ...dismissKeys]);
+          return {
+            ...prev,
+            dismissedNotificationKeys: Array.from(merged),
+          };
+        });
+      }
+      setStatusBanner(`Removed ${items.length} engagement history item(s).`);
+    },
+    [firebaseUser, updateSavedLibrary]
+  );
+
+  const hasSimilarProductAlert = useCallback(
+    (product: MarketplaceProduct) =>
+      (savedLibrary.productAlerts || []).some((a) => a.sourceProductId === product.id),
+    [savedLibrary.productAlerts]
+  );
+
+  const handleToggleSimilarProductAlert = useCallback(
+    (product: MarketplaceProduct) => {
+      const existing = (savedLibrary.productAlerts || []).find(
+        (a) => a.sourceProductId === product.id
+      );
+      if (existing) {
+        updateSavedLibrary((prev) => ({
+          ...prev,
+          productAlerts: (prev.productAlerts || []).filter((a) => a.id !== existing.id),
+        }));
+        setStatusBanner(`Stopped watching for items similar to "${product.title}".`);
+        return;
+      }
+      const nextAlert: ProductWatchAlert = {
+        id: `alert-${Date.now()}`,
+        sourceProductId: product.id,
+        sourceTitle: product.title,
+        category: product.category,
+        keywords: product.title,
+        createdAt: new Date().toISOString(),
+      };
+      updateSavedLibrary((prev) => ({
+        ...prev,
+        productAlerts: [
+          nextAlert,
+          ...(prev.productAlerts || []).filter((a) => a.sourceProductId !== product.id),
+        ],
+      }));
+      setStatusBanner(
+        `Watching for items similar to "${product.title}". Check Notifications when one is listed.`
+      );
+    },
+    [savedLibrary.productAlerts, updateSavedLibrary]
+  );
+
+  const handleRemoveProductAlert = useCallback(
+    (alertId: string) => {
+      updateSavedLibrary((prev) => ({
+        ...prev,
+        productAlerts: (prev.productAlerts || []).filter((a) => a.id !== alertId),
+      }));
+      setStatusBanner('Watch alert removed.');
+    },
+    [updateSavedLibrary]
+  );
+
   // Subscribe to Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       try {
         if (user) {
+          setSearchHistory(readLocalSearchHistory(user.uid));
           let syncedPhone = '';
           try {
             const account = await ensureUserDocs(
@@ -600,6 +763,7 @@ export default function App() {
             area: 'Postmasburg Town Centre',
           });
           setSavedLibrary(readLocalSavedLibrary('guest'));
+          setSearchHistory(readLocalSearchHistory('guest'));
           setActiveBan(null);
           await refreshCloud(undefined, false);
         }
@@ -649,6 +813,205 @@ export default function App() {
       return Boolean(c.lastSenderUid) && c.lastSenderUid !== uid && c.lastMessageAtMs > myLastRead;
     }).length;
   }, [conversations, firebaseUser]);
+
+  const notifications = useMemo<UserNotificationItem[]>(() => {
+    const readSet = new Set(savedLibrary.readNotificationKeys || []);
+    const dismissedSet = new Set(savedLibrary.dismissedNotificationKeys || []);
+    const items: UserNotificationItem[] = [];
+    const uid = firebaseUser?.uid || null;
+
+    if (uid) {
+      // 1. Incoming chat messages
+      for (const conv of conversations) {
+        if (!conv.lastSenderUid || conv.lastSenderUid === uid || !conv.lastMessageText) {
+          continue;
+        }
+        const isBuyer = conv.buyerUid === uid;
+        const myLastRead = isBuyer ? conv.buyerLastReadAtMs : conv.sellerLastReadAtMs;
+        const id = `notif:msg:${conv.id}:${conv.lastMessageAtMs}`;
+        if (dismissedSet.has(id)) continue;
+        const otherName = isBuyer ? conv.sellerName : conv.buyerName;
+        const tsMs = conv.lastMessageAtMs || Date.now();
+        items.push({
+          id,
+          kind: 'message',
+          title: `Message from ${otherName}`,
+          body: `${conv.contextTitle}: "${conv.lastMessageText.slice(0, 120)}"`,
+          createdAt: new Date(tsMs).toISOString(),
+          read: tsMs <= myLastRead || readSet.has(id),
+          target: { kind: 'view', view: 'messages', conversationId: conv.id },
+        });
+      }
+
+      // 2. Customer booking & quote status updates
+      for (const req of state.requests) {
+        if (req.customerUid !== uid) continue;
+        if (req.status === 'pending') continue;
+        const id = `notif:req:${req.id}:${req.status}`;
+        if (dismissedSet.has(id)) continue;
+        const titleMap: Record<string, string> = {
+          accepted: `Booking approved by ${req.providerName}`,
+          completed: `${req.providerName} marked your job completed`,
+          customer_confirmed: `Job confirmed completed with ${req.providerName}`,
+          declined: `Booking update from ${req.providerName}`,
+        };
+        const createdMs = Date.parse(req.createdAt);
+        items.push({
+          id,
+          kind: req.status === 'accepted' ? 'booking_approved' : 'booking_update',
+          title: titleMap[req.status] || `Update from ${req.providerName}`,
+          body: `${req.serviceNeeded} · ${req.preferredTime}`,
+          createdAt: Number.isFinite(createdMs) ? req.createdAt : new Date().toISOString(),
+          read: readSet.has(id),
+          target: { kind: 'view', view: 'customer' },
+        });
+      }
+
+      // 3. Business owner status & incoming job requests
+      const myProviders = state.providers.filter((p) => p.ownerUid === uid);
+      const myProviderIds = new Set(myProviders.map((p) => p.id));
+      for (const prov of myProviders) {
+        if (prov.approvalStatus !== 'approved' && prov.approvalStatus !== 'rejected') continue;
+        const id = `notif:biz:${prov.id}:${prov.approvalStatus}`;
+        if (dismissedSet.has(id)) continue;
+        const createdMs = Date.parse(prov.createdAt || '');
+        items.push({
+          id,
+          kind: 'business_status',
+          title:
+            prov.approvalStatus === 'approved'
+              ? `${prov.businessName} approved`
+              : `${prov.businessName} needs attention`,
+          body:
+            prov.approvalStatus === 'approved'
+              ? 'Your business profile has been approved and is ready for local customers.'
+              : prov.rejectionReason ||
+                'Your listing needs updates before going live. Open Business Portal to check.',
+          createdAt: Number.isFinite(createdMs)
+            ? (prov.createdAt as string)
+            : new Date().toISOString(),
+          read: readSet.has(id),
+          target: { kind: 'view', view: 'provider', providerId: prov.id },
+        });
+      }
+
+      for (const req of state.requests) {
+        if (!myProviderIds.has(req.providerId)) continue;
+        if (req.status !== 'pending' && req.status !== 'customer_confirmed') continue;
+        const id = `notif:bizreq:${req.id}:${req.status}`;
+        if (dismissedSet.has(id)) continue;
+        const createdMs = Date.parse(req.createdAt);
+        items.push({
+          id,
+          kind: req.status === 'pending' ? 'new_request' : 'booking_update',
+          title:
+            req.status === 'pending'
+              ? `New booking request for ${req.providerName}`
+              : `${req.customerName} confirmed job completion`,
+          body: `${req.customerName} (${req.customerArea}) · ${req.serviceNeeded}`,
+          createdAt: Number.isFinite(createdMs) ? req.createdAt : new Date().toISOString(),
+          read: readSet.has(id),
+          target: { kind: 'view', view: 'provider', providerId: req.providerId },
+        });
+      }
+    }
+
+    // 4. Similar Buy & Sell Watch Alerts (available to signed-in & guest users)
+    for (const alert of savedLibrary.productAlerts || []) {
+      for (const prod of state.products) {
+        if (prod.status !== 'available' || prod.hiddenFromPublic) continue;
+        if (alert.sourceProductId && prod.id === alert.sourceProductId) continue;
+        if (!matchAlertToProduct(alert, prod)) continue;
+        const id = `notif:prod:${alert.id}:${prod.id}`;
+        if (dismissedSet.has(id)) continue;
+        const createdMs = Date.parse(prod.createdAt || '');
+        items.push({
+          id,
+          kind: 'product_alert',
+          title: `Similar item listed: ${prod.title}`,
+          body: `Matches your watch for "${alert.sourceTitle || alert.keywords}" · R${prod.priceZar} in ${prod.area}`,
+          createdAt: Number.isFinite(createdMs) ? prod.createdAt : new Date().toISOString(),
+          read: readSet.has(id),
+          target: { kind: 'product', productId: prod.id },
+        });
+      }
+    }
+
+    return items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }, [
+    conversations,
+    firebaseUser,
+    savedLibrary.dismissedNotificationKeys,
+    savedLibrary.productAlerts,
+    savedLibrary.readNotificationKeys,
+    state.products,
+    state.providers,
+    state.requests,
+  ]);
+
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const visibleEngagementRequests = useMemo(() => {
+    if (!firebaseUser?.uid) return [];
+    const dismissed = new Set(savedLibrary.dismissedNotificationKeys || []);
+    return state.requests.filter(
+      (r) => r.customerUid === firebaseUser.uid && !dismissed.has(`eng:request:${r.id}`)
+    );
+  }, [firebaseUser, savedLibrary.dismissedNotificationKeys, state.requests]);
+
+  const visibleEngagementReviews = useMemo(() => {
+    if (!firebaseUser?.uid) return [];
+    const dismissed = new Set(savedLibrary.dismissedNotificationKeys || []);
+    return state.reviews.filter(
+      (r) => r.customerUid === firebaseUser.uid && !dismissed.has(`eng:review:${r.id}`)
+    );
+  }, [firebaseUser, savedLibrary.dismissedNotificationKeys, state.reviews]);
+
+  const visibleEngagementConversations = useMemo(() => {
+    const dismissed = new Set(savedLibrary.dismissedNotificationKeys || []);
+    return conversations.filter((c) => !dismissed.has(`eng:conversation:${c.id}`));
+  }, [conversations, savedLibrary.dismissedNotificationKeys]);
+
+  const handleMarkNotificationRead = useCallback(
+    (notifId: string) => {
+      updateSavedLibrary((prev) => {
+        const merged = new Set([...(prev.readNotificationKeys || []), notifId]);
+        return { ...prev, readNotificationKeys: Array.from(merged) };
+      });
+    },
+    [updateSavedLibrary]
+  );
+
+  const handleMarkSelectedNotificationsRead = useCallback(
+    (notifIds: string[]) => {
+      if (notifIds.length === 0) return;
+      updateSavedLibrary((prev) => {
+        const merged = new Set([...(prev.readNotificationKeys || []), ...notifIds]);
+        return { ...prev, readNotificationKeys: Array.from(merged) };
+      });
+    },
+    [updateSavedLibrary]
+  );
+
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    const allIds = notifications.map((n) => n.id);
+    if (allIds.length === 0) return;
+    handleMarkSelectedNotificationsRead(allIds);
+  }, [handleMarkSelectedNotificationsRead, notifications]);
+
+  const handleDeleteNotifications = useCallback(
+    (notifIds: string[]) => {
+      if (notifIds.length === 0) return;
+      updateSavedLibrary((prev) => {
+        const merged = new Set([...(prev.dismissedNotificationKeys || []), ...notifIds]);
+        return { ...prev, dismissedNotificationKeys: Array.from(merged) };
+      });
+    },
+    [updateSavedLibrary]
+  );
 
   // Fetch payment & SMS gateway status
   useEffect(() => {
@@ -835,7 +1198,7 @@ export default function App() {
         typeof window !== 'undefined' && window.location?.hostname
           ? window.location.hostname
           : 'this app domain';
-      return `Google Sign-In is not authorized for "${currentHost}" yet. In Firebase Console (project ${FIREBASE_PROJECT_ID} → Authentication → Settings → Authorized domains), add "${currentHost}" and try again.`;
+      return `Google Sign-In is blocked because "${currentHost}" is not on the authorized domains allowlist for Firebase project ${FIREBASE_PROJECT_ID}. Add "${currentHost}" under Firebase Console → Authentication → Settings → Authorized domains (or approve the AI Studio Firebase setup prompt) and try again.`;
     }
     if (code === 'auth/popup-blocked') {
       return 'Google sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
@@ -1058,6 +1421,11 @@ export default function App() {
     [state.categories, liveProviders]
   );
 
+  const visibleServiceCategories = useMemo(
+    () => filterCategoriesSmart(allServiceCategories, serviceCatSearch, 'service'),
+    [allServiceCategories, serviceCatSearch]
+  );
+
   const browsableProviders = useMemo(() => {
     const filtered = liveProviders.filter((p) => {
       if (selectedCategories.length > 0 && !selectedCategories.includes(p.category)) return false;
@@ -1216,7 +1584,7 @@ export default function App() {
             query: trimmed,
             providers: state.providers,
             reviews: state.reviews,
-            categories: state.categories,
+            categories: allServiceCategories,
           }),
         });
         const data = await res.json();
@@ -1229,7 +1597,7 @@ export default function App() {
           query: trimmed,
           providers: state.providers,
           reviews: state.reviews,
-          categories: state.categories,
+          categories: allServiceCategories,
         });
       }
 
@@ -1237,15 +1605,19 @@ export default function App() {
       setSearchResult(typed);
       setTownRequestCategory(typed.suggestedCategory || state.categories[0] || 'Plumbing');
       setTownRequestDetails(trimmed);
-      setSearchHistory((prev) => [
-        {
-          id: `hist-${Date.now()}`,
-          query: trimmed,
-          matchCount: typed.matches.length,
-          timestamp: 'Just now',
-        },
-        ...prev.filter((h) => h.query.toLowerCase() !== trimmed.toLowerCase()).slice(0, 9),
-      ]);
+      setSearchHistory((prev) => {
+        const next = [
+          {
+            id: `hist-${Date.now()}`,
+            query: trimmed,
+            matchCount: typed.matches.length,
+            timestamp: 'Just now',
+          },
+          ...prev.filter((h) => h.query.toLowerCase() !== trimmed.toLowerCase()).slice(0, 9),
+        ];
+        writeLocalSearchHistory(firebaseUser?.uid || 'guest', next);
+        return next;
+      });
     } catch (err) {
       setSearchError(err instanceof Error ? err.message : 'Smart search failed.');
     } finally {
@@ -1258,13 +1630,17 @@ export default function App() {
     setQuickViewItem({ providerId, matchReason });
   };
 
-  const handleOpenFullProfile = async (providerId: string) => {
+  const handleOpenFullProfile = async (
+    providerId: string,
+    initialSection?: ProfileSectionKind
+  ) => {
     const prov = state.providers.find((p) => p.id === providerId);
     navigateWithLoader(
       'profile',
       `Opening ${prov?.businessName || 'business profile'}...`,
       () => {
         setQuickViewItem(null);
+        setProfileInitialSectionKind(initialSection);
         setActiveProfileProviderId(providerId);
       }
     );
@@ -1277,6 +1653,30 @@ export default function App() {
         ),
       }));
     }
+  };
+
+  const handleOpenNotification = (notif: UserNotificationItem) => {
+    handleMarkNotificationRead(notif.id);
+    if (notif.target.kind === 'product') {
+      const prod = state.products.find((p) => p.id === notif.target.productId);
+      if (prod) {
+        handleOpenProductProfile(prod);
+      } else {
+        navigateWithLoader('products', 'Opening Buy & Sell...');
+      }
+      return;
+    }
+    if (notif.target.kind === 'provider') {
+      void handleOpenFullProfile(notif.target.providerId);
+      return;
+    }
+    if (notif.target.conversationId) {
+      setActiveConversationId(notif.target.conversationId);
+    }
+    if (notif.target.providerId) {
+      setSelectedProviderId(notif.target.providerId);
+    }
+    navigateWithLoader(notif.target.view, 'Opening notification...');
   };
 
   const handleSendRequest = async (payload: {
@@ -1483,25 +1883,7 @@ export default function App() {
     }
   };
 
-  const handleCreateProduct = async (payload: {
-    sellerName: string;
-    sellerPhone: string;
-    sellerEmail?: string;
-    title: string;
-    priceZar: number;
-    category: string;
-    condition: ProductCondition;
-    area: string;
-    description: string;
-    photos: string[];
-    contactStartTime?: string;
-    contactEndTime?: string;
-    allowInAppChat?: boolean;
-    allowCall?: boolean;
-    allowWhatsApp?: boolean;
-    allowEmail?: boolean;
-    contactInstructions?: string;
-  }) => {
+  const handleCreateProduct = async (payload: SellProductPayload) => {
     let activeUser = firebaseUser;
     if (!activeUser) {
       const cred = await signInWithGooglePopup();
@@ -1552,11 +1934,37 @@ export default function App() {
   const handleToggleProductSold = async (product: MarketplaceProduct) => {
     const nextStatus: 'available' | 'sold' = product.status === 'sold' ? 'available' : 'sold';
     await updateProductStatusInCloud(product.id, nextStatus);
+    const nextHidden = nextStatus === 'available' ? false : Boolean(product.hiddenFromPublic);
     setState((prev) => ({
       ...prev,
-      products: prev.products.map((p) => (p.id === product.id ? { ...p, status: nextStatus } : p)),
+      products: prev.products.map((p) =>
+        p.id === product.id ? { ...p, status: nextStatus, hiddenFromPublic: nextHidden } : p
+      ),
     }));
-    setSelectedProduct((prev) => (prev && prev.id === product.id ? { ...prev, status: nextStatus } : prev));
+    setSelectedProduct((prev) =>
+      prev && prev.id === product.id
+        ? { ...prev, status: nextStatus, hiddenFromPublic: nextHidden }
+        : prev
+    );
+  };
+
+  const handleToggleProductHiddenFromPublic = async (product: MarketplaceProduct) => {
+    const nextHidden = !product.hiddenFromPublic;
+    await updateProductVisibilityInCloud(product.id, nextHidden);
+    setState((prev) => ({
+      ...prev,
+      products: prev.products.map((p) =>
+        p.id === product.id ? { ...p, hiddenFromPublic: nextHidden } : p
+      ),
+    }));
+    setSelectedProduct((prev) =>
+      prev && prev.id === product.id ? { ...prev, hiddenFromPublic: nextHidden } : prev
+    );
+    setStatusBanner(
+      nextHidden
+        ? `"${product.title}" moved to your backend Sold History only (hidden from public Buy & Sell).`
+        : `"${product.title}" is visible in Buy & Sell again.`
+    );
   };
 
   const handleDeleteProduct = async (productId: string) => {
@@ -1829,8 +2237,9 @@ export default function App() {
         </header>
       ) : (
         <header className="bg-white border-b border-[#E5E3DC]">
-          <div className="w-full max-w-6xl mx-auto px-4 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-5">
-            <div className="flex items-center gap-2.5 min-w-0">
+          {/* Row 1: Brand + Right Action Controls (zero overlap with nav tabs) */}
+          <div className="w-full max-w-6xl mx-auto px-4 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-4">
+            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((prev) => !prev)}
@@ -1849,14 +2258,69 @@ export default function App() {
               </button>
             </div>
 
-            <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium text-[#5E6266]">
+            <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => setShowShareModal(true)}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-2.5 md:px-3 py-1.5 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Share link, download printable QR poster, or save to home screen"
+              >
+                <QrCode className="w-4 h-4 text-[#1B5E3F]" />
+                <span className="hidden sm:inline">Share / QR</span>
+              </button>
+              {firebaseUser ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleAddMyServicesClick}
+                    className="hidden sm:inline-flex items-center justify-center min-h-[42px] px-3.5 py-1.5 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    List Your Business
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginModal(true)}
+                    className="inline-flex items-center justify-center min-h-[42px] px-3 md:px-3.5 py-1.5 rounded-lg md:rounded-xl bg-[#181A1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {customer.name.split(' ')[0]} · Portals
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleAddMyServicesClick}
+                    className="hidden sm:inline-flex items-center justify-center min-h-[42px] px-3.5 py-1.5 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    List Your Business
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginModal(true)}
+                    className="min-h-[42px] px-3 md:px-4 py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>Sign In</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Row 2: Dedicated Desktop Navigation Strip (prevents logo/nav overlap at every viewport width) */}
+          <div className="hidden md:block border-t border-[#F0EEE8] bg-[#FAF9F6]/70">
+            <nav
+              aria-label="Primary navigation"
+              className="w-full max-w-6xl mx-auto px-4 flex items-center gap-3 lg:gap-5 text-[13px] font-medium text-[#5E6266] overflow-x-auto"
+            >
               <button
                 type="button"
                 onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
-                className={`min-h-[44px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[42px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
                   view === 'home' || view === 'profile'
-                    ? 'text-[#1B5E3F] underline underline-offset-8'
-                    : ''
+                    ? 'text-[#1B5E3F] font-semibold border-[#1B5E3F]'
+                    : 'border-transparent'
                 }`}
               >
                 Services
@@ -1864,19 +2328,33 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigateWithLoader('products', 'Opening Buy & Sell...')}
-                className={`min-h-[44px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[42px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
                   view === 'products' || view === 'product_profile'
-                    ? 'text-[#1B5E3F] underline underline-offset-8'
-                    : ''
+                    ? 'text-[#1B5E3F] font-semibold border-[#1B5E3F]'
+                    : 'border-transparent'
                 }`}
               >
                 Buy &amp; Sell
               </button>
               <button
                 type="button"
+                onClick={() => navigateWithLoader('emergency', 'Opening Emergency directory...')}
+                className={`min-h-[42px] inline-flex items-center gap-1.5 hover:text-[#B91C1C] transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                  view === 'emergency'
+                    ? 'text-[#DC2626] font-semibold border-[#DC2626]'
+                    : 'border-transparent'
+                }`}
+              >
+                <Siren size={14} className="text-[#DC2626]" />
+                <span>Emergency</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => navigateWithLoader('saved', 'Opening your Saved items...')}
-                className={`min-h-[44px] hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
-                  view === 'saved' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
+                className={`min-h-[42px] hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer border-b-2 ${
+                  view === 'saved'
+                    ? 'text-[#1B5E3F] font-semibold border-[#1B5E3F]'
+                    : 'border-transparent'
                 }`}
               >
                 <Bookmark size={14} />
@@ -1889,9 +2367,28 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => navigateWithLoader('notifications', 'Opening Notifications...')}
+                className={`min-h-[42px] hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer border-b-2 ${
+                  view === 'notifications'
+                    ? 'text-[#1B5E3F] font-semibold border-[#1B5E3F]'
+                    : 'border-transparent'
+                }`}
+              >
+                <Bell size={14} />
+                <span>Notifications</span>
+                {unreadNotificationsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#DC2626] text-white text-[10px] font-bold leading-none tabular-nums">
+                    {unreadNotificationsCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={() => navigateWithLoader('messages', 'Opening Messages...')}
-                className={`min-h-[44px] hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
-                  view === 'messages' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
+                className={`min-h-[42px] hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer border-b-2 ${
+                  view === 'messages'
+                    ? 'text-[#1B5E3F] font-semibold border-[#1B5E3F]'
+                    : 'border-transparent'
                 }`}
               >
                 <span>Messages</span>
@@ -1904,8 +2401,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigateWithLoader('customer', 'Opening My Bookings...')}
-                className={`min-h-[44px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  view === 'customer' ? 'text-[#1B5E3F] underline underline-offset-8' : ''
+                className={`min-h-[42px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                  view === 'customer'
+                    ? 'text-[#1B5E3F] font-semibold border-[#1B5E3F]'
+                    : 'border-transparent'
                 }`}
               >
                 My Bookings
@@ -1913,7 +2412,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigateWithLoader('provider', 'Opening Business Portal...')}
-                className="min-h-[44px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[42px] inline-flex items-center hover:text-[#181A1B] transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 border-transparent"
               >
                 Business Portal
               </button>
@@ -1921,61 +2420,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateWithLoader('admin', 'Opening Owner Admin...')}
-                  className="min-h-[44px] inline-flex items-center text-[#1B5E3F] font-semibold hover:text-[#154A31] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[42px] inline-flex items-center text-[#1B5E3F] font-semibold hover:text-[#154A31] transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 border-transparent"
                 >
                   Owner Admin
                 </button>
               )}
             </nav>
-
-            <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
-              <PWAInstallButton />
-              <button
-                type="button"
-                onClick={() => setShowShareModal(true)}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2.5 md:px-3 py-1.5 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                title="Share link, download printable QR poster, or save to home screen"
-              >
-                <QrCode className="w-4 h-4 text-[#1B5E3F]" />
-                <span className="hidden sm:inline">Share / QR</span>
-              </button>
-              {firebaseUser ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleAddMyServicesClick}
-                    className="hidden lg:inline-flex items-center justify-center min-h-[44px] px-3.5 py-1.5 rounded-xl border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    List Your Business
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowLoginModal(true)}
-                    className="inline-flex items-center justify-center min-h-[44px] px-3 md:px-3.5 py-1.5 rounded-lg md:rounded-xl bg-[#181A1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {customer.name.split(' ')[0]} · Portals
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleAddMyServicesClick}
-                    className="hidden lg:inline-flex items-center justify-center min-h-[44px] px-3.5 py-1.5 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    List Your Business
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowLoginModal(true)}
-                    className="min-h-[44px] px-3 md:px-4 py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <LogIn className="w-4 h-4" />
-                    <span>Sign In</span>
-                  </button>
-                </>
-              )}
-            </div>
           </div>
 
           {/* Clean Mobile Navigation Drawer */}
@@ -1997,6 +2447,25 @@ export default function App() {
                 >
                   <span>Buy &amp; Sell</span>
                   <ShoppingBag size={16} className="text-[#1B5E3F]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateWithLoader('emergency', 'Opening Emergency directory...')}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FEF2F2] border border-[#FECACA] text-[#7F1D1D] cursor-pointer"
+                >
+                  <span>Emergency (Plettenberg Bay &amp; SA)</span>
+                  <Siren size={16} className="text-[#DC2626]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateWithLoader('notifications', 'Opening Notifications...')}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                >
+                  <span>
+                    Notifications{' '}
+                    {unreadNotificationsCount > 0 ? `(${unreadNotificationsCount} new)` : ''}
+                  </span>
+                  <Bell size={16} className="text-[#0369A1]" />
                 </button>
                 <button
                   type="button"
@@ -2129,27 +2598,36 @@ export default function App() {
           </div>
         )}
 
-        {statusBanner && (
-          <div
-            className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 text-sm font-medium ${
-              statusBanner.includes('not authorized') ||
-              statusBanner.includes('blocked') ||
-              statusBanner.includes('could not') ||
-              statusBanner.includes('Blocked')
-                ? 'bg-[#FEF9EC] border-[#FDE68A] text-[#92400E]'
-                : 'bg-[#EEF5F0] border-[#C6DFCD] text-[#1B5E3F]'
-            }`}
-          >
-            <span>{statusBanner}</span>
-            <button
-              type="button"
-              onClick={() => setStatusBanner('')}
-              className="text-xs underline cursor-pointer shrink-0"
+        {statusBanner && (() => {
+          const isWarningBanner =
+            statusBanner.includes('not authorized') ||
+            statusBanner.includes('blocked') ||
+            statusBanner.includes('could not') ||
+            statusBanner.includes('Blocked');
+          return (
+            <div
+              className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 text-sm font-medium ${
+                isWarningBanner
+                  ? 'bg-[#FEF2F2] border-[#FECACA] text-[#7F1D1D]'
+                  : 'bg-[#EEF5F0] border-[#C6DFCD] text-[#1B5E3F]'
+              }`}
             >
-              Dismiss
-            </button>
-          </div>
-        )}
+              <div className="flex items-start gap-2 min-w-0">
+                {isWarningBanner && (
+                  <AlertTriangle size={17} className="text-[#DC2626] shrink-0 mt-0.5" />
+                )}
+                <span>{statusBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStatusBanner('')}
+                className="text-xs underline cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          );
+        })()}
 
         {/* HOME VIEW (SERVICES SECTION) */}
         {view === 'home' && (
@@ -2199,10 +2677,11 @@ export default function App() {
                     <div className="flex-1 flex items-center gap-2 px-3 rounded-xl bg-white border border-white/30 shadow-sm min-w-0">
                       <Search className="w-4 h-4 text-[#5E6266] shrink-0" />
                       <input
+                        ref={heroSearchInputRef}
                         type="text"
                         value={searchInput}
                         onChange={(e) => setSearchInput(e.target.value)}
-                        placeholder="e.g. my geyser is leaking, birthday cake, electrician..."
+                        placeholder="e.g. my geyser is leaking, electricity, motor..."
                         aria-label="Search local services"
                         className="w-full min-h-[44px] text-sm text-[#181A1B] placeholder:text-[#6E7378] focus:outline-none bg-transparent min-w-0"
                       />
@@ -2226,7 +2705,7 @@ export default function App() {
                       disabled={searching}
                       className="w-full sm:w-auto min-h-[44px] px-5 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
                     >
-                      <Sparkles className="w-4 h-4" />
+                      <Search className="w-4 h-4" />
                       <span>{searching ? `Searching (${searchProgress}%)...` : 'Find Help'}</span>
                     </button>
                   </form>
@@ -2256,8 +2735,9 @@ export default function App() {
             )}
 
             {searchError && (
-              <div className="p-4 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C]">
-                {searchError}
+              <div className="p-4 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C] flex items-start gap-2.5">
+                <AlertTriangle size={18} className="text-[#DC2626] shrink-0 mt-0.5" />
+                <span>{searchError}</span>
               </div>
             )}
 
@@ -2447,67 +2927,100 @@ export default function App() {
                     </button>
 
                     {serviceCatMenuOpen && (
-                      <div className="absolute left-0 right-0 sm:right-auto sm:w-80 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-2 space-y-1 max-h-72 overflow-y-auto">
-                        <div className="flex items-center justify-between px-2 py-1 border-b border-[#F0EEE8] text-[11px]">
-                          <span className="font-semibold text-[#5E6266]">
-                            All service categories ({allServiceCategories.length})
-                          </span>
-                          {selectedCategories.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedCategories([])}
-                              className="font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
-                            >
-                              Clear all
-                            </button>
-                          )}
+                      <div className="absolute left-0 right-0 sm:right-auto sm:w-80 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-2 space-y-1.5 max-h-80 overflow-y-auto">
+                        <div className="sticky top-0 bg-white pt-0.5 pb-1.5 space-y-1.5 border-b border-[#F0EEE8] z-10">
+                          <div className="flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg border border-[#D4D0C5] focus-within:border-[#1B5E3F] bg-[#FAF9F6]">
+                            <Search size={13} className="text-[#5E6266] shrink-0" />
+                            <input
+                              type="text"
+                              value={serviceCatSearch}
+                              onChange={(e) => setServiceCatSearch(e.target.value)}
+                              placeholder="Smart search categories (e.g. car, leak)..."
+                              aria-label="Search service categories"
+                              className="w-full bg-transparent text-xs text-[#181A1B] focus:outline-none py-1.5"
+                            />
+                            {serviceCatSearch && (
+                              <button
+                                type="button"
+                                onClick={() => setServiceCatSearch('')}
+                                aria-label="Clear category search"
+                                className="text-[#5E6266] hover:text-[#181A1B] cursor-pointer"
+                              >
+                                <X size={13} />
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between px-1 text-[11px]">
+                            <span className="font-semibold text-[#5E6266]">
+                              {serviceCatSearch.trim()
+                                ? `${visibleServiceCategories.length} matching categories`
+                                : `All service categories (${allServiceCategories.length})`}
+                            </span>
+                            {selectedCategories.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCategories([])}
+                                className="font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+                              >
+                                Clear all
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedCategories([]);
-                            setServiceCatMenuOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
-                            selectedCategories.length === 0
-                              ? 'bg-[#EEF5F0] text-[#1B5E3F] font-semibold'
-                              : 'hover:bg-[#FAF9F6] text-[#181A1B]'
-                          }`}
-                        >
-                          <span>All categories</span>
-                          <span className="tabular-nums">{liveProviders.length}</span>
-                        </button>
-                        {allServiceCategories.map((cat) => {
-                          const count = liveProviders.filter((p) => p.category === cat).length;
-                          const checked = selectedCategories.includes(cat);
-                          const CatIcon = getCategoryIcon(cat);
-                          return (
-                            <label
-                              key={cat}
-                              className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F6] text-xs cursor-pointer"
-                            >
-                              <span className="flex items-center gap-2 text-[#181A1B] min-w-0">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() =>
-                                    setSelectedCategories((prev) =>
-                                      prev.includes(cat)
-                                        ? prev.filter((c) => c !== cat)
-                                        : [...prev, cat]
-                                    )
-                                  }
-                                  className="accent-[#1B5E3F] w-4 h-4 shrink-0"
-                                />
-                                <CatIcon className="w-3.5 h-3.5 text-[#1B5E3F] shrink-0" />
-                                <span className="truncate">{cat}</span>
-                              </span>
-                              <span className="text-[#5E6266] tabular-nums shrink-0">
-                                {count}
-                              </span>
-                            </label>
-                          );
-                        })}
+                        {!serviceCatSearch.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCategories([]);
+                              setServiceCatMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
+                              selectedCategories.length === 0
+                                ? 'bg-[#EEF5F0] text-[#1B5E3F] font-semibold'
+                                : 'hover:bg-[#FAF9F6] text-[#181A1B]'
+                            }`}
+                          >
+                            <span>All categories</span>
+                            <span className="tabular-nums">{liveProviders.length}</span>
+                          </button>
+                        )}
+                        {visibleServiceCategories.length === 0 ? (
+                          <p className="px-2 py-3 text-xs text-[#5E6266] text-center">
+                            No categories match &ldquo;{serviceCatSearch}&rdquo;.
+                          </p>
+                        ) : (
+                          visibleServiceCategories.map((cat) => {
+                            const count = liveProviders.filter((p) => p.category === cat).length;
+                            const checked = selectedCategories.includes(cat);
+                            const CatIcon = getCategoryIcon(cat);
+                            return (
+                              <label
+                                key={cat}
+                                className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F6] text-xs cursor-pointer"
+                              >
+                                <span className="flex items-center gap-2 text-[#181A1B] min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      setSelectedCategories((prev) =>
+                                        prev.includes(cat)
+                                          ? prev.filter((c) => c !== cat)
+                                          : [...prev, cat]
+                                      )
+                                    }
+                                    className="accent-[#1B5E3F] w-4 h-4 shrink-0"
+                                  />
+                                  <CatIcon className="w-3.5 h-3.5 text-[#1B5E3F] shrink-0" />
+                                  <span className="truncate">{cat}</span>
+                                </span>
+                                <span className="text-[#5E6266] tabular-nums shrink-0">
+                                  {count}
+                                </span>
+                              </label>
+                            );
+                          })
+                        )}
                       </div>
                     )}
                   </div>
@@ -2685,6 +3198,38 @@ export default function App() {
           />
         )}
 
+        {/* PLETTENBERG BAY & SOUTH AFRICA EMERGENCY SERVICES TAB */}
+        {view === 'emergency' && (
+          <EmergencyTab
+            savedNumbers={savedLibrary.savedNumbers}
+            onSaveNumber={(entry) =>
+              handleSaveNumber({
+                label: entry.label,
+                phone: entry.phone,
+                category: entry.category,
+                note: entry.notes,
+              })
+            }
+          />
+        )}
+
+        {/* NOTIFICATIONS & WATCH ALERTS TAB */}
+        {view === 'notifications' && (
+          <NotificationsSection
+            isSignedIn={Boolean(firebaseUser)}
+            onSignIn={handleSignIn}
+            notifications={notifications}
+            productAlerts={savedLibrary.productAlerts || []}
+            onOpenNotification={handleOpenNotification}
+            onMarkRead={handleMarkNotificationRead}
+            onMarkAllRead={handleMarkAllNotificationsRead}
+            onMarkSelectedRead={handleMarkSelectedNotificationsRead}
+            onDeleteNotifications={handleDeleteNotifications}
+            onRemoveProductAlert={handleRemoveProductAlert}
+            onBrowseBuySell={() => navigateWithLoader('products', 'Opening Buy & Sell...')}
+          />
+        )}
+
         {/* SAVED PROFILES, SAVED NUMBERS & PREVIOUS ENGAGEMENTS */}
         {view === 'saved' && (
           <SavedSection
@@ -2692,22 +3237,16 @@ export default function App() {
             savedNumbers={savedLibrary.savedNumbers}
             providers={state.providers}
             products={state.products}
-            requests={
-              firebaseUser?.uid
-                ? state.requests.filter((r) => r.customerUid === firebaseUser.uid)
-                : []
-            }
-            reviews={
-              firebaseUser?.uid
-                ? state.reviews.filter((r) => r.customerUid === firebaseUser.uid)
-                : []
-            }
-            conversations={conversations}
+            categories={allServiceCategories}
+            requests={visibleEngagementRequests}
+            reviews={visibleEngagementReviews}
+            conversations={visibleEngagementConversations}
             searchHistory={searchHistory}
             onBack={() => navigateWithLoader('home', 'Returning to directory...')}
             onOpenProvider={(prov) => handleOpenFullProfile(prov.id)}
             onOpenProduct={(prod) => handleOpenProductProfile(prod)}
             onOpenMessenger={() => navigateWithLoader('messages', 'Opening Messenger...')}
+            onContactInApp={(params) => handleStartConversation(params)}
             onRunSearchQuery={(query) => {
               navigateWithLoader('home', 'Running saved search...');
               void runSearch(query);
@@ -2720,10 +3259,13 @@ export default function App() {
                 ),
               }))
             }
-            onAddSavedNumber={(label, phone, note) =>
-              handleSaveNumber({ label, phone, note })
+            onBulkRemoveSavedProfiles={handleBulkRemoveSavedProfiles}
+            onAddSavedNumber={(label, phone, note, category) =>
+              handleSaveNumber({ label, phone, note, category })
             }
             onRemoveSavedNumber={handleRemoveSavedNumber}
+            onBulkRemoveSavedNumbers={handleBulkRemoveSavedNumbers}
+            onBulkDeleteEngagements={handleBulkDeleteEngagements}
             onNavigateTrades={() => navigateWithLoader('home', 'Opening Services directory...')}
           />
         )}
@@ -2749,6 +3291,8 @@ export default function App() {
                 phone: prod.sellerPhone,
               })
             }
+            hasSimilarAlert={hasSimilarProductAlert(activeProductProfile)}
+            onToggleSimilarAlert={handleToggleSimilarProductAlert}
             canManage={
               isAdmin ||
               (Boolean(firebaseUser?.uid) && activeProductProfile.sellerUid === firebaseUser?.uid)
@@ -2768,6 +3312,7 @@ export default function App() {
             }
             onEditProduct={handleOpenEditProduct}
             onToggleSold={handleToggleProductSold}
+            onToggleHiddenFromPublic={handleToggleProductHiddenFromPublic}
             onDelete={(prod) => handleDeleteProduct(prod.id)}
             onFlagProduct={(prod) =>
               setFlagTarget({
@@ -2824,6 +3369,7 @@ export default function App() {
             reviews={state.reviews}
             requests={state.requests}
             customer={customer}
+            initialSectionKind={profileInitialSectionKind}
             isSaved={isProfileSaved('provider', activeProfileProvider.id)}
             savedNumberAlready={isNumberSaved(activeProfileProvider.phone)}
             onToggleSave={(p) =>
@@ -2839,6 +3385,7 @@ export default function App() {
               handleSaveNumber({
                 label: p.businessName,
                 phone: p.phone,
+                category: p.category,
                 note: p.category,
                 providerId: p.id,
               })
@@ -2959,6 +3506,7 @@ export default function App() {
             onSelectProduct={(p) => setSelectedProduct(p)}
             onEditProduct={handleOpenEditProduct}
             onToggleProductSold={handleToggleProductSold}
+            onToggleProductHidden={handleToggleProductHiddenFromPublic}
             onDeleteProduct={handleDeleteProduct}
             onDeleteProvider={(providerId, reason) =>
               handleDeleteProvider(providerId, reason, 'owner')
@@ -3259,9 +3807,7 @@ export default function App() {
 
       <nav
         aria-label="Mobile navigation"
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DC] h-14 pb-safe grid ${
-          isAdmin ? 'grid-cols-6' : 'grid-cols-5'
-        }`}
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DC] h-14 pb-safe grid grid-cols-6"
       >
         <button
           type="button"
@@ -3270,7 +3816,7 @@ export default function App() {
             view === 'home' || view === 'profile' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
           }`}
         >
-          <Home size={17} />
+          <Home size={16} />
           <span className="text-[10px]">Services</span>
         </button>
         <button
@@ -3282,18 +3828,35 @@ export default function App() {
               : 'text-[#5E6266]'
           }`}
         >
-          <ShoppingBag size={17} />
+          <ShoppingBag size={16} />
           <span className="text-[10px]">Buy &amp; Sell</span>
         </button>
         <button
           type="button"
-          onClick={() => navigateWithLoader('saved', 'Opening Saved items...')}
-          className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            view === 'saved' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
+          onClick={() => navigateWithLoader('emergency', 'Opening Emergency directory...')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            view === 'emergency' ? 'text-[#DC2626] font-semibold' : 'text-[#5E6266]'
           }`}
         >
-          <Bookmark size={17} />
-          <span className="text-[10px]">Saved</span>
+          <Siren size={16} className={view === 'emergency' ? 'text-[#DC2626]' : ''} />
+          <span className="text-[10px]">Emergency</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigateWithLoader('notifications', 'Opening Notifications...')}
+          className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            view === 'notifications' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
+          }`}
+        >
+          <div className="relative">
+            <Bell size={16} />
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute -top-1 -right-2 px-1 rounded-full bg-[#DC2626] text-white text-[9px] font-bold leading-tight tabular-nums">
+                {unreadNotificationsCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[10px]">Alerts</span>
         </button>
         <button
           type="button"
@@ -3303,7 +3866,7 @@ export default function App() {
           }`}
         >
           <div className="relative">
-            <MessageSquare size={17} />
+            <MessageSquare size={16} />
             {unreadMessagesCount > 0 && (
               <span className="absolute -top-1 -right-2 px-1 rounded-full bg-[#1B5E3F] text-white text-[9px] font-bold leading-tight tabular-nums">
                 {unreadMessagesCount}
@@ -3314,28 +3877,14 @@ export default function App() {
         </button>
         <button
           type="button"
-          onClick={() => navigateWithLoader('provider', 'Opening Business Portal...')}
-          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            view === 'provider' || view === 'onboarding'
-              ? 'text-[#1B5E3F] font-semibold'
-              : 'text-[#5E6266]'
+          onClick={() => navigateWithLoader('saved', 'Opening Saved items...')}
+          className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            view === 'saved' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
           }`}
         >
-          <Store size={17} />
-          <span className="text-[10px]">Business</span>
+          <Bookmark size={16} />
+          <span className="text-[10px]">Saved</span>
         </button>
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={() => navigateWithLoader('admin', 'Opening Owner Admin...')}
-            className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-              view === 'admin' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
-            }`}
-          >
-            <Shield size={19} />
-            <span className="text-[11px]">Owner</span>
-          </button>
-        )}
       </nav>
 
       {/* 3-PORTAL LOGIN CHOOSER MODAL */}
@@ -3379,8 +3928,9 @@ export default function App() {
             </div>
 
             {loginModalError && (
-              <div className="p-3.5 rounded-xl bg-[#FEF9EC] border border-[#FDE68A] text-xs text-[#92400E] leading-relaxed">
-                {loginModalError}
+              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] leading-relaxed flex items-start gap-2">
+                <AlertTriangle size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
+                <span>{loginModalError}</span>
               </div>
             )}
 
@@ -3471,8 +4021,8 @@ export default function App() {
                   <h3 className="font-semibold text-sm text-[#181A1B]">Website Owner (Admin)</h3>
                 </div>
                 <p className="text-xs text-[#5E6266]">
-                  Private portal for mypostcodepages@gmail.com to approve new businesses, manage
-                  categories, and check site reports.
+                  Private portal for the authorized Website Owner account to approve new
+                  businesses, manage categories, and check site reports.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -3488,7 +4038,7 @@ export default function App() {
                       onClick={() => handlePortalSignIn('admin', true)}
                       className="min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] text-xs font-medium cursor-pointer"
                     >
-                      Switch to Owner Gmail
+                      Switch to Owner Account
                     </button>
                   )}
                 </div>
@@ -3501,6 +4051,7 @@ export default function App() {
       {quickViewProvider && (
         <ProviderQuickViewModal
           provider={quickViewProvider}
+          allProviders={browsableProviders.map((entry) => entry.provider)}
           reviews={state.reviews}
           matchReason={quickViewItem?.matchReason}
           isSaved={isProfileSaved('provider', quickViewProvider.id)}
@@ -3517,12 +4068,15 @@ export default function App() {
             handleSaveNumber({
               label: p.businessName,
               phone: p.phone,
+              category: p.category,
               note: p.category,
               providerId: p.id,
             })
           }
           onClose={() => setQuickViewItem(null)}
+          onNavigateProvider={(nextProv) => setQuickViewItem({ providerId: nextProv.id })}
           onOpenFullProfile={(p) => handleOpenFullProfile(p.id)}
+          onOpenProviderServices={(p) => handleOpenFullProfile(p.id, 'services')}
           onContactInApp={(p) =>
             handleStartConversation({
               sellerUid: p.ownerUid,
@@ -3564,6 +4118,18 @@ export default function App() {
           allProducts={orderedBrowseProducts}
           sellerReviews={state.sellerReviews}
           swipeCategory={productSwipeCategory}
+          isSaved={isProfileSaved('product', selectedProduct.id)}
+          onToggleSave={(prod) =>
+            handleToggleSaveProfile({
+              targetType: 'product',
+              targetId: prod.id,
+              title: prod.title,
+              subtitle: `Buy & Sell · ${prod.category} · R${prod.priceZar}`,
+              phone: prod.sellerPhone,
+            })
+          }
+          hasSimilarAlert={hasSimilarProductAlert(selectedProduct)}
+          onToggleSimilarAlert={handleToggleSimilarProductAlert}
           onChangeSwipeCategory={setProductSwipeCategory}
           onNavigateProduct={handleNavigateProduct}
           onOpenFullProfile={handleOpenProductProfile}
@@ -3665,6 +4231,25 @@ export default function App() {
             />
           </div>
         </div>
+      )}
+      {!isOwnerPortal && (
+        <GuideChatbotWidget
+          currentView={view}
+          onNavigate={(targetView) => {
+            if (targetView === 'onboarding') {
+              handleAddMyServicesClick();
+              return;
+            }
+            navigateWithLoader(targetView, 'Opening section...');
+          }}
+          onFocusSearch={() => {
+            setView('home');
+            setTimeout(() => {
+              heroSearchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              heroSearchInputRef.current?.focus();
+            }, 180);
+          }}
+        />
       )}
       <OfflineIndicator />
     </div>

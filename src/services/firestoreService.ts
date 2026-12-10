@@ -48,6 +48,7 @@ import type {
   OpenTownRequest,
   PaymentRecord,
   ProductCondition,
+  ProductWatchAlert,
   ProfileSectionConfig,
   ProviderProfile,
   PublicHolidayPolicy,
@@ -167,6 +168,8 @@ const STRUCTURED_V2_PROVIDER_KEYS = [
   'consentAcceptedAt',
   'publishedAt',
   'contactInstructions',
+  'popularServiceIds',
+  'showRecentWorkInQuickView',
 ] as const;
 
 interface MirroredProviderExtras {
@@ -201,6 +204,8 @@ interface MirroredProviderExtras {
   tradeCertified?: boolean;
   consentAcceptedAt?: string;
   publishedAt?: string;
+  popularServiceIds?: string[];
+  showRecentWorkInQuickView?: boolean;
 }
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
@@ -223,6 +228,17 @@ function stripUndefined<T>(val: T): T {
     return out as T;
   }
   return val;
+}
+
+function sanitizePopularServiceIds(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return Array.from(
+    new Set(
+      raw
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        .map((x) => x.trim().slice(0, 80))
+    )
+  ).slice(0, 4);
 }
 
 function sanitizeServicesList(raw?: ProviderProfile['services']): ServiceItem[] {
@@ -849,6 +865,14 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     typeof raw.consentAcceptedAt === 'string' && raw.consentAcceptedAt.length > 0
       ? raw.consentAcceptedAt
       : extras.consentAcceptedAt;
+  const popularServiceIds =
+    sanitizePopularServiceIds(raw.popularServiceIds) ?? sanitizePopularServiceIds(extras.popularServiceIds);
+  const showRecentWorkInQuickView =
+    raw.showRecentWorkInQuickView !== undefined
+      ? Boolean(raw.showRecentWorkInQuickView)
+      : extras.showRecentWorkInQuickView !== undefined
+      ? Boolean(extras.showRecentWorkInQuickView)
+      : true;
 
   return {
     id,
@@ -912,6 +936,8 @@ function mapProviderDoc(raw: Record<string, unknown>, id: string): ProviderProfi
     ...(cipcRegistered ? { cipcRegistered } : {}),
     ...(tradeCertified ? { tradeCertified } : {}),
     ...(consentAcceptedAt ? { consentAcceptedAt } : {}),
+    ...(popularServiceIds ? { popularServiceIds } : {}),
+    showRecentWorkInQuickView,
   };
 }
 
@@ -984,6 +1010,12 @@ function buildProviderSeedPayload(p: ProviderProfile): Record<string, unknown> {
     ...(p.cipcRegistered !== undefined ? { cipcRegistered: Boolean(p.cipcRegistered) } : {}),
     ...(p.tradeCertified !== undefined ? { tradeCertified: Boolean(p.tradeCertified) } : {}),
     ...(p.consentAcceptedAt ? { consentAcceptedAt: p.consentAcceptedAt.slice(0, 40) } : {}),
+    ...(sanitizePopularServiceIds(p.popularServiceIds)
+      ? { popularServiceIds: sanitizePopularServiceIds(p.popularServiceIds) }
+      : {}),
+    ...(p.showRecentWorkInQuickView !== undefined
+      ? { showRecentWorkInQuickView: Boolean(p.showRecentWorkInQuickView) }
+      : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -1116,26 +1148,34 @@ function mapOpenTownRequestDoc(raw: Record<string, unknown>, id: string): OpenTo
 }
 
 function mapProductDoc(raw: Record<string, unknown>, id: string): MarketplaceProduct {
-  const validConditions: ProductCondition[] = ['New', 'Like New', 'Good Used', 'Fair'];
-  const cond = validConditions.includes(raw.condition as ProductCondition)
-    ? (raw.condition as ProductCondition)
-    : 'Good Used';
+  const rawCond = typeof raw.condition === 'string' ? raw.condition.trim().slice(0, 40) : '';
+  const cond: ProductCondition = rawCond.length > 0 ? rawCond : 'Good Used';
+  const priceZar = Math.max(0, Math.round(Number(raw.priceZar) || 0));
+  const rawPrev =
+    typeof raw.previousPriceZar === 'number' && Number.isFinite(raw.previousPriceZar)
+      ? Math.max(0, Math.round(raw.previousPriceZar))
+      : 0;
   return {
     id,
     sellerUid: String(raw.sellerUid || ''),
     sellerName: String(raw.sellerName || 'Postmasburg Resident'),
     sellerPhone: String(raw.sellerPhone || ''),
+    ...(typeof raw.sellerWhatsApp === 'string' && raw.sellerWhatsApp.trim().length > 0
+      ? { sellerWhatsApp: raw.sellerWhatsApp.trim() }
+      : {}),
     ...(typeof raw.sellerEmail === 'string' && raw.sellerEmail.length > 0
       ? { sellerEmail: raw.sellerEmail }
       : {}),
     title: String(raw.title || ''),
-    priceZar: Math.max(0, Math.round(Number(raw.priceZar) || 0)),
+    priceZar,
+    ...(rawPrev > 0 && rawPrev !== priceZar ? { previousPriceZar: rawPrev } : {}),
     category: String(raw.category || 'Other'),
     condition: cond,
     area: String(raw.area || 'Postmasburg'),
     description: String(raw.description || ''),
     photos: Array.isArray(raw.photos) ? (raw.photos as string[]) : [],
     status: raw.status === 'sold' ? 'sold' : 'available',
+    ...(raw.hiddenFromPublic === true ? { hiddenFromPublic: true } : {}),
     createdAt: tsToDateStr(raw.createdAt),
     ...(typeof raw.contactStartTime === 'string' && raw.contactStartTime.length > 0
       ? { contactStartTime: raw.contactStartTime }
@@ -2140,22 +2180,30 @@ export async function createProviderInCloud(
     ? `idlock_i_${(await sha256Hex(`idhash:${cleanIdHash}`)).slice(0, 48)}`
     : null;
 
-  // Enforce duplicate prevention across phone and SHA-256 ID/CIPC hash
+  // Enforce duplicate prevention across phone and SHA-256 ID/CIPC hash for distinct accounts
+  let writePhoneLock = Boolean(phoneLockId);
+  let writeIdLock = Boolean(idLockId);
   try {
     if (phoneLockId) {
       const pLock = await getDoc(doc(db, 'identityLocks', phoneLockId));
       if (pLock.exists()) {
-        throw new Error(
-          'An account with this cellphone number is already registered on 8420 PAGES. Please sign in with that account or contact support@8420pages.co.za.'
-        );
+        if (String(pLock.data().ownerUid || '') !== ownerUid) {
+          throw new Error(
+            'An account with this cellphone number is already registered on 8420 PAGES. Please sign in with that account or contact support@8420pages.co.za.'
+          );
+        }
+        writePhoneLock = false;
       }
     }
     if (idLockId) {
       const iLock = await getDoc(doc(db, 'identityLocks', idLockId));
       if (iLock.exists()) {
-        throw new Error(
-          'A business listing with this South African ID or CIPC registration number already exists on 8420 PAGES. Duplicate accounts are blocked.'
-        );
+        if (String(iLock.data().ownerUid || '') !== ownerUid) {
+          throw new Error(
+            'A business listing with this South African ID or CIPC registration number already exists on another 8420 PAGES account. Duplicate accounts are blocked.'
+          );
+        }
+        writeIdLock = false;
       }
     }
   } catch (err) {
@@ -2240,6 +2288,10 @@ export async function createProviderInCloud(
     cipcRegistered,
     tradeCertified,
     ...(consentAcceptedAt ? { consentAcceptedAt } : {}),
+    ...(sanitizePopularServiceIds(data.popularServiceIds)
+      ? { popularServiceIds: sanitizePopularServiceIds(data.popularServiceIds) }
+      : {}),
+    showRecentWorkInQuickView: data.showRecentWorkInQuickView !== false,
   });
   docData.createdAt = serverTimestamp();
   docData.updatedAt = serverTimestamp();
@@ -2279,11 +2331,19 @@ export async function createProviderInCloud(
     tradeCertified,
     ...(consentAcceptedAt ? { consentAcceptedAt } : {}),
     ...(publishedAt ? { publishedAt } : {}),
+    ...(sanitizePopularServiceIds(data.popularServiceIds)
+      ? { popularServiceIds: sanitizePopularServiceIds(data.popularServiceIds) }
+      : {}),
+    showRecentWorkInQuickView: data.showRecentWorkInQuickView !== false,
   });
 
   try {
     await writeProviderDocWithFallback('set', doc(db, 'providers', id), docData);
-    for (const lid of [phoneLockId, idLockId].filter((x): x is string => Boolean(x))) {
+    const locksToCreate = [
+      writePhoneLock ? phoneLockId : null,
+      writeIdLock ? idLockId : null,
+    ].filter((x): x is string => Boolean(x));
+    for (const lid of locksToCreate) {
       await setDoc(doc(db, 'identityLocks', lid), {
         id: lid,
         providerId: id,
@@ -2436,6 +2496,12 @@ export async function updateProviderInCloud(
   if (updates.cipcRegistered !== undefined) rawClean.cipcRegistered = Boolean(updates.cipcRegistered);
   if (updates.tradeCertified !== undefined) rawClean.tradeCertified = Boolean(updates.tradeCertified);
   if (updates.consentAcceptedAt !== undefined) rawClean.consentAcceptedAt = updates.consentAcceptedAt.slice(0, 40);
+  if (updates.popularServiceIds !== undefined) {
+    rawClean.popularServiceIds = sanitizePopularServiceIds(updates.popularServiceIds) || [];
+  }
+  if (updates.showRecentWorkInQuickView !== undefined) {
+    rawClean.showRecentWorkInQuickView = Boolean(updates.showRecentWorkInQuickView);
+  }
   if (updates.subscriptionStatus === 'expired' && updates.listingTier === undefined) {
     rawClean.listingTier = 'basic';
   }
@@ -2479,6 +2545,12 @@ export async function updateProviderInCloud(
     ...(rawClean.cipcRegistered !== undefined ? { cipcRegistered: Boolean(rawClean.cipcRegistered) } : {}),
     ...(rawClean.tradeCertified !== undefined ? { tradeCertified: Boolean(rawClean.tradeCertified) } : {}),
     ...(rawClean.consentAcceptedAt !== undefined ? { consentAcceptedAt: String(rawClean.consentAcceptedAt) } : {}),
+    ...(rawClean.popularServiceIds !== undefined
+      ? { popularServiceIds: rawClean.popularServiceIds as string[] }
+      : {}),
+    ...(rawClean.showRecentWorkInQuickView !== undefined
+      ? { showRecentWorkInQuickView: Boolean(rawClean.showRecentWorkInQuickView) }
+      : {}),
   });
 
   const clean: Record<string, unknown> = stripUndefined(rawClean);
@@ -2886,9 +2958,11 @@ export async function createProductInCloud(
   data: {
     sellerName: string;
     sellerPhone: string;
+    sellerWhatsApp?: string;
     sellerEmail?: string;
     title: string;
     priceZar: number;
+    previousPriceZar?: number;
     category: string;
     condition: ProductCondition;
     area: string;
@@ -2903,9 +2977,12 @@ export async function createProductInCloud(
     contactInstructions?: string;
   }
 ): Promise<MarketplaceProduct> {
+  const cleanCondition = (String(data.condition || '').trim() || 'Good Used').slice(0, 40);
   const mod = checkProhibitedContent([
     { label: 'title', text: data.title },
     { label: 'category', text: data.category },
+    { label: 'condition', text: cleanCondition },
+    { label: 'area', text: data.area },
     { label: 'description', text: data.description },
     { label: 'sellerName', text: data.sellerName },
     { label: 'contactInstructions', text: data.contactInstructions || '' },
@@ -2920,21 +2997,32 @@ export async function createProductInCloud(
     .slice(0, 4)
     .map((p) => p.slice(0, 145000));
   const cleanInstructions = (data.contactInstructions || '').trim().slice(0, 500);
+  const cleanWa = (data.sellerWhatsApp || '').trim().slice(0, 30);
+  const cleanPrice = Math.max(0, Math.min(10000000, Math.round(Number(data.priceZar) || 0)));
+  const cleanPrevPrice =
+    typeof data.previousPriceZar === 'number' && Number.isFinite(data.previousPriceZar)
+      ? Math.max(0, Math.min(10000000, Math.round(data.previousPriceZar)))
+      : 0;
 
   const docData = {
     id,
     sellerUid,
     sellerName: (data.sellerName.trim() || 'Postmasburg Resident').slice(0, 80),
     sellerPhone: data.sellerPhone.trim().slice(0, 30),
+    ...(cleanWa ? { sellerWhatsApp: cleanWa } : {}),
     ...(data.sellerEmail ? { sellerEmail: data.sellerEmail.trim().slice(0, 160) } : {}),
     title: data.title.trim().slice(0, 120),
-    priceZar: Math.max(0, Math.min(10000000, Math.round(Number(data.priceZar) || 0))),
+    priceZar: cleanPrice,
+    ...(cleanPrevPrice > 0 && cleanPrevPrice !== cleanPrice
+      ? { previousPriceZar: cleanPrevPrice }
+      : {}),
     category: (data.category.trim() || 'Other').slice(0, 60),
-    condition: data.condition,
+    condition: cleanCondition,
     area: (data.area.trim() || 'Postmasburg').slice(0, 80),
     description: data.description.trim().slice(0, 1000),
     photos: cleanPhotos,
     status: 'available' as const,
+    hiddenFromPublic: false,
     ...(data.contactStartTime ? { contactStartTime: data.contactStartTime.slice(0, 10) } : {}),
     ...(data.contactEndTime ? { contactEndTime: data.contactEndTime.slice(0, 10) } : {}),
     allowInAppChat: data.allowInAppChat !== false,
@@ -2960,9 +3048,11 @@ export async function updateProductInCloud(
   data: {
     sellerName: string;
     sellerPhone: string;
+    sellerWhatsApp?: string;
     sellerEmail?: string;
     title: string;
     priceZar: number;
+    previousPriceZar?: number;
     category: string;
     condition: ProductCondition;
     area: string;
@@ -2977,9 +3067,12 @@ export async function updateProductInCloud(
     contactInstructions?: string;
   }
 ): Promise<Partial<MarketplaceProduct>> {
+  const cleanCondition = (String(data.condition || '').trim() || 'Good Used').slice(0, 40);
   const mod = checkProhibitedContent([
     { label: 'title', text: data.title },
     { label: 'category', text: data.category },
+    { label: 'condition', text: cleanCondition },
+    { label: 'area', text: data.area },
     { label: 'description', text: data.description },
     { label: 'sellerName', text: data.sellerName },
     { label: 'contactInstructions', text: data.contactInstructions || '' },
@@ -2993,15 +3086,26 @@ export async function updateProductInCloud(
     .slice(0, 4)
     .map((p) => p.slice(0, 145000));
   const cleanInstructions = (data.contactInstructions || '').trim().slice(0, 500);
+  const cleanWa = (data.sellerWhatsApp || '').trim().slice(0, 30);
+  const cleanPrice = Math.max(0, Math.min(10000000, Math.round(Number(data.priceZar) || 0)));
+  const cleanPrevPrice =
+    typeof data.previousPriceZar === 'number' &&
+    Number.isFinite(data.previousPriceZar) &&
+    Math.round(data.previousPriceZar) > 0 &&
+    Math.round(data.previousPriceZar) !== cleanPrice
+      ? Math.max(0, Math.min(10000000, Math.round(data.previousPriceZar)))
+      : 0;
 
   const patch: Record<string, unknown> = {
     sellerName: (data.sellerName.trim() || 'Postmasburg Resident').slice(0, 80),
     sellerPhone: data.sellerPhone.trim().slice(0, 30),
+    sellerWhatsApp: cleanWa,
     sellerEmail: (data.sellerEmail || '').trim().slice(0, 160),
     title: data.title.trim().slice(0, 120),
-    priceZar: Math.max(0, Math.min(10000000, Math.round(Number(data.priceZar) || 0))),
+    priceZar: cleanPrice,
+    previousPriceZar: cleanPrevPrice,
     category: (data.category.trim() || 'Other').slice(0, 60),
-    condition: data.condition,
+    condition: cleanCondition,
     area: (data.area.trim() || 'Postmasburg').slice(0, 80),
     description: data.description.trim().slice(0, 1000),
     photos: cleanPhotos,
@@ -3024,11 +3128,13 @@ export async function updateProductInCloud(
   return {
     sellerName: String(patch.sellerName),
     sellerPhone: String(patch.sellerPhone),
+    sellerWhatsApp: cleanWa || undefined,
     sellerEmail: String(patch.sellerEmail || ''),
     title: String(patch.title),
-    priceZar: Number(patch.priceZar),
+    priceZar: cleanPrice,
+    previousPriceZar: cleanPrevPrice > 0 ? cleanPrevPrice : undefined,
     category: String(patch.category),
-    condition: data.condition,
+    condition: cleanCondition,
     area: String(patch.area),
     description: String(patch.description),
     photos: cleanPhotos,
@@ -3044,11 +3150,32 @@ export async function updateProductInCloud(
 
 export async function updateProductStatusInCloud(
   productId: string,
-  status: 'available' | 'sold'
+  status: 'available' | 'sold',
+  hiddenFromPublic?: boolean
+): Promise<void> {
+  try {
+    const patch: Record<string, unknown> = {
+      status,
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof hiddenFromPublic === 'boolean') {
+      patch.hiddenFromPublic = hiddenFromPublic;
+    } else if (status === 'available') {
+      patch.hiddenFromPublic = false;
+    }
+    await updateDoc(doc(db, 'products', productId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `products/${productId}`);
+  }
+}
+
+export async function updateProductVisibilityInCloud(
+  productId: string,
+  hiddenFromPublic: boolean
 ): Promise<void> {
   try {
     await updateDoc(doc(db, 'products', productId), {
-      status,
+      hiddenFromPublic,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -3894,6 +4021,9 @@ function sanitizeSavedNumbers(list: unknown): SavedNumberEntry[] {
       id: String(item.id || makeSlugId('num')).slice(0, 128),
       label: String(item.label || 'Saved Number').slice(0, 100),
       phone: String(item.phone || '').slice(0, 30),
+      ...(typeof item.category === 'string' && item.category.trim()
+        ? { category: item.category.trim().slice(0, 60) }
+        : {}),
       ...(typeof item.note === 'string' && item.note.trim()
         ? { note: item.note.trim().slice(0, 160) }
         : {}),
@@ -3905,22 +4035,83 @@ function sanitizeSavedNumbers(list: unknown): SavedNumberEntry[] {
     .filter((item) => item.phone.trim().length > 0);
 }
 
+function sanitizeProductAlerts(list: unknown): ProductWatchAlert[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item): item is ProductWatchAlert => Boolean(item && typeof item === 'object'))
+    .slice(0, 50)
+    .map((item) => ({
+      id: String(item.id || makeSlugId('alert')).slice(0, 128),
+      sourceProductId: String(item.sourceProductId || '').slice(0, 128),
+      title: String(item.title || 'Similar item').slice(0, 120),
+      category: String(item.category || 'Other').slice(0, 60),
+      keywords: Array.isArray(item.keywords)
+        ? item.keywords
+            .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+            .slice(0, 12)
+            .map((k) => k.trim().slice(0, 40))
+        : [],
+      ...(typeof item.maxPriceZar === 'number' && Number.isFinite(item.maxPriceZar) && item.maxPriceZar >= 0
+        ? { maxPriceZar: Math.round(item.maxPriceZar) }
+        : {}),
+      createdAt: String(item.createdAt || new Date().toISOString()),
+    }))
+    .filter((item) => item.title.trim().length > 0);
+}
+
+function sanitizeNotificationKeys(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  return Array.from(
+    new Set(
+      list
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        .map((x) => x.trim().slice(0, 140))
+    )
+  ).slice(0, 200);
+}
+
 export function readLocalSavedLibrary(uid?: string | null): UserSavedLibrary {
   const key = `${SAVED_LIBRARY_STORAGE_PREFIX}${uid || 'guest'}`;
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return { savedProfiles: [], savedNumbers: [], updatedAt: '' };
+      return {
+        savedProfiles: [],
+        savedNumbers: [],
+        productAlerts: [],
+        readNotificationKeys: [],
+        dismissedNotificationKeys: [],
+        updatedAt: '',
+      };
     }
     const raw = window.localStorage.getItem(key);
-    if (!raw) return { savedProfiles: [], savedNumbers: [], updatedAt: '' };
+    if (!raw) {
+      return {
+        savedProfiles: [],
+        savedNumbers: [],
+        productAlerts: [],
+        readNotificationKeys: [],
+        dismissedNotificationKeys: [],
+        updatedAt: '',
+      };
+    }
     const parsed = JSON.parse(raw);
     return {
       savedProfiles: sanitizeSavedProfiles(parsed?.savedProfiles),
       savedNumbers: sanitizeSavedNumbers(parsed?.savedNumbers),
+      productAlerts: sanitizeProductAlerts(parsed?.productAlerts),
+      readNotificationKeys: sanitizeNotificationKeys(parsed?.readNotificationKeys),
+      dismissedNotificationKeys: sanitizeNotificationKeys(parsed?.dismissedNotificationKeys),
       updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : '',
     };
   } catch {
-    return { savedProfiles: [], savedNumbers: [], updatedAt: '' };
+    return {
+      savedProfiles: [],
+      savedNumbers: [],
+      productAlerts: [],
+      readNotificationKeys: [],
+      dismissedNotificationKeys: [],
+      updatedAt: '',
+    };
   }
 }
 
@@ -3946,6 +4137,9 @@ export async function loadUserSavedLibraryInCloud(uid?: string | null): Promise<
     const cloudLib: UserSavedLibrary = {
       savedProfiles: sanitizeSavedProfiles(data.savedProfiles),
       savedNumbers: sanitizeSavedNumbers(data.savedNumbers),
+      productAlerts: sanitizeProductAlerts(data.productAlerts),
+      readNotificationKeys: sanitizeNotificationKeys(data.readNotificationKeys),
+      dismissedNotificationKeys: sanitizeNotificationKeys(data.dismissedNotificationKeys),
       updatedAt: tsToDateStr(data.updatedAt, local.updatedAt || new Date().toISOString()),
     };
     writeLocalSavedLibrary(uid, cloudLib);
@@ -3962,6 +4156,9 @@ export async function saveUserSavedLibraryInCloud(
   const clean: UserSavedLibrary = {
     savedProfiles: sanitizeSavedProfiles(library.savedProfiles),
     savedNumbers: sanitizeSavedNumbers(library.savedNumbers),
+    productAlerts: sanitizeProductAlerts(library.productAlerts),
+    readNotificationKeys: sanitizeNotificationKeys(library.readNotificationKeys),
+    dismissedNotificationKeys: sanitizeNotificationKeys(library.dismissedNotificationKeys),
     updatedAt: library.updatedAt || new Date().toISOString(),
   };
   writeLocalSavedLibrary(uid, clean);
@@ -3971,6 +4168,9 @@ export async function saveUserSavedLibraryInCloud(
       uid: sanitizeIdPart(uid, 128),
       savedProfiles: clean.savedProfiles,
       savedNumbers: clean.savedNumbers,
+      productAlerts: clean.productAlerts || [],
+      readNotificationKeys: clean.readNotificationKeys || [],
+      dismissedNotificationKeys: clean.dismissedNotificationKeys || [],
       updatedAt: serverTimestamp(),
     });
   } catch {

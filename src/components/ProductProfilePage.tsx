@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  BellRing,
   Bookmark,
   Building2,
   Camera,
@@ -9,6 +11,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Eye,
+  EyeOff,
   Flag,
   Layers,
   MapPin,
@@ -51,6 +55,7 @@ interface ProductProfilePageProps {
   onContactSellerInApp: (product: MarketplaceProduct, initialDraftMessage?: string) => void | Promise<void>;
   onEditProduct?: (product: MarketplaceProduct) => void;
   onToggleSold: (product: MarketplaceProduct) => Promise<void>;
+  onToggleHiddenFromPublic?: (product: MarketplaceProduct) => Promise<void>;
   onDelete: (product: MarketplaceProduct) => Promise<void>;
   onFlagProduct: (product: MarketplaceProduct) => void;
   onOpenBusinessProfile: (providerId: string) => void;
@@ -66,6 +71,8 @@ interface ProductProfilePageProps {
   onReplySellerReview: (reviewId: string, reply: string) => Promise<void>;
   isSaved?: boolean;
   onToggleSave?: (product: MarketplaceProduct) => void;
+  hasSimilarAlert?: boolean;
+  onToggleSimilarAlert?: (product: MarketplaceProduct) => void;
 }
 
 export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
@@ -83,6 +90,7 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
   onContactSellerInApp,
   onEditProduct,
   onToggleSold,
+  onToggleHiddenFromPublic,
   onDelete,
   onFlagProduct,
   onOpenBusinessProfile,
@@ -91,6 +99,8 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
   onReplySellerReview,
   isSaved = false,
   onToggleSave,
+  hasSimilarAlert = false,
+  onToggleSimilarAlert,
 }) => {
   const [activeTab, setActiveTab] = useState<ProductProfileTab>('details');
   const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
@@ -123,21 +133,26 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
     setReviewSuccess('');
   }, [product.id]);
 
+  const visibleSwipeProducts = useMemo(
+    () => allProducts.filter((p) => !p.hiddenFromPublic || p.id === product.id),
+    [allProducts, product.id]
+  );
+
   // Categories available in Buy & Sell right now for swiping
   const categoriesWithCounts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const item of allProducts) {
+    for (const item of visibleSwipeProducts) {
       map.set(item.category, (map.get(item.category) || 0) + 1);
     }
     return Array.from(map.entries()).map(([name, count]) => ({ name, count }));
-  }, [allProducts]);
+  }, [visibleSwipeProducts]);
 
   // Swipe sequence across all products or strictly inside chosen category
   const swipeList = useMemo(() => {
-    if (swipeCategory === 'All') return allProducts;
-    const catItems = allProducts.filter((p) => p.category === swipeCategory);
-    return catItems.length > 0 ? catItems : allProducts;
-  }, [allProducts, swipeCategory]);
+    if (swipeCategory === 'All') return visibleSwipeProducts;
+    const catItems = visibleSwipeProducts.filter((p) => p.category === swipeCategory);
+    return catItems.length > 0 ? catItems : visibleSwipeProducts;
+  }, [visibleSwipeProducts, swipeCategory]);
 
   const currentPos = useMemo(() => {
     const idx = swipeList.findIndex((p) => p.id === product.id);
@@ -204,10 +219,13 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [currentPos, lightboxOpen, onNavigateProduct, product.photos.length, swipeList]);
 
-  // Seller statistics & listings
+  // Seller statistics & listings (sellers see their own hidden sold history too; public sees non-hidden listings)
   const sellerListings = useMemo(
-    () => allProducts.filter((p) => p.sellerUid === product.sellerUid),
-    [allProducts, product.sellerUid]
+    () =>
+      allProducts.filter(
+        (p) => p.sellerUid === product.sellerUid && (canManage || !p.hiddenFromPublic || p.id === product.id)
+      ),
+    [allProducts, product.sellerUid, product.id, canManage]
   );
   const sellerAvailableListings = sellerListings.filter((p) => p.status === 'available');
   const sellerSoldListings = sellerListings.filter((p) => p.status === 'sold');
@@ -349,28 +367,28 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
         <div className="flex flex-wrap items-center gap-2 ml-auto">
           <div className="flex items-center gap-1.5">
             <Layers size={15} className="text-[#1B5E3F] shrink-0" />
-            <select
-              aria-label="Choose category to swipe through"
-              value={swipeCategory}
-              onChange={(e) => {
-                const nextCat = e.target.value;
-                onChangeSwipeCategory(nextCat);
-                if (nextCat !== 'All') {
-                  const firstMatch = allProducts.find((p) => p.category === nextCat);
-                  if (firstMatch && product.category !== nextCat) {
-                    onNavigateProduct(firstMatch);
+              <select
+                aria-label="Choose category to swipe through"
+                value={swipeCategory}
+                onChange={(e) => {
+                  const nextCat = e.target.value;
+                  onChangeSwipeCategory(nextCat);
+                  if (nextCat !== 'All') {
+                    const firstMatch = visibleSwipeProducts.find((p) => p.category === nextCat);
+                    if (firstMatch && product.category !== nextCat) {
+                      onNavigateProduct(firstMatch);
+                    }
                   }
-                }
-              }}
-              className="min-h-[40px] px-2.5 rounded-xl border border-[#D4D0C5] bg-[#FAF9F6] text-xs sm:text-sm font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
-            >
-              <option value="All">Swipe All Categories ({allProducts.length})</option>
-              {categoriesWithCounts.map((c) => (
-                <option key={c.name} value={c.name}>
-                  Only {c.name} ({c.count})
-                </option>
-              ))}
-            </select>
+                }}
+                className="min-h-[40px] px-2.5 rounded-xl border border-[#D4D0C5] bg-[#FAF9F6] text-xs sm:text-sm font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+              >
+                <option value="All">Swipe All Categories ({visibleSwipeProducts.length})</option>
+                {categoriesWithCounts.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    Only {c.name} ({c.count})
+                  </option>
+                ))}
+              </select>
           </div>
 
           {canSwipe && (
@@ -430,7 +448,7 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
               )}
 
               {isSold && (
-                <div className="absolute top-3 left-3 px-3 py-1 rounded-lg bg-[#181A1B]/90 text-white text-xs font-bold">
+                <div className="absolute top-3 right-3 px-3 py-1 rounded-lg bg-[#DC2626] text-white text-xs font-extrabold tracking-wide shadow-xs">
                   SOLD
                 </div>
               )}
@@ -518,22 +536,42 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
               </div>
 
               <div>
+                {!isSold &&
+                  product.previousPriceZar !== undefined &&
+                  product.previousPriceZar > 0 &&
+                  product.previousPriceZar !== product.priceZar && (
+                    <p className="text-base sm:text-lg text-[#6B7075] line-through tabular-nums">
+                      {formatZarPrice(product.previousPriceZar)}
+                    </p>
+                  )}
                 <div className="flex flex-wrap items-baseline gap-2.5">
                   <span
                     className={`font-display text-3xl sm:text-4xl font-bold tabular-nums ${
-                      product.priceZar <= 0 ? 'text-[#1B5E3F]' : 'text-[#181A1B]'
+                      isSold
+                        ? 'line-through text-[#6B7075]'
+                        : product.priceZar <= 0
+                        ? 'text-[#1B5E3F]'
+                        : 'text-[#181A1B]'
                     }`}
                   >
                     {formatZarPrice(product.priceZar)}
                   </span>
-                  <span
-                    className={`text-xs font-semibold ${
-                      isSold ? 'text-[#B91C1C]' : 'text-[#1B5E3F]'
-                    }`}
-                  >
-                    · {isSold ? 'Marked as Sold' : 'Available'}
-                  </span>
+                  {isSold ? (
+                    <span className="text-lg sm:text-xl font-extrabold text-[#DC2626] tracking-wide">
+                      SOLD!
+                    </span>
+                  ) : (
+                    <span className="text-xs font-semibold text-[#1B5E3F]">
+                      · Available
+                    </span>
+                  )}
                 </div>
+                {product.hiddenFromPublic && (
+                  <p className="mt-1 text-xs font-semibold text-[#78350F] inline-flex items-center gap-1">
+                    <EyeOff size={13} />
+                    <span>Stored in Sold History only (hidden from public Buy &amp; Sell)</span>
+                  </p>
+                )}
                 <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#181A1B] mt-1 leading-tight">
                   {product.title}
                 </h1>
@@ -592,16 +630,14 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-2.5 pt-2">
-              {!isSold && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('contact')}
-                  className="flex-1 min-w-[160px] min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <MessageSquare size={17} />
-                  <span>Contact Seller</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('contact')}
+                className="flex-1 min-w-[160px] min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <MessageSquare size={17} />
+                <span>{isSold ? 'Contact Seller (Ask Availability)' : 'Contact Seller'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('reviews')}
@@ -610,6 +646,24 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
                 <Star size={16} className="text-[#D97706]" />
                 <span>Seller Reviews ({visibleSellerReviews.length})</span>
               </button>
+              {isSold && onToggleSimilarAlert && (
+                <button
+                  type="button"
+                  onClick={() => onToggleSimilarAlert(product)}
+                  className={`w-full min-h-[44px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                    hasSimilarAlert
+                      ? 'bg-[#EEF5F0] border-[#1B5E3F] text-[#1B5E3F]'
+                      : 'bg-[#FFFBEB] border-[#F59E0B] text-[#78350F] hover:bg-[#FEF3C7]'
+                  }`}
+                >
+                  <BellRing size={15} />
+                  <span>
+                    {hasSimilarAlert
+                      ? 'Similar-item watch active ✓ (Notifications tab)'
+                      : 'Notify me when something similar comes through'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -661,9 +715,26 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3]">
               <p className="text-xs text-[#5E6266]">Asking Price</p>
-              <p className="font-display text-xl font-bold text-[#181A1B] mt-0.5 tabular-nums">
-                {formatZarPrice(product.priceZar)}
-              </p>
+              {!isSold &&
+                product.previousPriceZar !== undefined &&
+                product.previousPriceZar > 0 &&
+                product.previousPriceZar !== product.priceZar && (
+                  <p className="text-xs text-[#6B7075] line-through tabular-nums mt-0.5">
+                    {formatZarPrice(product.previousPriceZar)}
+                  </p>
+                )}
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <p
+                  className={`font-display text-xl font-bold tabular-nums ${
+                    isSold ? 'line-through text-[#6B7075]' : 'text-[#181A1B]'
+                  }`}
+                >
+                  {formatZarPrice(product.priceZar)}
+                </p>
+                {isSold && (
+                  <span className="text-sm font-extrabold text-[#DC2626]">SOLD!</span>
+                )}
+              </div>
             </div>
             <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3]">
               <p className="text-xs text-[#5E6266]">Condition</p>
@@ -726,6 +797,29 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
                 <span>{isSold ? 'Mark as Available Again' : 'Mark as Sold'}</span>
               </button>
 
+              {isSold && onToggleHiddenFromPublic && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await onToggleHiddenFromPublic(product);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-[#D4D0C5] text-[#181A1B] hover:border-[#1B5E3F] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {product.hiddenFromPublic ? <Eye size={15} /> : <EyeOff size={15} />}
+                  <span>
+                    {product.hiddenFromPublic
+                      ? 'Show in Public History Again'
+                      : 'Keep in Backend Sold History Only'}
+                  </span>
+                </button>
+              )}
+
               {!confirmRemove ? (
                 <button
                   type="button"
@@ -756,11 +850,14 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
             </div>
           )}
 
-          <p className="text-xs text-[#6B7075] border-t border-[#F0EEE8] pt-4 leading-relaxed">
-            Safety reminder: Meet in a safe, well-lit public spot in Postmasburg and inspect items
-            carefully before paying. 8420 Pages is a local noticeboard only and is not responsible
-            for transactions or item condition between buyers and sellers.
-          </p>
+          <div className="text-xs text-[#7F1D1D] bg-[#FEF2F2] border border-[#FECACA] rounded-xl p-3.5 flex items-start gap-2.5 leading-relaxed">
+            <AlertTriangle size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
+            <p>
+              <strong>Safety reminder:</strong> Meet in a safe, well-lit public spot in Postmasburg
+              and inspect items carefully before paying. 8420 Pages is a local noticeboard only and
+              is not responsible for transactions or item condition between buyers and sellers.
+            </p>
+          </div>
         </section>
       )}
 
@@ -776,43 +873,53 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
             </p>
           </div>
 
-          {isSold ? (
-            <div className="p-5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] text-sm text-[#42464A]">
-              This item has already been marked as <strong>Sold</strong> by the seller. Use the{' '}
-              <button
-                type="button"
-                onClick={() => setActiveTab('seller')}
-                className="text-[#1B5E3F] font-semibold underline cursor-pointer"
-              >
-                Seller Profile
-              </button>{' '}
-              tab to see if {product.sellerName} has other items still available.
+          {isSold && (
+            <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#7F1D1D] flex items-start gap-2.5">
+              <AlertTriangle size={18} className="text-[#DC2626] shrink-0 mt-0.5" />
+              <div>
+                <p>
+                  This item has been marked as <strong>Sold</strong> by the seller. You can still
+                  contact {product.sellerName} below to ask if another unit is available, or view
+                  the{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('seller')}
+                    className="text-[#1B5E3F] font-semibold underline cursor-pointer"
+                  >
+                    Seller Profile
+                  </button>{' '}
+                  tab for more items.
+                </p>
+              </div>
             </div>
-          ) : (
-            <ContactOptionsPanel
-              target={{
-                displayName: product.sellerName,
-                phone: product.sellerPhone,
-                email: product.sellerEmail,
-                contactStartTime: product.contactStartTime,
-                contactEndTime: product.contactEndTime,
-                allowInAppChat: product.allowInAppChat,
-                allowCall: product.allowCall,
-                allowWhatsApp: product.allowWhatsApp,
-                allowEmail: product.allowEmail,
-                contactInstructions: product.contactInstructions,
-                contextLabel: product.title,
-              }}
-              onContactInApp={() =>
-                onContactSellerInApp(
-                  product,
-                  `Hi ${product.sellerName}, is "${product.title}" (${formatZarPrice(
-                    product.priceZar
-                  )}) still available in ${product.area}?`
-                )
-              }
-            />
           )}
+
+          <ContactOptionsPanel
+            target={{
+              displayName: product.sellerName,
+              phone: product.sellerPhone,
+              whatsappPhone: product.sellerWhatsApp || product.sellerPhone,
+              email: product.sellerEmail,
+              contactStartTime: product.contactStartTime,
+              contactEndTime: product.contactEndTime,
+              allowInAppChat: product.allowInAppChat,
+              allowCall: product.allowCall,
+              allowWhatsApp: product.allowWhatsApp,
+              allowEmail: product.allowEmail,
+              contactInstructions: product.contactInstructions,
+              contextLabel: product.title,
+            }}
+            onContactInApp={() =>
+              onContactSellerInApp(
+                product,
+                isSold
+                  ? `Hi ${product.sellerName}, I saw "${product.title}" was marked as sold — is it still available or do you have another?`
+                  : `Hi ${product.sellerName}, is "${product.title}" (${formatZarPrice(
+                      product.priceZar
+                    )}) still available in ${product.area}?`
+              )
+            }
+          />
 
           <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] text-xs text-[#42464A] space-y-1.5">
             <p className="font-semibold text-[#181A1B] inline-flex items-center gap-1.5">
@@ -955,7 +1062,7 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
                           </div>
                         )}
                         {item.status === 'sold' && (
-                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#181A1B]/90 text-white text-[10px] font-bold">
+                          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-[#DC2626] text-white text-[10px] font-extrabold">
                             SOLD
                           </span>
                         )}
@@ -967,9 +1074,30 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
                       </div>
                       <div className="p-3 space-y-1">
                         <div className="flex items-baseline justify-between gap-2">
-                          <span className="font-display text-base font-bold text-[#181A1B] tabular-nums">
-                            {formatZarPrice(item.priceZar)}
-                          </span>
+                          <div className="flex flex-wrap items-baseline gap-1.5">
+                            {item.status !== 'sold' &&
+                              item.previousPriceZar !== undefined &&
+                              item.previousPriceZar > 0 &&
+                              item.previousPriceZar !== item.priceZar && (
+                                <span className="text-[11px] text-[#6B7075] line-through tabular-nums">
+                                  {formatZarPrice(item.previousPriceZar)}
+                                </span>
+                              )}
+                            <span
+                              className={`font-display text-base font-bold tabular-nums ${
+                                item.status === 'sold'
+                                  ? 'line-through text-[#6B7075]'
+                                  : 'text-[#181A1B]'
+                              }`}
+                            >
+                              {formatZarPrice(item.priceZar)}
+                            </span>
+                            {item.status === 'sold' && (
+                              <span className="text-xs font-extrabold text-[#DC2626]">
+                                SOLD!
+                              </span>
+                            )}
+                          </div>
                           <span className="text-[11px] text-[#5E6266] truncate">
                             {item.category}
                           </span>

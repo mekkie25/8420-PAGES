@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
+  Camera,
   CheckCircle2,
   Circle,
   CreditCard,
   Eye,
+  EyeOff,
   Flag,
   Image as ImageIcon,
   Inbox,
@@ -56,7 +58,7 @@ import {
 } from '../utils/profileCompleteness';
 import { AVATAR_SHAPE_OPTIONS, ProviderAvatar } from './PortfolioVisual';
 import { CategorizedPhotosEditor, ServiceCatalogEditor } from './ProviderCatalogEditor';
-import { formatZarPrice, ProductCard } from './ProductsMarketplace';
+import { formatZarPrice } from './ProductsMarketplace';
 import { ProfileSectionsEditor } from './ProfileSectionsEditor';
 import { ProviderProfilePage } from './ProviderProfilePage';
 import {
@@ -108,6 +110,7 @@ interface ProviderDashboardProps {
   onSelectProduct: (product: MarketplaceProduct) => void;
   onEditProduct?: (product: MarketplaceProduct) => void;
   onToggleProductSold: (product: MarketplaceProduct) => Promise<void>;
+  onToggleProductHidden?: (product: MarketplaceProduct) => Promise<void>;
   onDeleteProduct: (productId: string) => Promise<void>;
   onDeleteProvider?: (providerId: string, reason: string) => Promise<void>;
   onLoadExtraPriceFiles?: (providerId: string) => Promise<AttachmentDoc[]>;
@@ -169,6 +172,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   onSelectProduct,
   onEditProduct,
   onToggleProductSold,
+  onToggleProductHidden,
   onDeleteProduct,
   onDeleteProvider,
   onLoadExtraPriceFiles,
@@ -528,6 +532,8 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         ...(draft.coverFitMode ? { coverFitMode: draft.coverFitMode } : {}),
         ...(draft.coverAspectPreset ? { coverAspectPreset: draft.coverAspectPreset } : {}),
         workPhotos: draft.workPhotos,
+        popularServiceIds: (draft.popularServiceIds || []).slice(0, 4),
+        showRecentWorkInQuickView: draft.showRecentWorkInQuickView !== false,
         typedPriceList: draft.typedPriceList || '',
         priceListAttachments: draft.priceListAttachments || [],
         yearsExperience: Number(draft.yearsExperience) || 0,
@@ -1114,21 +1120,24 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
       </section>
 
       {provider.approvalStatus === 'pending' && (
-        <div className="p-4 rounded-2xl bg-[#FEF9EC] border border-[#F5E0A3] text-xs sm:text-sm text-[#78350F] space-y-1">
-          <p className="font-semibold text-[#181A1B]">
-            Pending Admin Approval — Please allow 0 to 3 business days
-          </p>
-          <p>
-            Your business profile is safely queued for admin review. Once approved (and with an
-            active subscription), Postmasburg residents will see your listing in search.
-          </p>
+        <div className="p-4 rounded-2xl bg-[#FEF9EC] border border-[#F5E0A3] text-xs sm:text-sm text-[#78350F] flex items-start gap-3">
+          <AlertTriangle size={20} className="text-[#DC2626] shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold text-[#181A1B]">
+              Pending Admin Approval — Please allow 0 to 3 business days
+            </p>
+            <p>
+              Your business profile is safely queued for admin review. Once approved (and with an
+              active subscription), Postmasburg residents will see your listing in search.
+            </p>
+          </div>
         </div>
       )}
 
       {provider.subscriptionStatus === 'expired' && (
         <div className="p-4 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <AlertTriangle size={20} className="text-[#B91C1C] shrink-0 mt-0.5" />
+            <AlertTriangle size={20} className="text-[#DC2626] shrink-0 mt-0.5" />
             <div>
               <p className="text-sm font-semibold text-[#181A1B]">
                 Your listing is currently hidden because your R{monthlyPriceZar}/month subscription
@@ -1878,7 +1887,16 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             <ServiceCatalogEditor
               category={draft.category}
               services={draft.services}
-              onChange={(nextServices) => setDraft({ ...draft, services: nextServices })}
+              onChange={(nextServices) => {
+                const validIds = new Set(nextServices.map((s) => s.id));
+                setDraft({
+                  ...draft,
+                  services: nextServices,
+                  popularServiceIds: (draft.popularServiceIds || []).filter((id) =>
+                    validIds.has(id)
+                  ),
+                });
+              }}
               typedPriceList={draft.typedPriceList || ''}
               onChangeTypedPriceList={(nextText) =>
                 setDraft({ ...draft, typedPriceList: nextText })
@@ -1888,6 +1906,59 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                 setDraft({ ...draft, priceListAttachments: nextDocs })
               }
             />
+
+            {draft.services.length > 0 && (
+              <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-[#181A1B]">
+                      Popular Services in Quick View (Pick up to 4)
+                    </p>
+                    <p className="text-xs text-[#5E6266]">
+                      Highlight your top services first inside the Quick Summary popup.
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold text-[#1B5E3F] tabular-nums">
+                    {(draft.popularServiceIds || []).length}/4 selected
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {draft.services.map((srv) => {
+                    const currentIds = draft.popularServiceIds || [];
+                    const selected = currentIds.includes(srv.id);
+                    return (
+                      <button
+                        key={srv.id}
+                        type="button"
+                        onClick={() => {
+                          if (selected) {
+                            setDraft({
+                              ...draft,
+                              popularServiceIds: currentIds.filter((id) => id !== srv.id),
+                            });
+                          } else if (currentIds.length < 4) {
+                            setDraft({
+                              ...draft,
+                              popularServiceIds: [...currentIds, srv.id],
+                            });
+                          }
+                        }}
+                        className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-[#1B5E3F] text-white border-[#1B5E3F]'
+                            : currentIds.length >= 4
+                              ? 'bg-white text-[#9CA3AF] border-[#E5E3DC] cursor-not-allowed'
+                              : 'bg-white text-[#181A1B] border-[#D4D0C5] hover:border-[#1B5E3F]'
+                        }`}
+                      >
+                        {selected ? '★ ' : '+ '}
+                        {srv.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Separated Branding & Photos Card */}
@@ -2058,6 +2129,20 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                   setCropSession({ imageSrc: currentUrl, mode: 'work', photoId })
                 }
               />
+
+              <label className="mt-2 flex items-center gap-2.5 p-3 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] text-xs sm:text-sm text-[#181A1B] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.showRecentWorkInQuickView !== false}
+                  onChange={(e) =>
+                    setDraft({ ...draft, showRecentWorkInQuickView: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-[#1B5E3F]"
+                />
+                <span>
+                  Show up to 3 &ldquo;Recent work&rdquo; photos inside your Quick View popup
+                </span>
+              </label>
             </div>
           </div>
 
@@ -2131,14 +2216,17 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
 
           {onDeleteProvider && (
             <div className="p-4 sm:p-5 rounded-2xl bg-[#FEF2F2]/60 border border-[#FECACA] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h4 className="font-display font-bold text-sm sm:text-base text-[#991B1B]">
-                  Permanently Delete Business Profile
-                </h4>
-                <p className="text-xs text-[#7F1D1D] mt-0.5 leading-relaxed">
-                  Made a mistake or closing this listing? Permanently remove{' '}
-                  <strong>{provider.businessName}</strong> from 8420 Pages. This cannot be undone.
-                </p>
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle size={19} className="text-[#DC2626] shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="font-display font-bold text-sm sm:text-base text-[#991B1B]">
+                    Permanently Delete Business Profile
+                  </h4>
+                  <p className="text-xs text-[#7F1D1D] mt-0.5 leading-relaxed">
+                    Made a mistake or closing this listing? Permanently remove{' '}
+                    <strong>{provider.businessName}</strong> from 8420 Pages. This cannot be undone.
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -2345,10 +2433,13 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                   className="ml-6 space-y-2 pt-2 border-t border-[#C6DFCD]"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <p className="text-xs text-[#78350F] bg-[#FEF9EC] border border-[#F5E0A3] p-2.5 rounded-lg">
-                    <strong>Disclaimer:</strong> This is a recurring monthly fee that automatically
-                    deducts each month on your selected date until cancelled.
-                  </p>
+                  <div className="text-xs text-[#7F1D1D] bg-[#FEF2F2] border border-[#FECACA] p-2.5 rounded-lg flex items-start gap-2">
+                    <AlertTriangle size={15} className="text-[#DC2626] shrink-0 mt-0.5" />
+                    <p>
+                      <strong>Disclaimer:</strong> This is a recurring monthly fee that automatically
+                      deducts each month on your selected date until cancelled.
+                    </p>
+                  </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <label
                       htmlFor="dash-billing-day"
@@ -2593,8 +2684,9 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             </div>
           )}
           {errorMsg && (
-            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C]">
-              {errorMsg}
+            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#B91C1C] flex items-start gap-2.5">
+              <AlertTriangle size={17} className="text-[#DC2626] shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
             </div>
           )}
 
@@ -2620,38 +2712,140 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="bg-white rounded-2xl border border-[#E5E3DC] divide-y divide-[#ECEAE3] overflow-hidden">
               {myProducts.map((prod) => {
                 const isBusy = productBusyId === prod.id;
                 const confirmingDelete = confirmDeleteProductId === prod.id;
+                const isSold = prod.status === 'sold';
+                const thumb = prod.photos[0] || '';
                 return (
                   <div
                     key={prod.id}
-                    className="flex flex-col gap-2.5 bg-[#FAF9F6] p-2.5 rounded-2xl border border-[#E5E3DC]"
+                    className="p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#FAF9F6] transition-colors"
                   >
-                    <ProductCard product={prod} onSelect={onSelectProduct} />
-
-                    <div className="px-1.5 pb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span
-                        className={`font-semibold ${
-                          prod.status === 'sold' ? 'text-[#5E6266]' : 'text-[#1B5E3F]'
-                        }`}
-                      >
-                        {prod.status === 'sold' ? 'Sold' : 'Live'} · {formatZarPrice(prod.priceZar)}
-                      </span>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {onEditProduct && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => onEditProduct(prod)}
-                            className="min-h-[36px] px-3 rounded-lg border border-[#181A1B] bg-[#181A1B] hover:bg-[#1B5E3F] hover:border-[#1B5E3F] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Pencil size={12} />
-                            <span>Edit Ad</span>
-                          </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectProduct(prod)}
+                      className="flex items-center gap-3.5 text-left min-w-0 flex-1 cursor-pointer group"
+                    >
+                      <div className="w-16 h-16 sm:w-20 sm:h-16 rounded-xl bg-[#EFECE6] border border-[#E5E3DC] overflow-hidden shrink-0 relative">
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt={prod.title}
+                            className={`w-full h-full object-cover ${
+                              isSold ? 'opacity-65 grayscale-[30%]' : ''
+                            }`}
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-[#6B7075]">
+                            <Camera size={18} />
+                          </div>
                         )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-display font-bold text-sm sm:text-base text-[#181A1B] group-hover:text-[#1B5E3F] truncate">
+                            {prod.title}
+                          </h3>
+                          {isSold ? (
+                            <span className="px-2 py-0.5 rounded-md bg-[#DC2626] text-white text-[10px] font-extrabold uppercase tracking-wide shrink-0">
+                              SOLD
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-md bg-[#EEF5F0] text-[#1B5E3F] text-[10px] font-bold uppercase tracking-wide shrink-0">
+                              Available
+                            </span>
+                          )}
+                          {prod.hiddenFromPublic && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#FEF9EC] border border-[#F5E0A3] text-[#78350F] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
+                              <EyeOff size={10} />
+                              Sold History Only
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-baseline gap-2 text-xs sm:text-sm">
+                          {!isSold &&
+                            prod.previousPriceZar !== undefined &&
+                            prod.previousPriceZar > 0 &&
+                            prod.previousPriceZar !== prod.priceZar && (
+                              <span className="text-xs text-[#6B7075] line-through tabular-nums">
+                                {formatZarPrice(prod.previousPriceZar)}
+                              </span>
+                            )}
+                          <span
+                            className={`font-display font-bold tabular-nums ${
+                              isSold ? 'line-through text-[#6B7075]' : 'text-[#1B5E3F]'
+                            }`}
+                          >
+                            {formatZarPrice(prod.priceZar)}
+                          </span>
+                          {isSold && (
+                            <span className="text-xs font-extrabold text-[#DC2626]">SOLD!</span>
+                          )}
+                          <span className="text-xs text-[#5E6266] truncate">
+                            · {prod.category} · {prod.condition} · {prod.area} · {prod.createdAt}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+
+                    <div
+                      className="flex flex-wrap items-center gap-1.5 shrink-0 text-xs"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectProduct(prod)}
+                        className="min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#181A1B] font-semibold text-[#181A1B] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Eye size={13} />
+                        <span>View</span>
+                      </button>
+
+                      {onEditProduct && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => onEditProduct(prod)}
+                          className="min-h-[36px] px-3 rounded-lg border border-[#181A1B] bg-[#181A1B] hover:bg-[#1B5E3F] hover:border-[#1B5E3F] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Pencil size={12} />
+                          <span>Edit Ad</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setProductBusyId(prod.id);
+                          setErrorMsg('');
+                          try {
+                            await onToggleProductSold(prod);
+                            setFeedback(
+                              prod.status === 'sold'
+                                ? `"${prod.title}" marked as available.`
+                                : `"${prod.title}" marked as sold.`
+                            );
+                          } catch (err) {
+                            setErrorMsg(
+                              err instanceof Error
+                                ? err.message
+                                : 'Could not update product status.'
+                            );
+                          } finally {
+                            setProductBusyId(null);
+                          }
+                        }}
+                        className="min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#181A1B] font-semibold text-[#181A1B] cursor-pointer"
+                      >
+                        {prod.status === 'sold' ? 'Mark Available' : 'Mark Sold'}
+                      </button>
+
+                      {isSold && onToggleProductHidden && (
                         <button
                           type="button"
                           disabled={isBusy}
@@ -2659,75 +2853,81 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                             setProductBusyId(prod.id);
                             setErrorMsg('');
                             try {
-                              await onToggleProductSold(prod);
+                              await onToggleProductHidden(prod);
                               setFeedback(
-                                prod.status === 'sold'
-                                  ? `"${prod.title}" marked as available.`
-                                  : `"${prod.title}" marked as sold.`
+                                prod.hiddenFromPublic
+                                  ? `"${prod.title}" is now visible in public Buy & Sell history again.`
+                                  : `"${prod.title}" is now kept only in your Seller Portal Sold History.`
                               );
                             } catch (err) {
                               setErrorMsg(
                                 err instanceof Error
                                   ? err.message
-                                  : 'Could not update product status.'
+                                  : 'Could not update listing visibility.'
                               );
                             } finally {
                               setProductBusyId(null);
                             }
                           }}
-                          className="min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#181A1B] font-semibold text-[#181A1B] cursor-pointer"
+                          className="min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] font-semibold text-[#181A1B] inline-flex items-center gap-1 cursor-pointer"
+                          title={
+                            prod.hiddenFromPublic
+                              ? 'Show publicly in Buy & Sell'
+                              : 'Hide from public Buy & Sell and keep in backend Sold History'
+                          }
                         >
-                          {prod.status === 'sold' ? 'Mark Available' : 'Mark Sold'}
+                          {prod.hiddenFromPublic ? <Eye size={13} /> : <EyeOff size={13} />}
+                          <span>{prod.hiddenFromPublic ? 'Show Public' : 'History Only'}</span>
                         </button>
+                      )}
 
-                        {!confirmingDelete ? (
+                      {!confirmingDelete ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteProductId(prod.id)}
+                          aria-label={`Delete ${prod.title}`}
+                          className="min-h-[36px] px-2.5 rounded-lg border border-[#E5E3DC] bg-white hover:border-[#B91C1C] text-[#B91C1C] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 size={14} />
+                          <span>Delete</span>
+                        </button>
+                      ) : (
+                        <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => setConfirmDeleteProductId(prod.id)}
-                            aria-label={`Delete ${prod.title}`}
-                            className="min-h-[36px] px-2.5 rounded-lg border border-[#E5E3DC] bg-white hover:border-[#B91C1C] text-[#B91C1C] font-medium inline-flex items-center gap-1 cursor-pointer"
+                            onClick={async () => {
+                              setProductBusyId(prod.id);
+                              setErrorMsg('');
+                              try {
+                                await onDeleteProduct(prod.id);
+                                setConfirmDeleteProductId(null);
+                                setFeedback(`"${prod.title}" removed.`);
+                              } catch (err) {
+                                setErrorMsg(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Could not delete product.'
+                                );
+                              } finally {
+                                setProductBusyId(null);
+                              }
+                            }}
+                            className="min-h-[36px] px-2.5 rounded-lg bg-[#B91C1C] text-white font-semibold cursor-pointer"
                           >
-                            <Trash2 size={14} />
-                            <span>Delete</span>
+                            Confirm
                           </button>
-                        ) : (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={async () => {
-                                setProductBusyId(prod.id);
-                                setErrorMsg('');
-                                try {
-                                  await onDeleteProduct(prod.id);
-                                  setConfirmDeleteProductId(null);
-                                  setFeedback(`"${prod.title}" removed.`);
-                                } catch (err) {
-                                  setErrorMsg(
-                                    err instanceof Error
-                                      ? err.message
-                                      : 'Could not delete product.'
-                                  );
-                                } finally {
-                                  setProductBusyId(null);
-                                }
-                              }}
-                              className="min-h-[36px] px-2.5 rounded-lg bg-[#B91C1C] text-white font-semibold cursor-pointer"
-                            >
-                              Confirm
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => setConfirmDeleteProductId(null)}
-                              className="min-h-[36px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-[#5E6266] cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteProductId(null)}
+                            className="min-h-[36px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-[#5E6266] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );

@@ -306,9 +306,9 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
       {notice && (
         <div
           role="status"
-          className="p-3.5 rounded-xl bg-[#FEF9EC] border border-[#F5E0A3] text-xs sm:text-sm text-[#78350F] flex items-start gap-2.5"
+          className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs sm:text-sm text-[#7F1D1D] flex items-start gap-2.5"
         >
-          <AlertCircle size={17} className="text-[#B45309] shrink-0 mt-0.5" />
+          <AlertCircle size={17} className="text-[#DC2626] shrink-0 mt-0.5" />
           <div className="space-y-1.5 flex-1">
             <p className="font-semibold text-[#181A1B]">{notice.message}</p>
             {notice.suggestInApp && (
