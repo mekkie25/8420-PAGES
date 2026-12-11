@@ -222,6 +222,7 @@ export interface ProviderProfile {
   hasExtraPriceFiles?: boolean;
   popularServiceIds?: string[];
   showRecentWorkInQuickView?: boolean;
+  createdAt?: string;
 }
 
 export type RequestStatus =
@@ -581,37 +582,49 @@ export interface SavedNumberEntry {
 export interface ProductWatchAlert {
   id: string;
   sourceProductId: string;
-  title: string;
+  title?: string;
+  sourceTitle?: string;
   category: string;
-  keywords: string[];
+  keywords: string | string[];
   maxPriceZar?: number;
   createdAt: string;
 }
 
 export type NotificationKind =
   | 'message'
-  | 'booking'
-  | 'quote'
-  | 'approval'
-  | 'product_alert'
-  | 'town_lead';
+  | 'booking_approved'
+  | 'booking_update'
+  | 'quote_reply'
+  | 'new_request'
+  | 'business_status'
+  | 'product_alert';
 
 export type NotificationTarget =
-  | { type: 'conversation'; conversationId: string }
-  | { type: 'customer_bookings'; requestId?: string }
-  | { type: 'provider_portal'; providerId?: string; tab?: 'requests' | 'profile' }
-  | { type: 'product'; productId: string }
-  | { type: 'provider'; providerId: string };
+  | {
+      kind: 'view';
+      view:
+        | 'messages'
+        | 'customer'
+        | 'provider'
+        | 'products'
+        | 'home'
+        | 'emergency'
+        | 'saved'
+        | 'notifications'
+        | 'onboarding';
+      conversationId?: string;
+      providerId?: string;
+    }
+  | { kind: 'product'; productId: string }
+  | { kind: 'provider'; providerId: string };
 
 export interface UserNotificationItem {
   id: string;
   kind: NotificationKind;
   title: string;
   body: string;
-  timestampLabel: string;
-  sortMs: number;
-  isRead: boolean;
-  actionLabel: string;
+  createdAt: string;
+  read: boolean;
   target: NotificationTarget;
 }
 
@@ -623,6 +636,13 @@ export interface UserSavedLibrary {
   dismissedNotificationKeys?: string[];
   updatedAt: string;
 }
+
+export type ColorSchemeId =
+  | 'classic-green'
+  | 'logo-navy-gold'
+  | 'coastal-teal'
+  | 'karoo-terracotta'
+  | 'midnight-indigo';
 
 export interface MarketplaceState {
   providers: ProviderProfile[];
@@ -642,5 +662,7 @@ export interface MarketplaceState {
   subscriptionMonthlyPriceZar: number;
   autoApproveListings?: boolean;
   autoApproveUpdatedAt?: string;
+  colorSchemeId?: ColorSchemeId;
+  emergencyNumbersVerifiedAt?: string;
 }
 

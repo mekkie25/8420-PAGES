@@ -9,6 +9,7 @@ import {
   PaginationBar,
 } from './PaginationControls';
 import { filterCategoriesSmart, getSmartProductScore } from '../utils/smartSearch';
+import { SafetyNoticeBanner } from './SafetyNoticeBanner';
 
 export type ProductSortOption =
   | 'newest'
@@ -193,6 +194,28 @@ interface ProductsMarketplaceProps {
   ) => void;
 }
 
+const PRODUCTS_VIEW_STATE_KEY = '8420_products_browse_state_v1';
+
+interface StoredProductsViewState {
+  searchText?: string;
+  selectedCategories?: string[];
+  selectedCondition?: 'All' | ProductCondition;
+  sortBy?: ProductSortOption;
+  showSold?: boolean;
+  currentPage?: number;
+}
+
+function readStoredProductsViewState(): StoredProductsViewState {
+  try {
+    const raw = sessionStorage.getItem(PRODUCTS_VIEW_STATE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
   products,
   sellerReviews,
@@ -202,13 +225,18 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
   onOpenSellModal,
   onSelectProduct,
 }) => {
-  const [searchText, setSearchText] = useState('');
-  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const initialStored = useMemo(() => readStoredProductsViewState(), []);
+  const [searchText, setSearchText] = useState(initialStored.searchText || '');
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(
+    Array.isArray(initialStored.selectedCategories) ? initialStored.selectedCategories : []
+  );
   const [catMenuOpen, setCatMenuOpen] = useState(false);
   const [catSearchText, setCatSearchText] = useState('');
-  const [selectedCondition, setSelectedCondition] = useState<'All' | ProductCondition>('All');
-  const [sortBy, setSortBy] = useState<ProductSortOption>('newest');
-  const [showSold, setShowSold] = useState(false);
+  const [selectedCondition, setSelectedCondition] = useState<'All' | ProductCondition>(
+    initialStored.selectedCondition || 'All'
+  );
+  const [sortBy, setSortBy] = useState<ProductSortOption>(initialStored.sortBy || 'newest');
+  const [showSold, setShowSold] = useState(Boolean(initialStored.showSold));
   const [browseMode, setBrowseMode] = useState<BrowseMode>(() => {
     try {
       return localStorage.getItem('8420_products_browse_mode') === 'continuous'
@@ -218,9 +246,32 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
       return 'paged';
     }
   });
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState(
+    typeof initialStored.currentPage === 'number' && initialStored.currentPage > 0
+      ? initialStored.currentPage
+      : 1
+  );
   const listingsSectionRef = useRef<HTMLDivElement | null>(null);
   const catDropdownRef = useRef<HTMLDivElement | null>(null);
+  const didMountFilterResetRef = useRef(false);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        PRODUCTS_VIEW_STATE_KEY,
+        JSON.stringify({
+          searchText,
+          selectedCategories,
+          selectedCondition,
+          sortBy,
+          showSold,
+          currentPage,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [searchText, selectedCategories, selectedCondition, sortBy, showSold, currentPage]);
 
   useEffect(() => {
     if (!catMenuOpen) return;
@@ -331,6 +382,10 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
   ]);
 
   useEffect(() => {
+    if (!didMountFilterResetRef.current) {
+      didMountFilterResetRef.current = true;
+      return;
+    }
     setCurrentPage(1);
   }, [searchText, selectedCategories, selectedCondition, sortBy, showSold]);
 
@@ -653,6 +708,8 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
           </div>
         </div>
       </section>
+
+      <SafetyNoticeBanner variant="marketplace" compact />
 
       {/* Listings Display Controls */}
       <div

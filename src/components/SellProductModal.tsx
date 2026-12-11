@@ -3,12 +3,17 @@ import {
   AlertTriangle,
   ArrowLeft,
   Camera,
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Eye,
+  GripVertical,
   LogIn,
   Mail,
   MapPin,
+  Maximize2,
   MessageCircle,
   MessageSquare,
   Pencil,
@@ -19,8 +24,9 @@ import {
 } from 'lucide-react';
 import { CustomerAccount, MarketplaceProduct, ProductCondition } from '../types';
 import { PRODUCT_CATEGORIES } from '../data/seedData';
-import { compressImageFile } from '../utils/imageCompress';
+import { compressImageFile, fitProductPhotosToBudget } from '../utils/imageCompress';
 import { checkProhibitedContent } from '../utils/contentModeration';
+import { validateEmailAddress, validatePhoneNumber } from '../utils/contactValidation';
 import { formatZarPrice, ProductCard } from './ProductsMarketplace';
 import { ImageCropModal } from './ImageCropModal';
 import { ContactInstructionsEditor } from './ContactInstructionsEditor';
@@ -56,6 +62,8 @@ interface SellProductModalProps {
   onUpdateProduct?: (productId: string, payload: SellProductPayload) => Promise<void>;
 }
 
+const MAX_PRODUCT_PHOTOS = 30;
+
 const PRESET_CONDITIONS: ProductCondition[] = [
   'New',
   'Like New',
@@ -77,6 +85,20 @@ const POSTMASBURG_AREAS = [
 ];
 
 const PRESET_AREAS = POSTMASBURG_AREAS.filter((a) => a !== 'Other / Plot near 8420');
+
+type PreviewFieldKey =
+  | 'title'
+  | 'price'
+  | 'category'
+  | 'condition'
+  | 'area'
+  | 'sellerName'
+  | 'description'
+  | 'contact'
+  | 'instructions';
+
+type PreviewImageSize = 'compact' | 'standard' | 'large';
+type PreviewImageFit = 'cover' | 'contain';
 
 export const SellProductModal: React.FC<SellProductModalProps> = ({
   customer,
@@ -207,6 +229,16 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [cropJob, setCropJob] = useState<{ src: string; targetIndex: number | null } | null>(null);
 
+  // Drag-and-drop photo ordering state (shared cleanly between Edit & Preview views)
+  const [dragPhotoIdx, setDragPhotoIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+
+  // Interactive Preview Ad editing & image sizing controls
+  const [activePreviewField, setActivePreviewField] = useState<PreviewFieldKey | null>(null);
+  const [previewSelectedIdx, setPreviewSelectedIdx] = useState(0);
+  const [previewImgSize, setPreviewImgSize] = useState<PreviewImageSize>('standard');
+  const [previewImgFit, setPreviewImgFit] = useState<PreviewImageFit>('cover');
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const readFileAsDataUrl = (file: File) =>
@@ -217,15 +249,40 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       reader.readAsDataURL(file);
     });
 
+  const reorderPhoto = (fromIdx: number, toIdx: number) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= photos.length ||
+      toIdx >= photos.length
+    ) {
+      return;
+    }
+    setPhotos((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+    if (previewSelectedIdx === fromIdx) {
+      setPreviewSelectedIdx(toIdx);
+    }
+  };
+
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setErrorMsg('');
-    const remaining = Math.max(0, 4 - photos.length);
+    const remaining = Math.max(0, MAX_PRODUCT_PHOTOS - photos.length);
     const picked = Array.from(files).slice(0, remaining);
-    if (picked.length === 0) return;
+    if (picked.length === 0) {
+      setErrorMsg(`Maximum of ${MAX_PRODUCT_PHOTOS} photos reached.`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
 
-    if (picked.length === 1) {
+    if (picked.length === 1 && photos.length < 6) {
       setCompressing(true);
       try {
         const rawUrl = await readFileAsDataUrl(picked[0]);
@@ -241,12 +298,19 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
 
     setCompressing(true);
     try {
+      const projectedCount = photos.length + picked.length;
+      const perMaxDim = projectedCount > 15 ? 420 : projectedCount > 6 ? 500 : 620;
+      const perMaxBytes = projectedCount > 15 ? 21000 : projectedCount > 6 ? 48000 : 110000;
+
       const compressedList: string[] = [];
       for (const file of picked) {
-        const dataUrl = await compressImageFile(file, 640, 0.65);
+        const dataUrl = await compressImageFile(file, perMaxDim, 0.62, perMaxBytes);
         compressedList.push(dataUrl);
       }
-      setPhotos((prev) => [...prev, ...compressedList].slice(0, 4));
+      const fitted = await fitProductPhotosToBudget(
+        [...photos, ...compressedList].slice(0, MAX_PRODUCT_PHOTOS)
+      );
+      setPhotos(fitted);
     } catch {
       setErrorMsg('One of the photos could not be read. Please try a JPG or PNG photo.');
     } finally {
@@ -303,20 +367,38 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       return null;
     }
 
-    if (allowCall && sellerPhone.trim().length < 7) {
-      setErrorMsg('Please enter a valid phone call number, or untick Phone Call.');
-      return null;
+    if (allowCall) {
+      const phoneCheck = validatePhoneNumber(sellerPhone, {
+        required: true,
+        label: 'Phone call number',
+      });
+      if (!phoneCheck.valid) {
+        setErrorMsg(phoneCheck.error || 'Please enter a valid phone call number, or untick Phone Call.');
+        return null;
+      }
     }
 
     const effectiveWa = (sellerWhatsApp.trim() || sellerPhone.trim()).slice(0, 30);
-    if (allowWhatsApp && effectiveWa.replace(/\D/g, '').length < 9) {
-      setErrorMsg('Please enter a valid WhatsApp number (at least 9 digits), or untick WhatsApp.');
-      return null;
+    if (allowWhatsApp) {
+      const waCheck = validatePhoneNumber(effectiveWa, {
+        required: true,
+        label: 'WhatsApp number',
+      });
+      if (!waCheck.valid) {
+        setErrorMsg(waCheck.error || 'Please enter a valid WhatsApp number, or untick WhatsApp.');
+        return null;
+      }
     }
 
-    if (allowEmail && (!sellerEmail.trim().includes('@') || !sellerEmail.trim().includes('.'))) {
-      setErrorMsg('Please enter a valid email address, or untick Email.');
-      return null;
+    if (allowEmail) {
+      const emailCheck = validateEmailAddress(sellerEmail, {
+        required: true,
+        label: 'Email address',
+      });
+      if (!emailCheck.valid) {
+        setErrorMsg(emailCheck.error || 'Please enter a valid email address, or untick Email.');
+        return null;
+      }
     }
 
     const finalCategory =
@@ -373,10 +455,7 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
 
   const handleOpenPreview = () => {
     setErrorMsg('');
-    if (title.trim().length < 2) {
-      setErrorMsg('Add an item title first so we can generate your live ad preview.');
-      return;
-    }
+    setActivePreviewField(null);
     setViewMode('preview');
   };
 
@@ -389,10 +468,12 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
 
     setSubmitting(true);
     try {
+      const fittedPhotos = await fitProductPhotosToBudget(payload.photos);
+      const safePayload: SellProductPayload = { ...payload, photos: fittedPhotos };
       if (isEditing && editingProduct && onUpdateProduct) {
-        await onUpdateProduct(editingProduct.id, payload);
+        await onUpdateProduct(editingProduct.id, safePayload);
       } else {
-        await onSubmitProduct(payload);
+        await onSubmitProduct(safePayload);
       }
     } catch (err) {
       setErrorMsg(
@@ -412,6 +493,19 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     e.preventDefault();
     await executePublish();
   };
+
+  const phoneLiveCheck =
+    allowCall && sellerPhone.trim().length > 0
+      ? validatePhoneNumber(sellerPhone, { required: false, label: 'Phone call number' })
+      : { valid: true };
+  const waLiveCheck =
+    allowWhatsApp && sellerWhatsApp.trim().length > 0
+      ? validatePhoneNumber(sellerWhatsApp, { required: false, label: 'WhatsApp number' })
+      : { valid: true };
+  const emailLiveCheck =
+    allowEmail && sellerEmail.trim().length > 0
+      ? validateEmailAddress(sellerEmail, { required: false, label: 'Email address' })
+      : { valid: true };
 
   const previewFinalCategory =
     category === 'Other' && customCategory.trim().length >= 2
@@ -451,6 +545,142 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     contactInstructions: contactInstructions.trim(),
   };
 
+  const safePreviewPhotoIdx = Math.min(previewSelectedIdx, Math.max(0, photos.length - 1));
+  const previewHeroHeightClass =
+    previewImgSize === 'compact'
+      ? 'h-44 sm:h-48'
+      : previewImgSize === 'large'
+      ? 'h-72 sm:h-96'
+      : 'aspect-[4/3] max-h-72';
+
+  const renderPhotoCardGrid = (inPreview: boolean) => (
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      {photos.map((src, idx) => {
+        const isDragging = dragPhotoIdx === idx;
+        const isDragTarget = dragOverIdx === idx && dragPhotoIdx !== null && dragPhotoIdx !== idx;
+        return (
+          <div
+            key={`${idx}-${src.slice(0, 24)}`}
+            draggable
+            onDragStart={() => {
+              setDragPhotoIdx(idx);
+              setDragOverIdx(idx);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (dragOverIdx !== idx) setDragOverIdx(idx);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragPhotoIdx !== null && dragPhotoIdx !== idx) {
+                reorderPhoto(dragPhotoIdx, idx);
+              }
+              setDragPhotoIdx(null);
+              setDragOverIdx(null);
+            }}
+            onDragEnd={() => {
+              setDragPhotoIdx(null);
+              setDragOverIdx(null);
+            }}
+            className={`rounded-xl overflow-hidden border bg-[#FAF9F6] flex flex-col transition-all select-none ${
+              isDragging
+                ? 'opacity-45 border-[#1B5E3F] scale-[0.98]'
+                : isDragTarget
+                ? 'border-2 border-[#1B5E3F] ring-2 ring-[#1B5E3F]/25'
+                : 'border-[#E5E3DC]'
+            }`}
+          >
+            <div
+              onClick={() => {
+                if (inPreview) setPreviewSelectedIdx(idx);
+              }}
+              className={`aspect-[4/3] w-full overflow-hidden bg-[#F3F2EE] relative group cursor-grab active:cursor-grabbing`}
+            >
+              <img
+                src={src}
+                alt={`Item photo ${idx + 1}`}
+                className={`w-full h-full ${
+                  inPreview && previewImgFit === 'contain' ? 'object-contain bg-[#FAF9F6]' : 'object-cover'
+                }`}
+              />
+              <span
+                className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold shadow-xs inline-flex items-center gap-0.5 ${
+                  idx === 0
+                    ? 'bg-[#1B5E3F] text-white'
+                    : 'bg-black/65 text-white'
+                }`}
+              >
+                <GripVertical size={10} />
+                <span>{idx === 0 ? 'Cover' : `#${idx + 1}`}</span>
+              </span>
+            </div>
+
+            <div className="px-1.5 py-1.5 bg-white border-t border-[#E5E3DC] flex items-center justify-between gap-1">
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={idx === 0}
+                  onClick={() => reorderPhoto(idx, idx - 1)}
+                  className="w-6 h-6 rounded-md border border-[#E5E3DC] disabled:opacity-30 flex items-center justify-center text-[#181A1B] hover:border-[#1B5E3F] cursor-pointer"
+                  aria-label={`Move photo ${idx + 1} earlier`}
+                  title="Move left"
+                >
+                  <ChevronLeft size={12} />
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === photos.length - 1}
+                  onClick={() => reorderPhoto(idx, idx + 1)}
+                  className="w-6 h-6 rounded-md border border-[#E5E3DC] disabled:opacity-30 flex items-center justify-center text-[#181A1B] hover:border-[#1B5E3F] cursor-pointer"
+                  aria-label={`Move photo ${idx + 1} later`}
+                  title="Move right"
+                >
+                  <ChevronRight size={12} />
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCropJob({ src, targetIndex: idx })}
+                  className="h-6 px-1.5 rounded-md bg-[#FAF9F6] hover:border-[#1B5E3F] border border-[#D4D0C5] text-[#181A1B] text-[10px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                  aria-label={`Adjust photo ${idx + 1}`}
+                  title="Rotate, flip, zoom, or crop"
+                >
+                  <SlidersHorizontal size={10} />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                  className="w-6 h-6 rounded-md bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] flex items-center justify-center cursor-pointer"
+                  aria-label={`Delete photo ${idx + 1}`}
+                  title={`Delete photo ${idx + 1}`}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      {photos.length < MAX_PRODUCT_PHOTOS && (
+        <button
+          type="button"
+          disabled={compressing}
+          onClick={() => fileInputRef.current?.click()}
+          className="aspect-[4/3] rounded-xl border-2 border-dashed border-[#C9C5B9] hover:border-[#1B5E3F] bg-[#FAF9F6] flex flex-col items-center justify-center gap-1 text-xs font-semibold text-[#42464A] p-2 cursor-pointer"
+        >
+          <Camera size={20} className="text-[#1B5E3F]" />
+          <span>{compressing ? 'Adding...' : 'Add Photos'}</span>
+          <span className="text-[10px] font-normal text-[#6B7075]">
+            {photos.length}/{MAX_PRODUCT_PHOTOS}
+          </span>
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
@@ -458,6 +688,15 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       aria-modal="true"
       aria-label={isEditing ? 'Edit marketplace ad' : 'Post an item for sale for free'}
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={handlePhotoUpload}
+        className="hidden"
+      />
+
       <div className="bg-white w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#E5E3DC] shadow-2xl">
         <div className="sticky top-0 z-10 bg-white border-b border-[#E5E3DC] px-4 sm:px-6 py-4 space-y-3">
           <div className="flex items-start justify-between gap-4">
@@ -502,7 +741,7 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
               }`}
             >
               <Eye size={14} />
-              <span>Preview Ad</span>
+              <span>Interactive Preview Ad</span>
             </button>
           </div>
         </div>
@@ -516,12 +755,12 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
               </div>
             )}
 
-            <div className="p-3.5 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] flex items-start justify-between gap-3">
+            <div className="p-3.5 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs sm:text-sm text-[#1B5E3F]">
-                <p className="font-semibold">Live Marketplace Preview</p>
+                <p className="font-semibold">Interactive Live Marketplace Preview</p>
                 <p className="text-[#2D4A3A] mt-0.5">
-                  This is how buyers in Postmasburg will see your advert before you{' '}
-                  {isEditing ? 'save changes' : 'publish it'}.
+                  Click any detail (title, price, category, condition, area, description, or contact
+                  note) to edit it directly here, or drag photos to change your Cover &amp; order.
                 </p>
               </div>
             </div>
@@ -529,103 +768,506 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
             {/* Grid Card Preview */}
             <div className="space-y-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
-                1. How it looks in the Buy &amp; Sell list
+                1. How it looks in the Buy &amp; Sell list (Photo 1 is Cover)
               </p>
               <div className="max-w-[280px]">
                 <ProductCard product={previewProduct} onSelect={() => {}} />
               </div>
             </div>
 
-            {/* Full Ad Page Preview */}
-            <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
-                2. Full Ad Details View
-              </p>
+            {/* Interactive Full Ad Page Preview */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
+                  2. Full Ad Details View (Click anything to edit)
+                </p>
+
+                {/* Preview Image Size & Fit Controls */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#5E6266] mr-0.5">
+                    <Maximize2 size={12} />
+                    <span>Image Preview:</span>
+                  </span>
+                  {(['compact', 'standard', 'large'] as PreviewImageSize[]).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setPreviewImgSize(sz)}
+                      className={`px-2 py-1 rounded-lg border font-semibold capitalize cursor-pointer ${
+                        previewImgSize === sz
+                          ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                          : 'bg-white border-[#D4D0C5] text-[#42464A] hover:border-[#181A1B]'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewImgFit((prev) => (prev === 'cover' ? 'contain' : 'cover'))
+                    }
+                    className="px-2 py-1 rounded-lg border border-[#D4D0C5] bg-white hover:border-[#1B5E3F] font-semibold text-[#181A1B] cursor-pointer"
+                    title="Switch between cropped fill and full uncropped photo"
+                  >
+                    Fit: {previewImgFit === 'cover' ? 'Fill Crop' : 'Full Photo'}
+                  </button>
+                </div>
+              </div>
+
               <div className="bg-white rounded-2xl border border-[#E5E3DC] p-4 sm:p-5 space-y-4">
-                {previewProduct.photos.length > 0 ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {previewProduct.photos.map((src, idx) => (
+                {/* Interactive Photo Stage + Drag-to-Reorder Strip */}
+                <div className="space-y-3">
+                  {photos.length > 0 ? (
+                    <>
                       <div
-                        key={idx}
-                        className="aspect-[4/3] rounded-xl overflow-hidden border border-[#E5E3DC] bg-[#FAF9F6]"
+                        className={`${previewHeroHeightClass} w-full rounded-2xl overflow-hidden border border-[#E5E3DC] bg-[#EFECE6] relative flex items-center justify-center transition-all`}
                       >
                         <img
-                          src={src}
-                          alt={`Preview ${idx + 1}`}
-                          className="w-full h-full object-cover"
+                          src={photos[safePreviewPhotoIdx] || photos[0]}
+                          alt={`Hero preview ${safePreviewPhotoIdx + 1}`}
+                          className={`w-full h-full ${
+                            previewImgFit === 'contain' ? 'object-contain' : 'object-cover'
+                          }`}
                         />
+                        <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-black/70 text-white text-[11px] font-semibold">
+                          Photo {safePreviewPhotoIdx + 1} of {photos.length} ({previewImgSize} ·{' '}
+                          {previewImgFit === 'cover' ? 'Fill' : 'Full'})
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="p-4 rounded-xl bg-[#FAF9F6] border border-dashed border-[#D4D0C5] text-xs text-[#5E6266] flex items-center gap-2">
-                    <Camera size={16} />
-                    <span>No photos added yet — buyers respond faster to ads with clear photos.</span>
-                  </div>
-                )}
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-medium text-[#5E6266]">
+                          Drag any photo below (or use arrows) to reorder — click a tile to test it
+                          in the main frame above:
+                        </p>
+                        {renderPhotoCardGrid(true)}
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="w-full p-5 rounded-xl bg-[#FAF9F6] border-2 border-dashed border-[#D4D0C5] hover:border-[#1B5E3F] text-xs text-[#5E6266] flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Camera size={16} className="text-[#1B5E3F]" />
+                      <span>No photos added yet — click here to upload up to 30 photos.</span>
+                    </button>
+                  )}
+                </div>
 
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#F0EEE8] pb-3">
-                  <div>
-                    <p className="text-xs font-medium text-[#5E6266]">
-                      {previewProduct.category} · {previewProduct.condition}
-                    </p>
-                    <h3 className="font-display text-xl font-bold text-[#181A1B] mt-0.5">
-                      {previewProduct.title}
-                    </h3>
-                    <p className="text-xs text-[#5E6266] mt-1 inline-flex items-center gap-1">
-                      <MapPin size={13} className="text-[#1B5E3F]" />
-                      <span>
-                        {previewProduct.area} · Seller: {previewProduct.sellerName}
-                      </span>
-                    </p>
+                {/* Interactive Category, Condition, Title, Area, Seller & Price */}
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#F0EEE8] pb-4">
+                  <div className="space-y-2 flex-1 min-w-[210px]">
+                    {/* Category & Condition inline pills */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activePreviewField === 'category' ? (
+                        <div className="flex flex-wrap items-center gap-1.5 bg-[#FAF9F6] p-1.5 rounded-xl border border-[#1B5E3F]">
+                          <select
+                            value={category}
+                            onChange={(e) => setCategory(e.target.value)}
+                            className="min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs font-medium"
+                          >
+                            {PRODUCT_CATEGORIES.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                          {category === 'Other' && (
+                            <input
+                              type="text"
+                              value={customCategory}
+                              onChange={(e) => setCustomCategory(e.target.value)}
+                              placeholder="Custom category"
+                              className="min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs w-36"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setActivePreviewField(null)}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-[#1B5E3F] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check size={12} /> Done
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActivePreviewField('category')}
+                          className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] hover:bg-[#EEF5F0] border border-[#E5E3DC] hover:border-[#1B5E3F] text-xs font-medium text-[#5E6266] hover:text-[#1B5E3F] inline-flex items-center gap-1 cursor-pointer"
+                          title="Click to change category"
+                        >
+                          <span>{previewProduct.category}</span>
+                          <Pencil size={10} />
+                        </button>
+                      )}
+
+                      {activePreviewField === 'condition' ? (
+                        <div className="flex flex-wrap items-center gap-1.5 bg-[#FAF9F6] p-1.5 rounded-xl border border-[#1B5E3F]">
+                          <select
+                            value={conditionChoice}
+                            onChange={(e) => setConditionChoice(e.target.value)}
+                            className="min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs font-medium"
+                          >
+                            {PRESET_CONDITIONS.map((cond) => (
+                              <option key={cond} value={cond}>
+                                {cond}
+                              </option>
+                            ))}
+                            <option value="Custom">Custom</option>
+                          </select>
+                          {conditionChoice === 'Custom' && (
+                            <input
+                              type="text"
+                              value={customCondition}
+                              onChange={(e) => setCustomCondition(e.target.value)}
+                              placeholder="Condition"
+                              className="min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs w-32"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setActivePreviewField(null)}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-[#1B5E3F] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check size={12} /> Done
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActivePreviewField('condition')}
+                          className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] hover:bg-[#EEF5F0] border border-[#E5E3DC] hover:border-[#1B5E3F] text-xs font-medium text-[#5E6266] hover:text-[#1B5E3F] inline-flex items-center gap-1 cursor-pointer"
+                          title="Click to change condition"
+                        >
+                          <span>{previewProduct.condition}</span>
+                          <Pencil size={10} />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Interactive Title */}
+                    {activePreviewField === 'title' ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          autoFocus
+                          maxLength={120}
+                          value={title}
+                          onChange={(e) => setTitle(e.target.value)}
+                          placeholder="Item title"
+                          className="flex-1 min-h-[40px] px-3 rounded-xl border-2 border-[#1B5E3F] text-base font-bold text-[#181A1B]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setActivePreviewField(null)}
+                          className="min-h-[40px] px-3 rounded-xl bg-[#1B5E3F] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActivePreviewField('title')}
+                        className="group text-left flex items-center gap-2 rounded-lg hover:bg-[#FAF9F6] px-1.5 py-0.5 -ml-1.5 cursor-pointer"
+                        title="Click to edit title"
+                      >
+                        <h3 className="font-display text-xl font-bold text-[#181A1B]">
+                          {previewProduct.title}
+                        </h3>
+                        <Pencil size={14} className="text-[#5E6266] opacity-60 group-hover:opacity-100 shrink-0" />
+                      </button>
+                    )}
+
+                    {/* Interactive Area & Seller */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E6266]">
+                      {activePreviewField === 'area' ? (
+                        <div className="flex flex-wrap items-center gap-1.5 bg-[#FAF9F6] p-1.5 rounded-xl border border-[#1B5E3F]">
+                          <select
+                            value={areaChoice}
+                            onChange={(e) => setAreaChoice(e.target.value)}
+                            className="min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs"
+                          >
+                            {POSTMASBURG_AREAS.map((a) => (
+                              <option key={a} value={a}>
+                                {a}
+                              </option>
+                            ))}
+                          </select>
+                          {areaChoice === 'Other / Plot near 8420' && (
+                            <input
+                              type="text"
+                              value={customArea}
+                              onChange={(e) => setCustomArea(e.target.value)}
+                              placeholder="Suburb / plot"
+                              className="min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs w-36"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setActivePreviewField(null)}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-[#1B5E3F] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Done
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActivePreviewField('area')}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg hover:bg-[#EEF5F0] border border-transparent hover:border-[#C6DFCD] cursor-pointer"
+                          title="Click to change area"
+                        >
+                          <MapPin size={13} className="text-[#1B5E3F]" />
+                          <span>{previewProduct.area}</span>
+                          <Pencil size={10} />
+                        </button>
+                      )}
+
+                      <span>·</span>
+
+                      {activePreviewField === 'sellerName' ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={80}
+                            value={sellerName}
+                            onChange={(e) => setSellerName(e.target.value)}
+                            placeholder="Your name"
+                            className="min-h-[32px] px-2 rounded-lg border border-[#1B5E3F] text-xs w-40"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setActivePreviewField(null)}
+                            className="min-h-[32px] px-2 rounded-lg bg-[#1B5E3F] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Done
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActivePreviewField('sellerName')}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg hover:bg-[#EEF5F0] border border-transparent hover:border-[#C6DFCD] cursor-pointer"
+                          title="Click to change seller name"
+                        >
+                          <span>Seller: {previewProduct.sellerName}</span>
+                          <Pencil size={10} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-right">
-                    {previewProduct.previousPriceZar && (
-                      <p className="text-sm text-[#6B7075] line-through tabular-nums">
-                        {formatZarPrice(previewProduct.previousPriceZar)}
+
+                  {/* Interactive Price */}
+                  <div className="text-right shrink-0">
+                    {activePreviewField === 'price' ? (
+                      <div className="p-2.5 rounded-xl bg-[#FAF9F6] border-2 border-[#1B5E3F] space-y-2 text-left w-52">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-bold text-[#5E6266]">R</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000000}
+                            disabled={isFree}
+                            value={isFree ? '0' : priceInput}
+                            onChange={(e) => setPriceInput(e.target.value)}
+                            className="w-full min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-sm font-bold tabular-nums"
+                          />
+                        </div>
+                        <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isFree}
+                            onChange={(e) => setIsFree(e.target.checked)}
+                            className="accent-[#1B5E3F]"
+                          />
+                          <span>Free (R0)</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setActivePreviewField(null)}
+                          className="w-full min-h-[32px] rounded-lg bg-[#1B5E3F] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActivePreviewField('price')}
+                        className="group text-right px-2.5 py-1.5 rounded-xl hover:bg-[#EEF5F0] border border-transparent hover:border-[#C6DFCD] cursor-pointer"
+                        title="Click to change price"
+                      >
+                        {previewProduct.previousPriceZar && (
+                          <p className="text-sm text-[#6B7075] line-through tabular-nums">
+                            {formatZarPrice(previewProduct.previousPriceZar)}
+                          </p>
+                        )}
+                        <p className="font-display text-2xl font-bold text-[#1B5E3F] tabular-nums inline-flex items-center gap-1.5">
+                          <span>{formatZarPrice(previewProduct.priceZar)}</span>
+                          <Pencil size={13} className="opacity-60 group-hover:opacity-100" />
+                        </p>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Interactive Description */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
+                      Description
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActivePreviewField((f) => (f === 'description' ? null : 'description'))
+                      }
+                      className="text-xs font-semibold text-[#1B5E3F] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Pencil size={11} />
+                      <span>{activePreviewField === 'description' ? 'Done' : 'Edit'}</span>
+                    </button>
+                  </div>
+                  {activePreviewField === 'description' ? (
+                    <textarea
+                      rows={3}
+                      maxLength={1000}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Size, age, pickup/delivery details..."
+                      className="w-full px-3 py-2 rounded-xl border-2 border-[#1B5E3F] text-sm text-[#181A1B]"
+                    />
+                  ) : (
+                    <div
+                      onClick={() => setActivePreviewField('description')}
+                      className="p-2.5 rounded-xl hover:bg-[#FAF9F6] border border-transparent hover:border-[#E5E3DC] cursor-pointer"
+                    >
+                      <p className="text-sm text-[#2D3134] leading-relaxed whitespace-pre-line">
+                        {previewProduct.description}
                       </p>
-                    )}
-                    <p className="font-display text-2xl font-bold text-[#1B5E3F] tabular-nums">
-                      {formatZarPrice(previewProduct.priceZar)}
+                    </div>
+                  )}
+                </div>
+
+                {/* Interactive Contact Options & Special Message */}
+                <div className="pt-3 border-t border-[#F0EEE8] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#181A1B]">
+                      Active contact options for buyers
                     </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActivePreviewField((f) => (f === 'contact' ? null : 'contact'))
+                      }
+                      className="text-xs font-semibold text-[#1B5E3F] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Pencil size={11} />
+                      <span>{activePreviewField === 'contact' ? 'Done' : 'Edit contact'}</span>
+                    </button>
                   </div>
-                </div>
 
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
-                    Description
-                  </p>
-                  <p className="text-sm text-[#2D3134] leading-relaxed whitespace-pre-line">
-                    {previewProduct.description}
-                  </p>
-                </div>
+                  {activePreviewField === 'contact' ? (
+                    <div className="p-3 rounded-xl bg-[#FAF9F6] border border-[#1B5E3F] space-y-2.5 text-xs">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <label className="flex items-center gap-1.5 font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={allowInAppChat}
+                            onChange={(e) => setAllowInAppChat(e.target.checked)}
+                            className="accent-[#1B5E3F]"
+                          />
+                          <span>In-App Chat</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={allowCall}
+                            onChange={(e) => setAllowCall(e.target.checked)}
+                            className="accent-[#1B5E3F]"
+                          />
+                          <span>Phone Call</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={allowWhatsApp}
+                            onChange={(e) => setAllowWhatsApp(e.target.checked)}
+                            className="accent-[#1B5E3F]"
+                          />
+                          <span>WhatsApp</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={allowEmail}
+                            onChange={(e) => setAllowEmail(e.target.checked)}
+                            className="accent-[#1B5E3F]"
+                          />
+                          <span>Email</span>
+                        </label>
+                      </div>
+                      {allowCall && (
+                        <input
+                          type="tel"
+                          value={sellerPhone}
+                          onChange={(e) => setSellerPhone(e.target.value)}
+                          placeholder="Phone call number (e.g. 082 123 4567)"
+                          className="w-full min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-xs"
+                        />
+                      )}
+                      {allowWhatsApp && (
+                        <input
+                          type="tel"
+                          value={sellerWhatsApp}
+                          onChange={(e) => {
+                            setSellerWhatsApp(e.target.value);
+                            setWhatsAppCustomEdited(true);
+                          }}
+                          placeholder="WhatsApp number (e.g. 082 123 4567)"
+                          className="w-full min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-xs"
+                        />
+                      )}
+                      {allowEmail && (
+                        <input
+                          type="email"
+                          value={sellerEmail}
+                          onChange={(e) => setSellerEmail(e.target.value)}
+                          placeholder="Email address (e.g. you@gmail.com)"
+                          className="w-full min-h-[36px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-xs"
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      onClick={() => setActivePreviewField('contact')}
+                      className="flex flex-wrap gap-2 text-xs cursor-pointer"
+                    >
+                      {allowInAppChat && (
+                        <span className="px-2.5 py-1 rounded-lg bg-[#EEF5F0] text-[#1B5E3F] font-medium inline-flex items-center gap-1">
+                          <MessageSquare size={12} /> In-App Chat
+                        </span>
+                      )}
+                      {allowCall && (
+                        <span className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[#181A1B] font-medium inline-flex items-center gap-1">
+                          <Phone size={12} /> Call ({sellerPhone || 'number needed'})
+                        </span>
+                      )}
+                      {allowWhatsApp && (
+                        <span className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[#181A1B] font-medium inline-flex items-center gap-1">
+                          <MessageCircle size={12} /> WhatsApp ({previewEffectiveWa || 'number needed'})
+                        </span>
+                      )}
+                      {allowEmail && sellerEmail.trim() && (
+                        <span className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[#181A1B] font-medium inline-flex items-center gap-1">
+                          <Mail size={12} /> Email ({sellerEmail.trim()})
+                        </span>
+                      )}
+                    </div>
+                  )}
 
-                <div className="pt-3 border-t border-[#F0EEE8] space-y-2">
-                  <p className="text-xs font-semibold text-[#181A1B]">
-                    Active contact options for buyers
-                  </p>
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    {allowInAppChat && (
-                      <span className="px-2.5 py-1 rounded-lg bg-[#EEF5F0] text-[#1B5E3F] font-medium inline-flex items-center gap-1">
-                        <MessageSquare size={12} /> In-App Chat
-                      </span>
-                    )}
-                    {allowCall && (
-                      <span className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[#181A1B] font-medium inline-flex items-center gap-1">
-                        <Phone size={12} /> Call ({sellerPhone || 'number needed'})
-                      </span>
-                    )}
-                    {allowWhatsApp && (
-                      <span className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[#181A1B] font-medium inline-flex items-center gap-1">
-                        <MessageCircle size={12} /> WhatsApp ({previewEffectiveWa || 'number needed'})
-                      </span>
-                    )}
-                    {allowEmail && sellerEmail.trim() && (
-                      <span className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E5E3DC] text-[#181A1B] font-medium inline-flex items-center gap-1">
-                        <Mail size={12} /> Email ({sellerEmail.trim()})
-                      </span>
-                    )}
-                  </div>
                   {restrictContactHours && (
                     <p className="text-xs text-[#5E6266] inline-flex items-center gap-1.5">
                       <Clock size={12} />
@@ -634,13 +1276,53 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                       </span>
                     </p>
                   )}
-                  {contactInstructions.trim().length > 0 && (
-                    <div className="mt-2 p-3 rounded-xl bg-[#FAF9F6] border border-[#DCE8E0] text-xs space-y-1">
-                      <p className="font-semibold text-[#1B5E3F]">Special contact message</p>
+
+                  {activePreviewField === 'instructions' ? (
+                    <div className="pt-1">
+                      <ContactInstructionsEditor
+                        value={contactInstructions}
+                        onChange={setContactInstructions}
+                        userInfo={{
+                          name: sellerName,
+                          phone: sellerPhone || sellerWhatsApp,
+                          email: allowEmail ? sellerEmail : '',
+                          area: previewArea,
+                          hoursLabel: restrictContactHours
+                            ? `${contactStartTime}–${contactEndTime}`
+                            : undefined,
+                          contextTitle: title,
+                          mode: 'product',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setActivePreviewField(null)}
+                        className="mt-2 min-h-[34px] px-3 rounded-lg bg-[#1B5E3F] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Done editing note
+                      </button>
+                    </div>
+                  ) : contactInstructions.trim().length > 0 ? (
+                    <div
+                      onClick={() => setActivePreviewField('instructions')}
+                      className="mt-2 p-3 rounded-xl bg-[#FAF9F6] border border-[#DCE8E0] hover:border-[#1B5E3F] text-xs space-y-1 cursor-pointer"
+                    >
+                      <p className="font-semibold text-[#1B5E3F] inline-flex items-center gap-1">
+                        <span>Special contact message</span>
+                        <Pencil size={10} />
+                      </p>
                       <p className="text-[#181A1B] whitespace-pre-line">
                         {contactInstructions.trim()}
                       </p>
                     </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActivePreviewField('instructions')}
+                      className="text-xs font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+                    >
+                      + Add special contact message for buyers
+                    </button>
                   )}
                 </div>
               </div>
@@ -653,7 +1335,7 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                 className="min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-white text-sm font-semibold text-[#181A1B] inline-flex items-center gap-2 cursor-pointer"
               >
                 <ArrowLeft size={16} />
-                <span>Back to Edit</span>
+                <span>Back to Full Form</span>
               </button>
 
               <button
@@ -686,78 +1368,25 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
               </div>
             )}
 
-            {/* Photos Upload */}
+            {/* Photos Upload (Up to 30, Drag-to-Reorder) */}
             <div className="space-y-2.5">
-              <label className="block text-sm font-semibold text-[#181A1B]">
-                Photos (up to 4 photos)
-              </label>
-              <p className="text-xs text-[#5E6266]">
-                Clear daylight photos help your item sell faster.
-              </p>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={handlePhotoUpload}
-                className="hidden"
-              />
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {photos.map((src, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-xl overflow-hidden border border-[#E5E3DC] bg-[#FAF9F6] flex flex-col"
-                  >
-                    <div className="aspect-[4/3] w-full overflow-hidden bg-[#F3F2EE]">
-                      <img
-                        src={src}
-                        alt={`Item photo ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <div className="px-2 py-1.5 bg-white border-t border-[#E5E3DC] flex items-center justify-between gap-1.5">
-                      <span className="text-[11px] font-medium text-[#5E6266] truncate">
-                        Photo {idx + 1}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setCropJob({ src, targetIndex: idx })}
-                          className="h-7 px-2 rounded-lg bg-[#FAF9F6] hover:border-[#1B5E3F] border border-[#D4D0C5] text-[#181A1B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                          aria-label={`Adjust photo ${idx + 1}`}
-                          title="Rotate, flip, zoom, or crop"
-                        >
-                          <SlidersHorizontal size={11} />
-                          <span>Adjust</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
-                          className="w-7 h-7 rounded-lg bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] flex items-center justify-center cursor-pointer"
-                          aria-label={`Delete photo ${idx + 1}`}
-                          title={`Delete photo ${idx + 1}`}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-
-                {photos.length < 4 && (
-                  <button
-                    type="button"
-                    disabled={compressing}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="aspect-[4/3] rounded-xl border-2 border-dashed border-[#C9C5B9] hover:border-[#1B5E3F] bg-[#FAF9F6] flex flex-col items-center justify-center gap-1.5 text-xs font-semibold text-[#42464A] p-2 cursor-pointer"
-                  >
-                    <Camera size={22} className="text-[#1B5E3F]" />
-                    <span>{compressing ? 'Adding...' : 'Add Photo'}</span>
-                  </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-sm font-semibold text-[#181A1B]">
+                  Photos (up to {MAX_PRODUCT_PHOTOS} photos · {photos.length}/{MAX_PRODUCT_PHOTOS}{' '}
+                  added)
+                </label>
+                {photos.length > 1 && (
+                  <span className="text-[11px] font-medium text-[#1B5E3F]">
+                    Drag cards or use arrows to choose display order (#1 = Cover)
+                  </span>
                 )}
               </div>
+              <p className="text-xs text-[#5E6266]">
+                Clear daylight photos help your item sell faster. You can select multiple pictures
+                at once.
+              </p>
+
+              {renderPhotoCardGrid(false)}
             </div>
 
             {/* Item Title */}
@@ -1046,8 +1675,15 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                           }
                         }}
                         placeholder="e.g. 082 123 4567"
-                        className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm text-[#181A1B]"
+                        className={`w-full min-h-[42px] px-3.5 rounded-xl border text-sm text-[#181A1B] ${
+                          !phoneLiveCheck.valid ? 'border-[#DC2626] bg-[#FEF2F2]/40' : 'border-[#D4D0C5]'
+                        }`}
                       />
+                      {!phoneLiveCheck.valid && phoneLiveCheck.error && (
+                        <p className="text-[11px] font-medium text-[#B91C1C]">
+                          {phoneLiveCheck.error}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -1081,8 +1717,13 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                           setWhatsAppCustomEdited(true);
                         }}
                         placeholder="e.g. 082 123 4567"
-                        className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm text-[#181A1B]"
+                        className={`w-full min-h-[42px] px-3.5 rounded-xl border text-sm text-[#181A1B] ${
+                          !waLiveCheck.valid ? 'border-[#DC2626] bg-[#FEF2F2]/40' : 'border-[#D4D0C5]'
+                        }`}
                       />
+                      {!waLiveCheck.valid && waLiveCheck.error && (
+                        <p className="text-[11px] font-medium text-[#B91C1C]">{waLiveCheck.error}</p>
+                      )}
                       <p className="text-[11px] text-[#5E6266]">
                         Automatically uses your cellphone number — you can edit this if your WhatsApp number is different.
                       </p>
@@ -1101,9 +1742,16 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                         maxLength={160}
                         value={sellerEmail}
                         onChange={(e) => setSellerEmail(e.target.value)}
-                        placeholder="you@example.com"
-                        className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                        placeholder="you@gmail.com"
+                        className={`w-full min-h-[42px] px-3.5 rounded-xl border bg-white text-sm text-[#181A1B] ${
+                          !emailLiveCheck.valid ? 'border-[#DC2626] bg-[#FEF2F2]/40' : 'border-[#D4D0C5]'
+                        }`}
                       />
+                      {!emailLiveCheck.valid && emailLiveCheck.error && (
+                        <p className="text-[11px] font-medium text-[#B91C1C]">
+                          {emailLiveCheck.error}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1179,17 +1827,31 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
               />
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] flex items-start gap-2.5">
+            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] flex items-start gap-2.5 leading-relaxed">
               <AlertTriangle size={18} className="text-[#DC2626] shrink-0 mt-0.5" />
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <p className="font-semibold text-[#991B1B]">
-                  Restriction Mode &amp; Marketplace Disclaimer
+                  Seller Safety &amp; Marketplace Rules
                 </p>
                 <p>
-                  Illegal drugs, prostitution/adult services, weapons, explosives, stolen goods, and
-                  scams are strictly blocked. 8420 Pages is a noticeboard only and is not responsible
-                  for any transaction between buyers and sellers.
+                  We monitor and ban scammers, illegal drugs, adult services, weapons, explosives,
+                  and stolen goods—but scammers can still slip through. Stay safe:
                 </p>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  <li>
+                    <strong>Wait for cleared money:</strong> Never hand over items based on an EFT
+                    screenshot, SMS, or PDF proof of payment. Check your own bank app first.
+                  </li>
+                  <li>
+                    <strong>Meet safely:</strong> Meet buyers in busy daylight public spots (never
+                    isolated/sketchy places or letting strangers inside your home alone).
+                  </li>
+                  <li>
+                    <strong>Ignore courier/overpayment tricks:</strong> Never pay &ldquo;courier
+                    insurance&rdquo; or refund &ldquo;accidental overpayments&rdquo;, and never
+                    share bank PINs or OTPs.
+                  </li>
+                </ul>
               </div>
             </div>
 
@@ -1247,14 +1909,13 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
           mode="work"
           title="Adjust Product Photo"
           onCancel={() => setCropJob(null)}
-          onApply={(croppedUrl) => {
-            if (cropJob.targetIndex === null) {
-              setPhotos((prev) => [...prev, croppedUrl].slice(0, 4));
-            } else {
-              setPhotos((prev) =>
-                prev.map((p, idx) => (idx === cropJob.targetIndex ? croppedUrl : p))
-              );
-            }
+          onApply={async (croppedUrl) => {
+            const rawNext =
+              cropJob.targetIndex === null
+                ? [...photos, croppedUrl].slice(0, MAX_PRODUCT_PHOTOS)
+                : photos.map((p, idx) => (idx === cropJob.targetIndex ? croppedUrl : p));
+            const fitted = await fitProductPhotosToBudget(rawNext);
+            setPhotos(fitted);
             setCropJob(null);
           }}
         />

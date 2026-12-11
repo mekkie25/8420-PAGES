@@ -9,9 +9,11 @@ import {
   Circle,
   Copy,
   CreditCard,
+  Eye,
   Image as ImageIcon,
   LifeBuoy,
   LogIn,
+  Pencil,
   Phone,
   RefreshCw,
   RotateCcw,
@@ -64,6 +66,8 @@ import { ImageCropApplyMeta, ImageCropModal, ImageCropMode } from './ImageCropMo
 import { PaymentTermsModal } from './PaymentTermsModal';
 import { WaveLoader } from './WaveLoader';
 import { ContactInstructionsEditor } from './ContactInstructionsEditor';
+import { BusinessListingPreview } from './BusinessListingPreview';
+import { validateEmailAddress, validatePhoneNumber } from '../utils/contactValidation';
 
 interface ProviderOnboardingWizardProps {
   categories: string[];
@@ -243,6 +247,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     createInitialForm(userName, userEmail, categories[0] || 'Plumbing')
   );
   const [customCategory, setCustomCategory] = useState('');
+  const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
   const [stepError, setStepError] = useState('');
   const [stepWarningAckStep, setStepWarningAckStep] = useState<WizardStep | null>(null);
   const [highlightedMissingKeys, setHighlightedMissingKeys] = useState<ProfileCheckKey[]>([]);
@@ -506,8 +511,12 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   );
 
   const handleSendSmsOtp = async () => {
-    if (form.phone.trim().length < 9) {
-      setSmsError('Please enter your South African cellphone number first.');
+    const phoneCheck = validatePhoneNumber(form.phone, {
+      required: true,
+      label: 'Cellphone number',
+    });
+    if (!phoneCheck.valid) {
+      setSmsError(phoneCheck.error || 'Please enter your South African cellphone number first.');
       return;
     }
     setSmsError('');
@@ -938,6 +947,56 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         </div>
       </div>
 
+      {/* Edit Steps vs Interactive Business Listing Preview Switcher */}
+      <div className="inline-flex rounded-xl bg-[#FAF9F6] p-1 border border-[#E5E3DC]">
+        <button
+          type="button"
+          onClick={() => setViewMode('edit')}
+          className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            viewMode === 'edit'
+              ? 'bg-white text-[#181A1B] shadow-xs border border-[#E5E3DC]'
+              : 'text-[#5E6266] hover:text-[#181A1B]'
+          }`}
+        >
+          <Pencil size={14} />
+          <span>Edit Steps ({step}/5)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('preview')}
+          className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            viewMode === 'preview'
+              ? 'bg-[#1B5E3F] text-white shadow-xs'
+              : 'text-[#5E6266] hover:text-[#181A1B]'
+          }`}
+        >
+          <Eye size={14} />
+          <span>Preview Business Listing</span>
+        </button>
+      </div>
+
+      {viewMode === 'preview' ? (
+        <BusinessListingPreview
+          form={form}
+          categories={categories}
+          customCategory={customCategory}
+          resolvedCategory={resolvedCategory}
+          onUpdateForm={setForm}
+          onUpdateCustomCategory={setCustomCategory}
+          onUploadProfilePhoto={(e) => handleOpenCropForUpload(e, 'profile')}
+          onUploadCoverPhoto={(e) => handleOpenCropForUpload(e, 'cover')}
+          onOpenCropCover={() => setCropSession({ imageSrc: form.coverPhoto || '', mode: 'cover' })}
+          onOpenCropProfile={() =>
+            setCropSession({ imageSrc: form.profilePhoto || '', mode: 'profile' })
+          }
+          onUploadWorkFilesBatch={handleWorkFilesBatchUpload}
+          onBackToStep={() => setViewMode('edit')}
+          onGoToStep5={() => {
+            setViewMode('edit');
+            setStep(5);
+          }}
+        />
+      ) : (
       <div className="bg-white rounded-2xl border border-[#E5E3DC] p-5 md:p-7 space-y-6">
         {/* STEP 1 */}
         {step === 1 && (
@@ -1008,11 +1067,18 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   type="email"
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="name@example.co.za"
+                  placeholder="name@gmail.com"
                   className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm transition-colors ${missingFieldClass(
                     'email'
                   )}`}
                 />
+                {form.email.trim().length > 0 &&
+                  (() => {
+                    const check = validateEmailAddress(form.email, { required: false });
+                    return !check.valid && check.error ? (
+                      <p className="text-[11px] font-medium text-[#B91C1C] mt-1">{check.error}</p>
+                    ) : null;
+                  })()}
               </div>
             </div>
 
@@ -1036,13 +1102,13 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               <input
                 type="text"
                 inputMode="numeric"
-                maxLength={13}
+                maxLength={22}
                 value={saIdInput}
-                onChange={(e) => setSaIdInput(e.target.value.replace(/\D/g, '').slice(0, 13))}
+                onChange={(e) => setSaIdInput(e.target.value.slice(0, 22))}
                 placeholder={
                   form.idNumberMasked && !saIdInput
                     ? `Verified (${form.idNumberMasked}) — re-enter only to replace`
-                    : 'Enter 13-digit SA ID (e.g. YYMMDDSSSSCAZ)'
+                    : 'Enter 13-digit SA ID (e.g. YYMMDD SSSS CAZ)'
                 }
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm font-mono"
               />
@@ -1101,6 +1167,16 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   </button>
                 )}
               </div>
+              {form.phone.trim().length > 0 &&
+                (() => {
+                  const pCheck = validatePhoneNumber(form.phone, {
+                    required: false,
+                    label: 'Cellphone number',
+                  });
+                  return !pCheck.valid && pCheck.error ? (
+                    <p className="text-xs font-medium text-[#B91C1C]">{pCheck.error}</p>
+                  ) : null;
+                })()}
 
               {smsSent && !form.phoneVerified && (
                 <div className="p-3 rounded-lg bg-[#FEF9EC] border border-[#F5E0A3] space-y-2">
@@ -2114,6 +2190,28 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                     setStepError('Please enter your full name.');
                     return;
                   }
+                  const emailCheck = validateEmailAddress(form.email, {
+                    required: true,
+                    label: 'Email address',
+                  });
+                  if (!emailCheck.valid) {
+                    setHighlightedMissingKeys((prev) => Array.from(new Set([...prev, 'email'])));
+                    setShakeTrigger((t) => t + 1);
+                    setStepError(emailCheck.error || 'Please enter a valid email address.');
+                    return;
+                  }
+                  if (form.phone.trim()) {
+                    const phoneCheck = validatePhoneNumber(form.phone, {
+                      required: true,
+                      label: 'Cellphone number',
+                    });
+                    if (!phoneCheck.valid) {
+                      setHighlightedMissingKeys((prev) => Array.from(new Set([...prev, 'phone'])));
+                      setShakeTrigger((t) => t + 1);
+                      setStepError(phoneCheck.error || 'Please enter a valid cellphone number.');
+                      return;
+                    }
+                  }
                   if (!hasValidSaId) {
                     setStepError(
                       saIdEval.error ||
@@ -2216,6 +2314,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
           )}
         </div>
       </div>
+      )}
 
       {/* Image Crop & Live Preview Modal */}
       {cropSession && (

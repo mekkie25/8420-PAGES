@@ -25,6 +25,7 @@ import {
 } from '../data/seedData';
 import { checkProhibitedContent } from '../utils/contentModeration';
 import { computeBanLockId, normalizePhoneDigits, sha256Hex } from '../utils/saIdValidator';
+import { normalizeColorSchemeId } from '../utils/themeSchemes';
 import type {
   AdminUserSummary,
   AttachmentDoc,
@@ -32,6 +33,7 @@ import type {
   BanAppeal,
   BanRecord,
   ChatMessage,
+  ColorSchemeId,
   Conversation,
   ConversationContextType,
   CoverAspectPreset,
@@ -87,6 +89,9 @@ function makeSlugId(prefix: string): string {
 const PROVIDER_SECTIONS_STORAGE_KEY = '8420_provider_sections_v1';
 const PROVIDER_EXTENDED_STORAGE_KEY = '8420_provider_extended_v1';
 const AUTO_APPROVE_STORAGE_KEY = '8420_auto_approve_listings_v1';
+const COLOR_SCHEME_STORAGE_KEY = '8420_color_scheme_v1';
+const EMERGENCY_VERIFIED_STORAGE_KEY = '8420_emergency_verified_v1';
+const DELETED_SAMPLE_PRODUCTS_KEY = '8420_deleted_sample_products_v1';
 
 function readLocalAutoApprove(): { enabled: boolean; updatedAt?: string } {
   try {
@@ -112,6 +117,70 @@ function writeLocalAutoApprove(enabled: boolean, updatedAt: string): void {
       AUTO_APPROVE_STORAGE_KEY,
       JSON.stringify({ enabled: Boolean(enabled), updatedAt })
     );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function readLocalColorScheme(): ColorSchemeId {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return 'classic-green';
+    }
+    return normalizeColorSchemeId(window.localStorage.getItem(COLOR_SCHEME_STORAGE_KEY));
+  } catch {
+    return 'classic-green';
+  }
+}
+
+export function writeLocalColorScheme(schemeId: ColorSchemeId): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, normalizeColorSchemeId(schemeId));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function readLocalEmergencyVerifiedAt(): string | undefined {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return undefined;
+    }
+    const val = window.localStorage.getItem(EMERGENCY_VERIFIED_STORAGE_KEY);
+    return val && val.length > 0 ? val : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeLocalEmergencyVerifiedAt(iso: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(EMERGENCY_VERIFIED_STORAGE_KEY, iso);
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function readDeletedSampleProductIds(): Set<string> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return new Set();
+    const raw = window.localStorage.getItem(DELETED_SAMPLE_PRODUCTS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function recordDeletedSampleProductId(productId: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const set = readDeletedSampleProductIds();
+    set.add(productId);
+    window.localStorage.setItem(DELETED_SAMPLE_PRODUCTS_KEY, JSON.stringify(Array.from(set)));
   } catch {
     // Ignore quota errors
   }
@@ -1422,8 +1491,12 @@ export async function checkIsCloudSeeded(): Promise<{
   monthlyPriceZar: number;
   autoApproveListings: boolean;
   autoApproveUpdatedAt?: string;
+  colorSchemeId: ColorSchemeId;
+  emergencyNumbersVerifiedAt?: string;
 }> {
   const localAuto = readLocalAutoApprove();
+  const localScheme = readLocalColorScheme();
+  const localVerifiedAt = readLocalEmergencyVerifiedAt();
   try {
     const snap = await getDoc(doc(db, 'settings', 'marketplace'));
     if (!snap.exists()) {
@@ -1432,6 +1505,8 @@ export async function checkIsCloudSeeded(): Promise<{
         monthlyPriceZar: 149,
         autoApproveListings: localAuto.enabled,
         ...(localAuto.updatedAt ? { autoApproveUpdatedAt: localAuto.updatedAt } : {}),
+        colorSchemeId: localScheme,
+        ...(localVerifiedAt ? { emergencyNumbersVerifiedAt: localVerifiedAt } : {}),
       };
     }
     const data = snap.data();
@@ -1441,11 +1516,25 @@ export async function checkIsCloudSeeded(): Promise<{
       typeof data.autoApproveUpdatedAt === 'string' && data.autoApproveUpdatedAt.length > 0
         ? data.autoApproveUpdatedAt
         : localAuto.updatedAt;
+    const colorSchemeId =
+      typeof data.colorSchemeId === 'string' && data.colorSchemeId.length > 0
+        ? normalizeColorSchemeId(data.colorSchemeId)
+        : localScheme;
+    const emergencyNumbersVerifiedAt =
+      typeof data.emergencyNumbersVerifiedAt === 'string' && data.emergencyNumbersVerifiedAt.length > 0
+        ? data.emergencyNumbersVerifiedAt
+        : localVerifiedAt;
+    writeLocalColorScheme(colorSchemeId);
+    if (emergencyNumbersVerifiedAt) {
+      writeLocalEmergencyVerifiedAt(emergencyNumbersVerifiedAt);
+    }
     return {
       seeded: Boolean(data.seeded),
       monthlyPriceZar: Number(data.subscriptionMonthlyPriceZar) || 149,
       autoApproveListings: autoApprove,
       ...(autoApproveUpdatedAt ? { autoApproveUpdatedAt } : {}),
+      colorSchemeId,
+      ...(emergencyNumbersVerifiedAt ? { emergencyNumbersVerifiedAt } : {}),
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err || '');
@@ -1461,6 +1550,8 @@ export async function checkIsCloudSeeded(): Promise<{
         monthlyPriceZar: 149,
         autoApproveListings: localAuto.enabled,
         ...(localAuto.updatedAt ? { autoApproveUpdatedAt: localAuto.updatedAt } : {}),
+        colorSchemeId: localScheme,
+        ...(localVerifiedAt ? { emergencyNumbersVerifiedAt: localVerifiedAt } : {}),
       };
     }
     handleFirestoreError(err, OperationType.GET, 'settings/marketplace');
@@ -1590,7 +1681,7 @@ export async function seedSampleDirectoryToCloud(forceReset = false): Promise<vo
         condition: prod.condition,
         area: prod.area,
         description: prod.description,
-        photos: prod.photos.slice(0, 4),
+        photos: prod.photos.slice(0, 30),
         status: prod.status,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1620,12 +1711,16 @@ export async function seedSampleDirectoryToCloud(forceReset = false): Promise<vo
     }
 
     const localAuto = readLocalAutoApprove();
+    const localScheme = readLocalColorScheme();
+    const localVerifiedAt = readLocalEmergencyVerifiedAt();
     batch2.set(doc(db, 'settings', 'marketplace'), {
       id: 'marketplace',
       seeded: true,
       subscriptionMonthlyPriceZar: INITIAL_MARKETPLACE_STATE.subscriptionMonthlyPriceZar,
       autoApproveListings: localAuto.enabled,
       ...(localAuto.updatedAt ? { autoApproveUpdatedAt: localAuto.updatedAt } : {}),
+      colorSchemeId: localScheme,
+      ...(localVerifiedAt ? { emergencyNumbersVerifiedAt: localVerifiedAt } : {}),
       updatedAt: serverTimestamp(),
     });
 
@@ -1658,6 +1753,8 @@ export async function loadMarketplaceFromCloud(options: {
   monthlyPriceZar: number;
   autoApproveListings: boolean;
   autoApproveUpdatedAt?: string;
+  colorSchemeId: ColorSchemeId;
+  emergencyNumbersVerifiedAt?: string;
 }> {
   const { uid, isAdmin } = options;
   const settingInfo = await checkIsCloudSeeded();
@@ -1807,6 +1904,10 @@ export async function loadMarketplaceFromCloud(options: {
       autoApproveListings: settingInfo.autoApproveListings,
       ...(settingInfo.autoApproveUpdatedAt
         ? { autoApproveUpdatedAt: settingInfo.autoApproveUpdatedAt }
+        : {}),
+      colorSchemeId: settingInfo.colorSchemeId,
+      ...(settingInfo.emergencyNumbersVerifiedAt
+        ? { emergencyNumbersVerifiedAt: settingInfo.emergencyNumbersVerifiedAt }
         : {}),
     };
   }
@@ -2030,6 +2131,15 @@ export async function loadMarketplaceFromCloud(options: {
     providersList.map((p) => p.category)
   );
 
+  const deletedSampleIds = readDeletedSampleProductIds();
+  const missingSampleProducts = INITIAL_MARKETPLACE_STATE.products.filter(
+    (ip) => !deletedSampleIds.has(ip.id) && !products.some((cp) => cp.id === ip.id)
+  );
+  const resolvedProducts = [
+    ...products.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    ...missingSampleProducts,
+  ];
+
   return {
     seeded: true,
     categories: mergedCategories,
@@ -2040,9 +2150,7 @@ export async function loadMarketplaceFromCloud(options: {
     reports,
     openTownRequests: Array.from(townReqMap.values()),
     products:
-      products.length > 0
-        ? products.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        : INITIAL_MARKETPLACE_STATE.products,
+      resolvedProducts.length > 0 ? resolvedProducts : INITIAL_MARKETPLACE_STATE.products,
     listingFlags: listingFlags.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     payments: payments.sort((a, b) => b.createdAtMs - a.createdAtMs),
     users: users.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -2057,6 +2165,10 @@ export async function loadMarketplaceFromCloud(options: {
     autoApproveListings: settingInfo.autoApproveListings,
     ...(settingInfo.autoApproveUpdatedAt
       ? { autoApproveUpdatedAt: settingInfo.autoApproveUpdatedAt }
+      : {}),
+    colorSchemeId: settingInfo.colorSchemeId,
+    ...(settingInfo.emergencyNumbersVerifiedAt
+      ? { emergencyNumbersVerifiedAt: settingInfo.emergencyNumbersVerifiedAt }
       : {}),
   };
 }
@@ -2994,7 +3106,7 @@ export async function createProductInCloud(
   const id = makeSlugId('prod');
   const cleanPhotos = data.photos
     .filter((p) => typeof p === 'string' && p.length > 0)
-    .slice(0, 4)
+    .slice(0, 30)
     .map((p) => p.slice(0, 145000));
   const cleanInstructions = (data.contactInstructions || '').trim().slice(0, 500);
   const cleanWa = (data.sellerWhatsApp || '').trim().slice(0, 30);
@@ -3083,7 +3195,7 @@ export async function updateProductInCloud(
 
   const cleanPhotos = data.photos
     .filter((p) => typeof p === 'string' && p.length > 0)
-    .slice(0, 4)
+    .slice(0, 30)
     .map((p) => p.slice(0, 145000));
   const cleanInstructions = (data.contactInstructions || '').trim().slice(0, 500);
   const cleanWa = (data.sellerWhatsApp || '').trim().slice(0, 30);
@@ -3184,9 +3296,15 @@ export async function updateProductVisibilityInCloud(
 }
 
 export async function deleteProductInCloud(productId: string): Promise<void> {
+  if (/^prod-\d+$/.test(productId)) {
+    recordDeletedSampleProductId(productId);
+  }
   try {
     await deleteDoc(doc(db, 'products', productId));
   } catch (err) {
+    if (/^prod-\d+$/.test(productId)) {
+      return;
+    }
     handleFirestoreError(err, OperationType.DELETE, `products/${productId}`);
   }
 }
@@ -3604,6 +3722,47 @@ export async function adminUpdateAutoApproveInCloud(enabled: boolean): Promise<s
   return nowIso;
 }
 
+export async function adminUpdateColorSchemeInCloud(schemeId: ColorSchemeId): Promise<ColorSchemeId> {
+  const safeId = normalizeColorSchemeId(schemeId);
+  writeLocalColorScheme(safeId);
+  try {
+    await setDoc(
+      doc(db, 'settings', 'marketplace'),
+      {
+        id: 'marketplace',
+        colorSchemeId: safeId,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Could not persist colorSchemeId to Firestore yet (using local persistence):', err);
+  }
+  return safeId;
+}
+
+export async function adminMarkEmergencyNumbersVerifiedInCloud(): Promise<string> {
+  const nowIso = new Date().toISOString();
+  writeLocalEmergencyVerifiedAt(nowIso);
+  try {
+    await setDoc(
+      doc(db, 'settings', 'marketplace'),
+      {
+        id: 'marketplace',
+        emergencyNumbersVerifiedAt: nowIso,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn(
+      'Could not persist emergencyNumbersVerifiedAt to Firestore yet (using local persistence):',
+      err
+    );
+  }
+  return nowIso;
+}
+
 export async function createSellerReviewInCloud(payload: {
   sellerUid: string;
   sellerName: string;
@@ -4014,24 +4173,32 @@ function sanitizeSavedProfiles(list: unknown): SavedProfileEntry[] {
 
 function sanitizeSavedNumbers(list: unknown): SavedNumberEntry[] {
   if (!Array.isArray(list)) return [];
+  const seenIds = new Set<string>();
   return list
     .filter((item): item is SavedNumberEntry => Boolean(item && typeof item === 'object'))
     .slice(0, 100)
-    .map((item) => ({
-      id: String(item.id || makeSlugId('num')).slice(0, 128),
-      label: String(item.label || 'Saved Number').slice(0, 100),
-      phone: String(item.phone || '').slice(0, 30),
-      ...(typeof item.category === 'string' && item.category.trim()
-        ? { category: item.category.trim().slice(0, 60) }
-        : {}),
-      ...(typeof item.note === 'string' && item.note.trim()
-        ? { note: item.note.trim().slice(0, 160) }
-        : {}),
-      ...(typeof item.providerId === 'string' && item.providerId.trim()
-        ? { providerId: item.providerId.trim().slice(0, 128) }
-        : {}),
-      savedAt: String(item.savedAt || new Date().toISOString()),
-    }))
+    .map((item, idx) => {
+      let candidateId = String(item.id || makeSlugId(`num-${idx}`)).slice(0, 128);
+      if (seenIds.has(candidateId)) {
+        candidateId = `${candidateId.slice(0, 110)}-${idx}`;
+      }
+      seenIds.add(candidateId);
+      return {
+        id: candidateId,
+        label: String(item.label || 'Saved Number').slice(0, 100),
+        phone: String(item.phone || '').slice(0, 30),
+        ...(typeof item.category === 'string' && item.category.trim()
+          ? { category: item.category.trim().slice(0, 60) }
+          : {}),
+        ...(typeof item.note === 'string' && item.note.trim()
+          ? { note: item.note.trim().slice(0, 160) }
+          : {}),
+        ...(typeof item.providerId === 'string' && item.providerId.trim()
+          ? { providerId: item.providerId.trim().slice(0, 128) }
+          : {}),
+        savedAt: String(item.savedAt || new Date().toISOString()),
+      };
+    })
     .filter((item) => item.phone.trim().length > 0);
 }
 
@@ -4040,23 +4207,32 @@ function sanitizeProductAlerts(list: unknown): ProductWatchAlert[] {
   return list
     .filter((item): item is ProductWatchAlert => Boolean(item && typeof item === 'object'))
     .slice(0, 50)
-    .map((item) => ({
-      id: String(item.id || makeSlugId('alert')).slice(0, 128),
-      sourceProductId: String(item.sourceProductId || '').slice(0, 128),
-      title: String(item.title || 'Similar item').slice(0, 120),
-      category: String(item.category || 'Other').slice(0, 60),
-      keywords: Array.isArray(item.keywords)
+    .map((item) => {
+      const resolvedTitle = String(item.title || item.sourceTitle || 'Similar item').slice(0, 120);
+      const sanitizedKeywords: string | string[] = Array.isArray(item.keywords)
         ? item.keywords
             .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
             .slice(0, 12)
             .map((k) => k.trim().slice(0, 40))
-        : [],
-      ...(typeof item.maxPriceZar === 'number' && Number.isFinite(item.maxPriceZar) && item.maxPriceZar >= 0
-        ? { maxPriceZar: Math.round(item.maxPriceZar) }
-        : {}),
-      createdAt: String(item.createdAt || new Date().toISOString()),
-    }))
-    .filter((item) => item.title.trim().length > 0);
+        : typeof item.keywords === 'string' && item.keywords.trim()
+        ? item.keywords.trim().slice(0, 120)
+        : [];
+      return {
+        id: String(item.id || makeSlugId('alert')).slice(0, 128),
+        sourceProductId: String(item.sourceProductId || '').slice(0, 128),
+        title: resolvedTitle,
+        ...(typeof item.sourceTitle === 'string' && item.sourceTitle.trim()
+          ? { sourceTitle: item.sourceTitle.trim().slice(0, 120) }
+          : {}),
+        category: String(item.category || 'Other').slice(0, 60),
+        keywords: sanitizedKeywords,
+        ...(typeof item.maxPriceZar === 'number' && Number.isFinite(item.maxPriceZar) && item.maxPriceZar >= 0
+          ? { maxPriceZar: Math.round(item.maxPriceZar) }
+          : {}),
+        createdAt: String(item.createdAt || new Date().toISOString()),
+      };
+    })
+    .filter((item) => (item.title || item.sourceTitle || '').trim().length > 0);
 }
 
 function sanitizeNotificationKeys(list: unknown): string[] {

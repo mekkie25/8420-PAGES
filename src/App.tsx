@@ -5,8 +5,10 @@ import {
   ArrowLeft,
   Bell,
   Bookmark,
+  Check,
   ChevronDown,
   ClipboardList,
+  Copy,
   Home,
   LogIn,
   LogOut,
@@ -27,6 +29,7 @@ import {
   AdminTelemetryPayload,
   BanAppeal,
   BanRecord,
+  ColorSchemeId,
   Conversation,
   ConversationContextType,
   CustomerAccount,
@@ -56,12 +59,14 @@ import {
   adminBanAccountInCloud,
   adminDeleteCategoryInCloud,
   adminHandleReportInCloud,
+  adminMarkEmergencyNumbersVerifiedInCloud,
   adminRenameCategoryInCloud,
   adminResolveBanAppealInCloud,
   adminResolveListingFlagInCloud,
   adminSetProviderApprovalInCloud,
   adminSyncDefaultCategoriesInCloud,
   adminUpdateAutoApproveInCloud,
+  adminUpdateColorSchemeInCloud,
   adminUpdateSubscriptionPriceInCloud,
   checkBanLocksInCloud,
   createListingFlagInCloud,
@@ -79,6 +84,8 @@ import {
   loadMarketplaceFromCloud,
   loadProviderPriceListFilesInCloud,
   loadUserSavedLibraryInCloud,
+  readLocalColorScheme,
+  readLocalEmergencyVerifiedAt,
   readLocalSavedLibrary,
   replyToReviewInCloud,
   replyToSellerReviewInCloud,
@@ -101,6 +108,7 @@ import {
   getProviderRatingStats,
   isProviderLive,
 } from './utils/profileCompleteness';
+import { applyColorSchemeToDocument } from './utils/themeSchemes';
 import { ProviderCard } from './components/ProviderCard';
 import { ProviderQuickViewModal } from './components/ProviderQuickViewModal';
 import { ProviderProfilePage } from './components/ProviderProfilePage';
@@ -124,6 +132,11 @@ import { SavedSection } from './components/SavedSection';
 import { EmergencyTab } from './components/EmergencyTab';
 import { NotificationsSection } from './components/NotificationsSection';
 import { GuideChatbotWidget } from './components/GuideChatbotWidget';
+import {
+  IntroBookSplash,
+  markIntroSplashPlayed,
+  shouldPlayIntroSplash,
+} from './components/IntroBookSplash';
 import {
   filterCategoriesSmart,
   matchAlertToProduct,
@@ -230,6 +243,10 @@ function addMonthsIsoDate(currentEndsAt: string | undefined, months: number): st
 }
 
 export default function App() {
+  const [showIntroSplash, setShowIntroSplash] = useState(() => shouldPlayIntroSplash());
+  const [activeColorSchemeId, setActiveColorSchemeId] = useState<ColorSchemeId>(() =>
+    readLocalColorScheme()
+  );
   const [authReady, setAuthReady] = useState(false);
   const [bootProgress, setBootProgress] = useState(14);
   const [transitionState, setTransitionState] = useState<{
@@ -238,6 +255,20 @@ export default function App() {
     label: string;
   }>({ active: false, progress: 0, label: 'Loading 8420 PAGES...' });
   const transitionTimersRef = useRef<number[]>([]);
+  const scrollPositionsRef = useRef<{ home: number; products: number }>({
+    home: 0,
+    products: 0,
+  });
+  const profileReturnViewRef = useRef<AppView>('home');
+
+  useEffect(() => {
+    applyColorSchemeToDocument(activeColorSchemeId);
+  }, [activeColorSchemeId]);
+
+  const handleFinishIntroSplash = useCallback(() => {
+    markIntroSplashPlayed();
+    setShowIntroSplash(false);
+  }, []);
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [customer, setCustomer] = useState<CustomerAccount>({
@@ -248,7 +279,11 @@ export default function App() {
     area: 'Postmasburg Town Centre',
   });
 
-  const [state, setState] = useState<MarketplaceState>(INITIAL_MARKETPLACE_STATE);
+  const [state, setState] = useState<MarketplaceState>(() => ({
+    ...INITIAL_MARKETPLACE_STATE,
+    colorSchemeId: readLocalColorScheme(),
+    emergencyNumbersVerifiedAt: readLocalEmergencyVerifiedAt(),
+  }));
   const [categoryDocs, setCategoryDocs] = useState<Array<{ id: string; name: string }>>([]);
   const [cloudSeeded, setCloudSeeded] = useState(false);
   const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus>(
@@ -258,13 +293,29 @@ export default function App() {
 
   const [view, setView] = useState<AppView>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [showPopupAd, setShowPopupAd] = useState(true);
+  const [showPopupAd, setShowPopupAd] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('8420_safety_popup_dismissed_v1') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const dismissPopupAd = () => {
+    try {
+      sessionStorage.setItem('8420_safety_popup_dismissed_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+    setShowPopupAd(false);
+  };
   const [savedLibrary, setSavedLibrary] = useState<UserSavedLibrary>(() =>
     readLocalSavedLibrary('guest')
   );
 
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginModalError, setLoginModalError] = useState('');
+  const [unauthorizedDomainHost, setUnauthorizedDomainHost] = useState<string | null>(null);
+  const [copiedDomainHost, setCopiedDomainHost] = useState(false);
   const [postLoginView, setPostLoginView] = useState<AppView | 'sell' | null>(null);
   const [selectedProviderId, setSelectedProviderId] = useState<string>('prov-1');
   const [quickViewItem, setQuickViewItem] = useState<{
@@ -381,7 +432,12 @@ export default function App() {
           subscriptionMonthlyPriceZar: loaded.monthlyPriceZar,
           autoApproveListings: loaded.autoApproveListings,
           autoApproveUpdatedAt: loaded.autoApproveUpdatedAt,
+          colorSchemeId: loaded.colorSchemeId,
+          emergencyNumbersVerifiedAt: loaded.emergencyNumbersVerifiedAt,
         });
+        if (loaded.colorSchemeId) {
+          setActiveColorSchemeId(loaded.colorSchemeId);
+        }
         if (uid && !adminFlag) {
           const matchedActiveBan =
             loaded.bans.find((b) => b.targetUid === uid && b.status === 'active') || null;
@@ -457,19 +513,45 @@ export default function App() {
     }
   }, []);
 
-  // Universal blank-screen percentage transition between views / pages
+  // Instant view navigation by default; reserve WaveLoader only for explicit long async operations
   const navigateWithLoader = useCallback(
-    (nextView: AppView, label = 'Loading page...', beforeSwitch?: () => void) => {
+    (
+      nextView: AppView,
+      label = 'Loading page...',
+      beforeSwitch?: () => void,
+      options?: { restoreScrollY?: number; showLoader?: boolean }
+    ) => {
       transitionTimersRef.current.forEach((id) => window.clearTimeout(id));
       transitionTimersRef.current = [];
       setMobileMenuOpen(false);
+
+      const applySwitch = () => {
+        if (beforeSwitch) beforeSwitch();
+        setView(nextView);
+        if (typeof options?.restoreScrollY === 'number') {
+          const targetY = Math.max(0, options.restoreScrollY);
+          window.requestAnimationFrame(() => {
+            window.scrollTo({ top: targetY, behavior: 'auto' });
+            window.setTimeout(() => {
+              window.scrollTo({ top: targetY, behavior: 'auto' });
+            }, 60);
+          });
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      };
+
+      if (!options?.showLoader) {
+        setTransitionState({ active: false, progress: 0, label: 'Loading 8420 PAGES...' });
+        applySwitch();
+        return;
+      }
+
       setTransitionState({ active: true, progress: 22, label });
 
       const t1 = window.setTimeout(() => {
         setTransitionState((prev) => ({ ...prev, progress: 64 }));
-        if (beforeSwitch) beforeSwitch();
-        setView(nextView);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        applySwitch();
       }, 140);
 
       const t2 = window.setTimeout(() => {
@@ -574,7 +656,7 @@ export default function App() {
           return { ...prev, savedNumbers: next };
         }
         const newEntry: SavedNumberEntry = {
-          id: `num-${Date.now()}`,
+          id: `num-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           label: payload.label.trim() || 'Local Contact',
           phone: cleanPhone,
           ...(payload.category?.trim() ? { category: payload.category.trim() } : {}),
@@ -680,6 +762,7 @@ export default function App() {
       const nextAlert: ProductWatchAlert = {
         id: `alert-${Date.now()}`,
         sourceProductId: product.id,
+        title: product.title,
         sourceTitle: product.title,
         category: product.category,
         keywords: product.title,
@@ -821,7 +904,7 @@ export default function App() {
     const uid = firebaseUser?.uid || null;
 
     if (uid) {
-      // 1. Incoming chat messages
+      // 1. Incoming chat messages & quote replies
       for (const conv of conversations) {
         if (!conv.lastSenderUid || conv.lastSenderUid === uid || !conv.lastMessageText) {
           continue;
@@ -832,10 +915,16 @@ export default function App() {
         if (dismissedSet.has(id)) continue;
         const otherName = isBuyer ? conv.sellerName : conv.buyerName;
         const tsMs = conv.lastMessageAtMs || Date.now();
+        const isQuoteReply =
+          conv.contextType === 'service' &&
+          isBuyer &&
+          /\b(quote|quoted|estimate|estimated|price|pricing|cost|total|callout|call-out|r\s*\d+)\b/i.test(
+            conv.lastMessageText
+          );
         items.push({
           id,
-          kind: 'message',
-          title: `Message from ${otherName}`,
+          kind: isQuoteReply ? 'quote_reply' : 'message',
+          title: isQuoteReply ? `Quote reply from ${otherName}` : `Message from ${otherName}`,
           body: `${conv.contextTitle}: "${conv.lastMessageText.slice(0, 120)}"`,
           createdAt: new Date(tsMs).toISOString(),
           read: tsMs <= myLastRead || readSet.has(id),
@@ -843,27 +932,39 @@ export default function App() {
         });
       }
 
-      // 2. Customer booking & quote status updates
+      // 2. Customer booking & quote status updates (navigate directly to provider profile)
       for (const req of state.requests) {
         if (req.customerUid !== uid) continue;
-        if (req.status === 'pending') continue;
+        if (req.status === 'sent') continue;
         const id = `notif:req:${req.id}:${req.status}`;
         if (dismissedSet.has(id)) continue;
+        const isQuoteReq = /\b(quote|estimate|custom)\b/i.test(
+          `${req.serviceNeeded} ${req.details}`
+        );
         const titleMap: Record<string, string> = {
-          accepted: `Booking approved by ${req.providerName}`,
-          completed: `${req.providerName} marked your job completed`,
+          accepted: isQuoteReq
+            ? `Quote reply from ${req.providerName}`
+            : `Booking approved by ${req.providerName}`,
+          provider_completed: `${req.providerName} marked your job completed`,
           customer_confirmed: `Job confirmed completed with ${req.providerName}`,
-          declined: `Booking update from ${req.providerName}`,
+          declined: isQuoteReq
+            ? `Quote update from ${req.providerName}`
+            : `Booking update from ${req.providerName}`,
         };
         const createdMs = Date.parse(req.createdAt);
         items.push({
           id,
-          kind: req.status === 'accepted' ? 'booking_approved' : 'booking_update',
+          kind:
+            req.status === 'accepted' && isQuoteReq
+              ? 'quote_reply'
+              : req.status === 'accepted'
+              ? 'booking_approved'
+              : 'booking_update',
           title: titleMap[req.status] || `Update from ${req.providerName}`,
           body: `${req.serviceNeeded} · ${req.preferredTime}`,
           createdAt: Number.isFinite(createdMs) ? req.createdAt : new Date().toISOString(),
           read: readSet.has(id),
-          target: { kind: 'view', view: 'customer' },
+          target: { kind: 'provider', providerId: req.providerId },
         });
       }
 
@@ -874,7 +975,8 @@ export default function App() {
         if (prov.approvalStatus !== 'approved' && prov.approvalStatus !== 'rejected') continue;
         const id = `notif:biz:${prov.id}:${prov.approvalStatus}`;
         if (dismissedSet.has(id)) continue;
-        const createdMs = Date.parse(prov.createdAt || '');
+        const createdIso = prov.createdAt || prov.joinedAt || '';
+        const createdMs = Date.parse(createdIso);
         items.push({
           id,
           kind: 'business_status',
@@ -887,9 +989,7 @@ export default function App() {
               ? 'Your business profile has been approved and is ready for local customers.'
               : prov.rejectionReason ||
                 'Your listing needs updates before going live. Open Business Portal to check.',
-          createdAt: Number.isFinite(createdMs)
-            ? (prov.createdAt as string)
-            : new Date().toISOString(),
+          createdAt: Number.isFinite(createdMs) ? createdIso : new Date().toISOString(),
           read: readSet.has(id),
           target: { kind: 'view', view: 'provider', providerId: prov.id },
         });
@@ -897,15 +997,15 @@ export default function App() {
 
       for (const req of state.requests) {
         if (!myProviderIds.has(req.providerId)) continue;
-        if (req.status !== 'pending' && req.status !== 'customer_confirmed') continue;
+        if (req.status !== 'sent' && req.status !== 'customer_confirmed') continue;
         const id = `notif:bizreq:${req.id}:${req.status}`;
         if (dismissedSet.has(id)) continue;
         const createdMs = Date.parse(req.createdAt);
         items.push({
           id,
-          kind: req.status === 'pending' ? 'new_request' : 'booking_update',
+          kind: req.status === 'sent' ? 'new_request' : 'booking_update',
           title:
-            req.status === 'pending'
+            req.status === 'sent'
               ? `New booking request for ${req.providerName}`
               : `${req.customerName} confirmed job completion`,
           body: `${req.customerName} (${req.customerArea}) · ${req.serviceNeeded}`,
@@ -925,11 +1025,15 @@ export default function App() {
         const id = `notif:prod:${alert.id}:${prod.id}`;
         if (dismissedSet.has(id)) continue;
         const createdMs = Date.parse(prod.createdAt || '');
+        const watchLabel =
+          alert.sourceTitle ||
+          alert.title ||
+          (Array.isArray(alert.keywords) ? alert.keywords.join(', ') : alert.keywords);
         items.push({
           id,
           kind: 'product_alert',
           title: `Similar item listed: ${prod.title}`,
-          body: `Matches your watch for "${alert.sourceTitle || alert.keywords}" · R${prod.priceZar} in ${prod.area}`,
+          body: `Matches your watch for "${watchLabel}" · R${prod.priceZar} in ${prod.area}`,
           createdAt: Number.isFinite(createdMs) ? prod.createdAt : new Date().toISOString(),
           read: readSet.has(id),
           target: { kind: 'product', productId: prod.id },
@@ -1198,8 +1302,11 @@ export default function App() {
         typeof window !== 'undefined' && window.location?.hostname
           ? window.location.hostname
           : 'this app domain';
-      return `Google Sign-In is blocked because "${currentHost}" is not on the authorized domains allowlist for Firebase project ${FIREBASE_PROJECT_ID}. Add "${currentHost}" under Firebase Console → Authentication → Settings → Authorized domains (or approve the AI Studio Firebase setup prompt) and try again.`;
+      setUnauthorizedDomainHost(currentHost);
+      setCopiedDomainHost(false);
+      return `Google Sign-In is blocked because "${currentHost}" is not on the authorized domains allowlist for Firebase project ${FIREBASE_PROJECT_ID}. Every new agent/preview session creates a new domain URL — approve the Firebase setup prompt in chat or add "${currentHost}" under Firebase Console → Authentication → Settings → Authorized domains.`;
     }
+    setUnauthorizedDomainHost(null);
     if (code === 'auth/popup-blocked') {
       return 'Google sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
     }
@@ -1209,9 +1316,23 @@ export default function App() {
     return 'Google sign-in could not complete. Please try again.';
   };
 
+  const handleCopyUnauthorizedDomain = () => {
+    if (!unauthorizedDomainHost || !navigator.clipboard) return;
+    navigator.clipboard
+      .writeText(unauthorizedDomainHost)
+      .then(() => {
+        setCopiedDomainHost(true);
+        window.setTimeout(() => setCopiedDomainHost(false), 2200);
+      })
+      .catch(() => {});
+  };
+
   const signInWithGooglePopup = async () => {
     try {
-      return await signInWithPopup(auth, googleProvider);
+      const res = await signInWithPopup(auth, googleProvider);
+      setUnauthorizedDomainHost(null);
+      setLoginModalError('');
+      return res;
     } catch (err) {
       const message = formatSignInError(err);
       console.warn('Google Sign-In did not complete:', message);
@@ -1627,6 +1748,9 @@ export default function App() {
   };
 
   const handleOpenQuickView = (providerId: string, matchReason?: string) => {
+    if (view === 'home') {
+      scrollPositionsRef.current.home = window.scrollY;
+    }
     setQuickViewItem({ providerId, matchReason });
   };
 
@@ -1634,6 +1758,12 @@ export default function App() {
     providerId: string,
     initialSection?: ProfileSectionKind
   ) => {
+    if (view === 'home' && !quickViewItem) {
+      scrollPositionsRef.current.home = window.scrollY;
+    }
+    if (view !== 'profile') {
+      profileReturnViewRef.current = view;
+    }
     const prov = state.providers.find((p) => p.id === providerId);
     navigateWithLoader(
       'profile',
@@ -1658,7 +1788,8 @@ export default function App() {
   const handleOpenNotification = (notif: UserNotificationItem) => {
     handleMarkNotificationRead(notif.id);
     if (notif.target.kind === 'product') {
-      const prod = state.products.find((p) => p.id === notif.target.productId);
+      const targetProductId = notif.target.productId;
+      const prod = state.products.find((p) => p.id === targetProductId);
       if (prod) {
         handleOpenProductProfile(prod);
       } else {
@@ -1985,6 +2116,9 @@ export default function App() {
     activeCategoryScope = 'All',
     orderedList?: MarketplaceProduct[]
   ) => {
+    if (view === 'products') {
+      scrollPositionsRef.current.products = window.scrollY;
+    }
     setProductSwipeCategory(activeCategoryScope || 'All');
     if (orderedList && orderedList.length > 0) {
       setProductOrderIds(orderedList.map((p) => p.id));
@@ -1995,6 +2129,9 @@ export default function App() {
   };
 
   const handleOpenProductProfile = (product: MarketplaceProduct) => {
+    if (view === 'products' && !selectedProduct) {
+      scrollPositionsRef.current.products = window.scrollY;
+    }
     navigateWithLoader('product_profile', `Loading ${product.title}...`, () => {
       setSelectedProduct(null);
       setActiveProductProfileId(product.id);
@@ -2122,7 +2259,7 @@ export default function App() {
   const isBusinessPortal = view === 'provider' || view === 'onboarding';
   const isOwnerPortal = view === 'admin';
 
-  if (!authReady) {
+  if (!authReady && !showIntroSplash) {
     return (
       <WaveLoader
         fullScreen
@@ -2134,7 +2271,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F9F9F7] text-[#181A1B] pb-16 md:pb-0 overflow-x-hidden">
-      {transitionState.active && (
+      {showIntroSplash && <IntroBookSplash onComplete={handleFinishIntroSplash} />}
+      {!showIntroSplash && transitionState.active && (
         <WaveLoader
           fullScreen
           progress={transitionState.progress}
@@ -2146,7 +2284,14 @@ export default function App() {
         <header className="bg-[#181A1B] text-white border-b border-[#2D3134]">
           <div className="max-w-6xl mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <Shield size={20} className="text-[#4ADE80] shrink-0" />
+              <div className="w-10 h-10 rounded-xl bg-white p-0.5 shrink-0 flex items-center justify-center">
+                <img
+                  src="/assets/logo-8420-transparent.png"
+                  alt="8420 Pages"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <Shield size={18} className="text-[#4ADE80] shrink-0 hidden sm:block" />
               <div className="min-w-0">
                 <span className="font-display text-base sm:text-lg font-bold tracking-tight block truncate">
                   8420 Pages · Website Owner Portal
@@ -2155,6 +2300,20 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigateWithLoader('notifications', 'Opening Notifications...')}
+                aria-label={`Notifications (${unreadNotificationsCount} unread)`}
+                title="View notifications"
+                className="relative min-h-[40px] px-2.5 py-2 rounded-xl border border-white/25 hover:bg-white/10 text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Bell size={16} />
+                {unreadNotificationsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#DC2626] text-white text-[10px] font-bold leading-none tabular-nums">
+                    {unreadNotificationsCount}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setView('home')}
@@ -2189,7 +2348,14 @@ export default function App() {
         <header className="bg-[#14281D] text-white border-b border-[#214230]">
           <div className="max-w-6xl mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <Store size={20} className="text-[#86EFAC] shrink-0" />
+              <div className="w-10 h-10 rounded-xl bg-white p-0.5 shrink-0 flex items-center justify-center">
+                <img
+                  src="/assets/logo-8420-transparent.png"
+                  alt="8420 Pages"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <Store size={18} className="text-[#86EFAC] shrink-0 hidden sm:block" />
               <div className="min-w-0">
                 <span className="font-display text-base sm:text-lg font-bold tracking-tight block truncate">
                   8420 Pages · Business Owner Portal
@@ -2197,7 +2363,21 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigateWithLoader('notifications', 'Opening Notifications...')}
+                aria-label={`Notifications (${unreadNotificationsCount} unread)`}
+                title="View notifications"
+                className="relative min-h-[40px] px-2.5 py-2 rounded-xl border border-white/25 hover:bg-white/10 text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Bell size={16} />
+                {unreadNotificationsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#DC2626] text-white text-[10px] font-bold leading-none tabular-nums">
+                    {unreadNotificationsCount}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setView('messages')}
@@ -2238,7 +2418,7 @@ export default function App() {
       ) : (
         <header className="bg-white border-b border-[#E5E3DC]">
           {/* Row 1: Brand + Right Action Controls (zero overlap with nav tabs) */}
-          <div className="w-full max-w-6xl mx-auto px-4 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-4">
+          <div className="w-full max-w-6xl mx-auto px-4 h-[68px] md:h-[74px] flex items-center justify-between gap-2 md:gap-4">
             <div className="flex items-center gap-2.5 min-w-0 shrink-0">
               <button
                 type="button"
@@ -2252,14 +2432,45 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
-                className="font-display text-lg md:text-xl font-bold tracking-tight text-[#181A1B] whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg md:text-xl font-bold tracking-tight text-[#181A1B] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                8420 PAGES
+                <img
+                  src="/assets/logo-8420-transparent.png"
+                  alt="8420 Pages logo"
+                  className="w-10 h-10 sm:w-11 sm:h-11 object-contain shrink-0"
+                />
+                <div className="flex flex-col items-start leading-none">
+                  <span className="font-display text-base sm:text-lg md:text-xl font-extrabold tracking-tight text-[#181A1B]">
+                    8420 PAGES
+                  </span>
+                  <span className="hidden sm:block text-[10px] font-semibold tracking-wider uppercase text-[#5E6266] mt-0.5">
+                    Postmasburg · 8420
+                  </span>
+                </div>
               </button>
             </div>
 
             <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
               <PWAInstallButton />
+              {/* Persistent Top Notification Bell Widget */}
+              <button
+                type="button"
+                onClick={() => navigateWithLoader('notifications', 'Opening Notifications...')}
+                aria-label={`Notifications (${unreadNotificationsCount} unread)`}
+                title="Open notifications & alerts"
+                className={`relative inline-flex items-center justify-center gap-1 min-h-[42px] px-2.5 rounded-lg md:rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                  view === 'notifications'
+                    ? 'border-[#1B5E3F] bg-[#EEF5F0] text-[#1B5E3F]'
+                    : 'border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#1B5E3F]'
+                }`}
+              >
+                <Bell className="w-4 h-4" />
+                {unreadNotificationsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#DC2626] text-white text-[10px] font-bold leading-none tabular-nums">
+                    {unreadNotificationsCount}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setShowShareModal(true)}
@@ -2453,7 +2664,7 @@ export default function App() {
                   onClick={() => navigateWithLoader('emergency', 'Opening Emergency directory...')}
                   className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FEF2F2] border border-[#FECACA] text-[#7F1D1D] cursor-pointer"
                 >
-                  <span>Emergency (Plettenberg Bay &amp; SA)</span>
+                  <span>Emergency (Postmasburg 8420 &amp; SA)</span>
                   <Siren size={16} className="text-[#DC2626]" />
                 </button>
                 <button
@@ -2600,31 +2811,44 @@ export default function App() {
 
         {statusBanner && (() => {
           const isWarningBanner =
+            statusBanner.includes('authorized domains') ||
             statusBanner.includes('not authorized') ||
             statusBanner.includes('blocked') ||
             statusBanner.includes('could not') ||
             statusBanner.includes('Blocked');
           return (
             <div
-              className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 text-sm font-medium ${
+              className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-sm font-medium ${
                 isWarningBanner
                   ? 'bg-[#FEF2F2] border-[#FECACA] text-[#7F1D1D]'
                   : 'bg-[#EEF5F0] border-[#C6DFCD] text-[#1B5E3F]'
               }`}
             >
-              <div className="flex items-start gap-2 min-w-0">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
                 {isWarningBanner && (
                   <AlertTriangle size={17} className="text-[#DC2626] shrink-0 mt-0.5" />
                 )}
                 <span>{statusBanner}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setStatusBanner('')}
-                className="text-xs underline cursor-pointer shrink-0"
-              >
-                Dismiss
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {unauthorizedDomainHost && statusBanner.includes('authorized domains') && (
+                  <button
+                    type="button"
+                    onClick={handleCopyUnauthorizedDomain}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-[#FECACA] text-xs font-semibold text-[#7F1D1D] hover:bg-[#FEE2E2] cursor-pointer"
+                  >
+                    {copiedDomainHost ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedDomainHost ? 'Domain Copied' : 'Copy Domain'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setStatusBanner('')}
+                  className="text-xs underline cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           );
         })()}
@@ -3202,6 +3426,7 @@ export default function App() {
         {view === 'emergency' && (
           <EmergencyTab
             savedNumbers={savedLibrary.savedNumbers}
+            lastVerifiedAt={state.emergencyNumbersVerifiedAt}
             onSaveNumber={(entry) =>
               handleSaveNumber({
                 label: entry.label,
@@ -3297,7 +3522,11 @@ export default function App() {
               isAdmin ||
               (Boolean(firebaseUser?.uid) && activeProductProfile.sellerUid === firebaseUser?.uid)
             }
-            onBack={() => navigateWithLoader('products', 'Returning to Buy & Sell...')}
+            onBack={() =>
+              navigateWithLoader('products', 'Returning to Buy & Sell...', undefined, {
+                restoreScrollY: scrollPositionsRef.current.products,
+              })
+            }
             onChangeSwipeCategory={setProductSwipeCategory}
             onNavigateProduct={handleNavigateProduct}
             onContactSellerInApp={(prod, initialDraftMessage) =>
@@ -3391,7 +3620,16 @@ export default function App() {
               })
             }
             onLoadExtraPriceFiles={loadProviderPriceListFilesInCloud}
-            onBack={() => navigateWithLoader('home', 'Returning to directory...')}
+            onBack={() => {
+              const returnView = profileReturnViewRef.current;
+              if (returnView === 'home') {
+                navigateWithLoader('home', 'Returning to directory...', undefined, {
+                  restoreScrollY: scrollPositionsRef.current.home,
+                });
+              } else {
+                navigateWithLoader(returnView, 'Returning...');
+              }
+            }}
             onContactInApp={(prov, initialDraftMessage) =>
               handleStartConversation({
                 sellerUid: prov.ownerUid,
@@ -3593,6 +3831,34 @@ export default function App() {
             integrationStatus={integrationStatus}
             autoApproveListings={Boolean(state.autoApproveListings)}
             autoApproveUpdatedAt={state.autoApproveUpdatedAt}
+            activeColorSchemeId={activeColorSchemeId}
+            emergencyNumbersVerifiedAt={state.emergencyNumbersVerifiedAt}
+            onUpdateColorScheme={async (schemeId: ColorSchemeId) => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false).catch(() => {});
+              }
+              const applied = await adminUpdateColorSchemeInCloud(schemeId);
+              setActiveColorSchemeId(applied);
+              setState((prev) => ({
+                ...prev,
+                colorSchemeId: applied,
+              }));
+              setStatusBanner('Website color scheme updated.');
+            }}
+            onMarkEmergencyNumbersVerified={async () => {
+              if (!cloudSeeded && isAdmin) {
+                await seedSampleDirectoryToCloud(false).catch(() => {});
+              }
+              const verifiedIso = await adminMarkEmergencyNumbersVerifiedInCloud();
+              setState((prev) => ({
+                ...prev,
+                emergencyNumbersVerifiedAt: verifiedIso,
+              }));
+              setStatusBanner('Emergency directory marked as verified up to date.');
+            }}
+            onOpenEmergencyDirectory={() =>
+              navigateWithLoader('emergency', 'Opening Emergency directory...')
+            }
             onToggleAutoApprove={async (enabled: boolean) => {
               if (!cloudSeeded && isAdmin) {
                 await seedSampleDirectoryToCloud(false);
@@ -3928,9 +4194,26 @@ export default function App() {
             </div>
 
             {loginModalError && (
-              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] leading-relaxed flex items-start gap-2">
-                <AlertTriangle size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
-                <span>{loginModalError}</span>
+              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] leading-relaxed space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
+                  <span>{loginModalError}</span>
+                </div>
+                {unauthorizedDomainHost && loginModalError.includes('authorized domains') && (
+                  <div className="flex items-center justify-between gap-2 pt-1 pl-6">
+                    <code className="text-[11px] bg-white/80 border border-[#FECACA] px-2 py-0.5 rounded truncate max-w-[230px]">
+                      {unauthorizedDomainHost}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyUnauthorizedDomain}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#FECACA] text-[11px] font-semibold text-[#7F1D1D] hover:bg-[#FEE2E2] cursor-pointer shrink-0"
+                    >
+                      {copiedDomainHost ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedDomainHost ? 'Copied' : 'Copy Domain'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -4177,17 +4460,17 @@ export default function App() {
       <SitePopupAdModal
         open={showPopupAd}
         monthlyPriceZar={state.subscriptionMonthlyPriceZar}
-        onClose={() => setShowPopupAd(false)}
+        onClose={dismissPopupAd}
         onNavigateTrades={() => {
-          setShowPopupAd(false);
+          dismissPopupAd();
           navigateWithLoader('home', 'Opening Services directory...');
         }}
         onOpenSaved={() => {
-          setShowPopupAd(false);
+          dismissPopupAd();
           navigateWithLoader('saved', 'Opening your Saved items...');
         }}
         onListBusiness={() => {
-          setShowPopupAd(false);
+          dismissPopupAd();
           handleAddMyServicesClick();
         }}
       />

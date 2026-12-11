@@ -68,6 +68,7 @@ import {
   getResolvedProfileSections,
 } from '../utils/profileSections';
 import { compressImageDataUrl, readFileAsDataUrl } from '../utils/attachmentHelpers';
+import { validateEmailAddress, validatePhoneNumber } from '../utils/contactValidation';
 import { parseWorkingScheduleFromText } from '../utils/workingSchedule';
 import {
   buildSupportMailtoHref,
@@ -1593,8 +1594,16 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                   type="email"
                   value={draft.email}
                   onChange={(e) => setDraft({ ...draft, email: e.target.value })}
+                  placeholder="name@gmail.com"
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
                 />
+                {draft.email.trim().length > 0 &&
+                  (() => {
+                    const check = validateEmailAddress(draft.email, { required: false });
+                    return !check.valid && check.error ? (
+                      <p className="text-[11px] font-medium text-[#B91C1C] mt-1">{check.error}</p>
+                    ) : null;
+                  })()}
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1">Service area</label>
@@ -1797,6 +1806,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                     onChange={(e) =>
                       setDraft({ ...draft, phone: e.target.value, phoneVerified: false })
                     }
+                    placeholder="082 123 4567"
                     className="min-h-[38px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-sm font-mono"
                   />
                 </div>
@@ -1808,6 +1818,16 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                   {draft.phoneVerified ? 'Phone verified' : 'Not verified yet'}
                 </span>
               </div>
+              {draft.phone.trim().length > 0 &&
+                (() => {
+                  const check = validatePhoneNumber(draft.phone, {
+                    required: false,
+                    label: 'Cellphone number',
+                  });
+                  return !check.valid && check.error ? (
+                    <p className="text-[11px] font-medium text-[#B91C1C]">{check.error}</p>
+                  ) : null;
+                })()}
 
               {!draft.phoneVerified && (
                 <div className="space-y-2">
@@ -1815,6 +1835,14 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                     type="button"
                     onClick={async () => {
                       setErrorMsg('');
+                      const phoneCheck = validatePhoneNumber(draft.phone, {
+                        required: true,
+                        label: 'Cellphone number',
+                      });
+                      if (!phoneCheck.valid) {
+                        setErrorMsg(phoneCheck.error || 'Enter a valid cellphone number first.');
+                        return;
+                      }
                       const res = await fetch('/api/sms/send-otp', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },

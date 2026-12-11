@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CheckCircle2, Send, ShieldAlert } from 'lucide-react';
 import { BanAppeal, BanRecord } from '../types';
 import { HumanCheckBox } from './HumanCheckBox';
+import { validatePhoneNumber } from '../utils/contactValidation';
 
 interface BanNoticeCardProps {
   ban: BanRecord;
@@ -37,6 +38,16 @@ export const BanNoticeCard: React.FC<BanNoticeCardProps> = ({
     if (message.trim().length < 10) {
       setError('Please write a clear explanation (at least 10 characters) for the website owner.');
       return;
+    }
+    if (phone.trim()) {
+      const phoneCheck = validatePhoneNumber(phone, {
+        required: false,
+        label: 'Contact number',
+      });
+      if (!phoneCheck.valid) {
+        setError(phoneCheck.error || 'Enter a valid phone number.');
+        return;
+      }
     }
     if (!notRobot) {
       setError('Please tick the "I\'m not a robot" check before submitting your appeal.');

@@ -40,6 +40,7 @@ import { ContactOptionsPanel } from './ContactOptionsPanel';
 import { evaluateContactChannels } from '../utils/contactAvailability';
 import { WhatWeDoShowcase } from './WhatWeDoShowcase';
 import { AttachmentViewerModal } from './AttachmentViewerModal';
+import { SafetyNoticeBanner } from './SafetyNoticeBanner';
 import {
   formatServicePriceDisplay,
   inferPhotoSubCategory,
@@ -619,6 +620,12 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
               onContactInApp={() => {
                 if (!isPreview) onContactInApp(provider);
               }}
+            />
+
+            <SafetyNoticeBanner
+              variant="service"
+              compact
+              onReportClick={!isPreview ? () => onFlagProvider(provider) : undefined}
             />
 
             <div className="divide-y divide-[#F0EEE8] pt-2 border-t border-[#F0EEE8]">
@@ -1797,6 +1804,8 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                     id="booking-human-check"
                   />
                 )}
+
+                <SafetyNoticeBanner variant="service" compact />
 
                 {errorMsg && (
                   <p className="text-sm text-[#B91C1C] bg-[#FEF2F2] px-4 py-3 rounded-xl">

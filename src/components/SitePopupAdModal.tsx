@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
-  Bookmark,
   BookOpen,
   CheckCircle2,
   ChevronRight,
@@ -10,6 +9,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import safetyWarningImg from '../assets/images/safety_warning_popup_1796973071035.jpg';
 
 export interface SitePopupAdModalProps {
   open: boolean;
@@ -31,6 +31,7 @@ export const SitePopupAdModal: React.FC<SitePopupAdModalProps> = ({
   onListBusiness,
 }) => {
   const [activeSlide, setActiveSlide] = useState<NoticeSlideId>('safety');
+  const [imgFailed, setImgFailed] = useState(false);
 
   if (!open) return null;
 
@@ -51,36 +52,34 @@ export const SitePopupAdModal: React.FC<SitePopupAdModalProps> = ({
     {
       id: 'safety',
       label: 'Safety Warning',
-      badge: 'Postmasburg Resident Alert',
-      title: 'Stay Safe Before Paying Deposits',
+      badge: 'Postmasburg Safety & Anti-Scam Alert',
+      title: 'Protect Your Safety & Your Money',
       description:
-        '8420 PAGES is an online advertising directory only. Protect yourself on every call-out or Buy & Sell deal in Postmasburg (8420).',
+        'We actively screen listings and ban scammers reported on 8420 PAGES — but bad actors can still slip through. Always stay alert before meeting up or paying.',
       bullets: [
-        'Never pay large cash deposits upfront before materials arrive at your gate.',
-        'Confirm every quote, scope, and timeline in writing before work begins.',
-        'Verify the tradesperson or seller details and report any suspicious listings immediately.',
+        'Meet in busy, well-lit daylight spots (never go alone to sketchy or isolated areas).',
+        'No upfront deposits, holding fees, eWallet, or courier fees before inspecting goods.',
+        'Sellers: wait until EFT funds reflect as cleared in your own bank app (screenshots can be faked).',
+        'Report suspicious behaviour right away using Flag / Report so our team can ban the account.',
       ],
-      accentBg: 'bg-[#FEF2F2]',
-      accentBorder: 'border-[#FECACA]',
+      accentBg: 'bg-[#FAF9F6]',
+      accentBorder: 'border-[#E5E3DC]',
       accentText: 'text-[#991B1B]',
       icon: <ShieldAlert size={20} className="text-[#B91C1C]" />,
-      primaryCtaLabel: 'Browse Local Trades Safely',
-      primaryCtaAction: () => {
-        onClose();
-        onNavigateTrades();
-      },
+      primaryCtaLabel: 'Got it — Browse Safely',
+      primaryCtaAction: onClose,
     },
     {
       id: 'features',
       label: 'New Features',
       badge: "What's New on 8420 PAGES",
-      title: 'Saved Profiles, Numbers & Fast Loading Progress',
+      title: 'Saved Profiles, Emergency Contacts & Notifications',
       description:
-        'We upgraded 8420 PAGES with a dedicated Saved vault for bookmarking contacts and live progress indicators across every screen.',
+        'We upgraded 8420 PAGES with a dedicated Saved vault, local emergency contacts with native Maps directions, and instant bell alerts.',
       bullets: [
         'New Saved Tab: Bookmark local businesses, phone numbers, and Buy & Sell items for future use.',
-        'Previous Engagements: Revisit your past messages, requests, and reviews in one place.',
-        'Live Progress Screen: Track loading progress cleanly when navigating or searching.',
+        'Emergency Directory: Verified Postmasburg (8420) & Northern Cape numbers with opening hours and instant Maps directions.',
+        'Notification Bell & Previous Engagements: Jump directly to new replies, quote approvals, and similar-item Buy & Sell alerts.',
       ],
       accentBg: 'bg-[#EEF5F0]',
       accentBorder: 'border-[#C6DFCD]',
@@ -145,41 +144,47 @@ export const SitePopupAdModal: React.FC<SitePopupAdModalProps> = ({
       className="fixed inset-0 z-[65] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
-      aria-label="8420 PAGES Notice Board, Safety Tips & Promotions"
+      aria-label="8420 PAGES Safety Notice & Community Updates"
+      onClick={onClose}
     >
-      <div className="bg-white w-full max-w-xl rounded-2xl border border-[#E5E3DC] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Header */}
-        <div className="px-4 sm:px-6 py-4 bg-[#181A1B] text-white flex items-start justify-between gap-3">
+      <div
+        className="bg-[#FAF9F6] w-full max-w-xl rounded-2xl border border-[#E5E3DC] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Soft Header */}
+        <div className="px-4 sm:px-6 py-3.5 bg-[#181A1B] text-white flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#9BE0B8]">
-              <AlertTriangle size={14} className="text-[#EF4444]" />
-              <span>8420 PAGES Community Noticeboard</span>
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#FDE68A]">
+              <AlertTriangle size={14} className="text-[#F87171]" />
+              <span>8420 PAGES Community Safety Notice</span>
             </div>
-            <h2 className="font-display text-lg sm:text-xl font-bold mt-0.5">
-              Safety Tips, Updates &amp; Local Promos
+            <h2 className="font-display text-base sm:text-lg font-bold mt-0.5 truncate">
+              {activeSlide === 'safety'
+                ? 'Stay Safe When Buying, Selling & Hiring'
+                : 'Updates, Quick Guide & Local Promos'}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
-            aria-label="Close notice popup"
+            className="min-h-[40px] min-w-[40px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
+            aria-label="Dismiss popup"
           >
             <X size={18} />
           </button>
         </div>
 
         {/* Category Tabs */}
-        <div className="px-4 sm:px-6 py-2.5 bg-[#FAF9F6] border-b border-[#E5E3DC] flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="px-4 sm:px-6 py-2 bg-white border-b border-[#E5E3DC] flex items-center gap-2 overflow-x-auto no-scrollbar">
           {slides.map((s) => (
             <button
               key={s.id}
               type="button"
               onClick={() => setActiveSlide(s.id)}
-              className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 activeSlide === s.id
                   ? 'bg-[#1B5E3F] text-white'
-                  : 'bg-white border border-[#E5E3DC] text-[#42464A] hover:border-[#1B5E3F]'
+                  : 'bg-[#FAF9F6] border border-[#E5E3DC] text-[#42464A] hover:border-[#1B5E3F]'
               }`}
             >
               {s.label}
@@ -187,40 +192,62 @@ export const SitePopupAdModal: React.FC<SitePopupAdModalProps> = ({
           ))}
         </div>
 
-        {/* Active Notice Card */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
-          <div className={`p-4 rounded-2xl border ${current.accentBg} ${current.accentBorder} space-y-2.5`}>
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-white/90 flex items-center justify-center shrink-0 border border-black/5">
-                {current.icon}
+        {/* Body */}
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+          {activeSlide === 'safety' && !imgFailed ? (
+            <div className="space-y-3">
+              <div className="rounded-2xl overflow-hidden border border-[#E5E3DC] bg-[#FAF9F6] shadow-xs">
+                <img
+                  src={safetyWarningImg}
+                  alt="Stay Safe on 8420 Pages — Meet in safe daylight spots, no upfront deposits, wait for cleared funds, protect PINs & report scammers"
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  className="w-full h-auto object-contain block"
+                />
               </div>
-              <div>
-                <p className={`text-[11px] font-bold uppercase tracking-wide ${current.accentText}`}>
-                  {current.badge}
-                </p>
-                <h3 className="font-display text-base sm:text-lg font-bold text-[#181A1B]">
-                  {current.title}
-                </h3>
-              </div>
+              <p className="text-xs text-[#42464A] text-center leading-relaxed px-2">
+                We remove and ban reported scammers as quickly as possible, but bad actors can
+                still slip in — always check in person before paying or releasing goods.
+              </p>
             </div>
-            <p className="text-xs sm:text-sm text-[#2D3134] leading-relaxed">
-              {current.description}
-            </p>
-          </div>
-
-          <ul className="space-y-2">
-            {current.bullets.map((bullet, idx) => (
-              <li
-                key={idx}
-                className="flex items-start gap-2.5 text-xs sm:text-sm text-[#2D3134] leading-relaxed"
+          ) : (
+            <>
+              <div
+                className={`p-4 rounded-2xl border ${current.accentBg} ${current.accentBorder} space-y-2.5`}
               >
-                <CheckCircle2 size={16} className="text-[#1B5E3F] shrink-0 mt-0.5" />
-                <span>{bullet}</span>
-              </li>
-            ))}
-          </ul>
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-white/90 flex items-center justify-center shrink-0 border border-black/5">
+                    {current.icon}
+                  </div>
+                  <div>
+                    <p className={`text-[11px] font-bold uppercase tracking-wide ${current.accentText}`}>
+                      {current.badge}
+                    </p>
+                    <h3 className="font-display text-base sm:text-lg font-bold text-[#181A1B]">
+                      {current.title}
+                    </h3>
+                  </div>
+                </div>
+                <p className="text-xs sm:text-sm text-[#2D3134] leading-relaxed">
+                  {current.description}
+                </p>
+              </div>
 
-          <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+              <ul className="space-y-2">
+                {current.bullets.map((bullet, idx) => (
+                  <li
+                    key={idx}
+                    className="flex items-start gap-2.5 text-xs sm:text-sm text-[#2D3134] leading-relaxed"
+                  >
+                    <CheckCircle2 size={16} className="text-[#1B5E3F] shrink-0 mt-0.5" />
+                    <span>{bullet}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          <div className="pt-1 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
             <button
               type="button"
               onClick={current.primaryCtaAction}
@@ -232,10 +259,9 @@ export const SitePopupAdModal: React.FC<SitePopupAdModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-full sm:w-auto min-h-[44px] px-4 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-[#181A1B] text-sm font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="w-full sm:w-auto min-h-[44px] px-4 rounded-xl bg-white border border-[#D4D0C5] hover:border-[#181A1B] text-[#181A1B] text-sm font-medium inline-flex items-center justify-center cursor-pointer whitespace-nowrap"
             >
-              <Bookmark size={14} className="hidden" />
-              <span>Dismiss for Now</span>
+              Dismiss for now
             </button>
           </div>
         </div>

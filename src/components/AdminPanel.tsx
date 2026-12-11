@@ -6,10 +6,13 @@ import {
   ArrowUpDown,
   Ban,
   Banknote,
+  Bell,
   Building2,
   CheckCircle2,
+  Clock,
   CloudUpload,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileCheck2,
@@ -19,12 +22,14 @@ import {
   LogIn,
   Mail,
   MapPin,
+  Palette,
   Phone,
   RefreshCw,
   Search,
   Server,
   ShieldAlert,
   ShoppingBag,
+  Siren,
   Trash2,
   Users,
   X,
@@ -33,12 +38,14 @@ import {
 import {
   AdminTelemetryPayload,
   BanAppeal,
+  ColorSchemeId,
   IntegrationStatus,
   ListingFlag,
   MarketplaceProduct,
   MarketplaceState,
   ProviderProfile,
 } from '../types';
+import { COLOR_SCHEMES, getColorSchemeDefinition } from '../utils/themeSchemes';
 import { evaluateProfileCompleteness, isProviderLive } from '../utils/profileCompleteness';
 import { ProviderAvatar, WorkPhotoTile } from './PortfolioVisual';
 import { formatZarPrice } from './ProductsMarketplace';
@@ -110,10 +117,16 @@ interface AdminPanelProps {
   autoApproveListings?: boolean;
   autoApproveUpdatedAt?: string;
   onToggleAutoApprove?: (enabled: boolean) => Promise<void>;
+  activeColorSchemeId?: ColorSchemeId;
+  onUpdateColorScheme?: (schemeId: ColorSchemeId) => Promise<void>;
+  emergencyNumbersVerifiedAt?: string;
+  onMarkEmergencyNumbersVerified?: () => Promise<void>;
+  onOpenEmergencyDirectory?: () => void;
 }
 
 type AdminSection =
   | 'overview'
+  | 'appearance'
   | 'flags'
   | 'revenue'
   | 'users'
@@ -123,6 +136,7 @@ type AdminSection =
 
 const SECTION_META: Array<{ id: AdminSection; label: string; shortLabel: string }> = [
   { id: 'overview', label: 'Overview & Pulse', shortLabel: 'Overview' },
+  { id: 'appearance', label: 'Appearance & Colors', shortLabel: 'Colors' },
   { id: 'flags', label: 'Flags & Trust', shortLabel: 'Flags' },
   { id: 'revenue', label: 'Revenue & Billing', shortLabel: 'Revenue' },
   { id: 'users', label: 'Users & Signups', shortLabel: 'Users' },
@@ -202,8 +216,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   autoApproveListings = false,
   autoApproveUpdatedAt = '',
   onToggleAutoApprove,
+  activeColorSchemeId = 'classic-green',
+  onUpdateColorScheme,
+  emergencyNumbersVerifiedAt = '',
+  onMarkEmergencyNumbersVerified,
+  onOpenEmergencyDirectory,
 }) => {
   const [section, setSection] = useState<AdminSection>('overview');
+  const [previewSchemeId, setPreviewSchemeId] = useState<ColorSchemeId>(activeColorSchemeId);
   const [directorySubTab, setDirectorySubTab] = useState<'services' | 'products'>('services');
   const [providerFilter, setProviderFilter] = useState<
     'all' | 'pending' | 'approved' | 'expired' | 'rejected'
@@ -572,6 +592,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     switch (id) {
       case 'overview':
         return <LayoutDashboard size={16} />;
+      case 'appearance':
+        return <Palette size={16} />;
       case 'flags':
         return <Flag size={16} />;
       case 'revenue':
@@ -1003,8 +1025,384 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </section>
             </div>
+
+            {/* Recurring Owner Reminder: Verify Postmasburg 8420 Emergency Numbers + Quick Appearance Access */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <section className="rounded-2xl border border-[#F5E0A3] bg-[#FEF9EC] p-5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Siren size={19} className="text-[#DC2626] shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="font-display text-base font-bold text-[#78350F]">
+                          Emergency Numbers Verification Reminder
+                        </h2>
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-[#F5E0A3] text-[11px] font-mono font-semibold text-[#92400E]">
+                          {emergencyNumbersVerifiedAt
+                            ? `Checked ${emergencyNumbersVerifiedAt.slice(0, 10)}`
+                            : 'Check Recommended'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#78350F] leading-relaxed">
+                        Monthly safety check: confirm that Tsantsabane Municipality fault lines,
+                        SAPS Postmasburg (8420), Postmasburg Hospital / Postdene Clinic, and
+                        surrounding Kathu / Kuruman / ZF Mgcawu emergency numbers remain accurate.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {onMarkEmergencyNumbersVerified && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        handleAction(
+                          onMarkEmergencyNumbersVerified,
+                          'Emergency numbers marked as verified today.'
+                        )
+                      }
+                      className="min-h-[38px] px-3.5 rounded-xl bg-[#181A1B] hover:bg-black text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CheckCircle2 size={14} />
+                      <span>Confirm Numbers Up to Date</span>
+                    </button>
+                  )}
+                  {onOpenEmergencyDirectory && (
+                    <button
+                      type="button"
+                      onClick={onOpenEmergencyDirectory}
+                      className="min-h-[38px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white hover:border-[#181A1B] text-xs font-semibold text-[#181A1B] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ExternalLink size={14} />
+                      <span>Inspect Emergency Directory</span>
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-[#E5E3DC] bg-white p-5 flex flex-col justify-between gap-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <h2 className="font-display text-base font-bold text-[#181A1B] inline-flex items-center gap-2">
+                      <Palette size={17} className="text-[#1B5E3F]" />
+                      <span>Website Color Scheme</span>
+                    </h2>
+                    <p className="text-xs text-[#5E6266]">
+                      Current live theme:{' '}
+                      <strong className="text-[#181A1B]">
+                        {getColorSchemeDefinition(activeColorSchemeId).name}
+                      </strong>
+                      . Switch palettes anytime with live UI preview.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 pt-1">
+                    {getColorSchemeDefinition(activeColorSchemeId).swatches.map((hex, i) => (
+                      <span
+                        key={i}
+                        style={{ backgroundColor: hex }}
+                        className="w-4 h-4 rounded-md border border-black/15"
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewSchemeId(activeColorSchemeId);
+                      setSection('appearance');
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Palette size={14} />
+                    <span>Preview &amp; Switch Color Scheme</span>
+                  </button>
+                </div>
+              </section>
+            </div>
           </div>
         )}
+
+        {/* ============================================================== */}
+        {/* 1B. APPEARANCE & COLOR SCHEME SWITCHER WITH LIVE PREVIEW       */}
+        {/* ============================================================== */}
+        {section === 'appearance' && (() => {
+          const previewDef = getColorSchemeDefinition(previewSchemeId);
+          const isAlreadyLive = previewSchemeId === activeColorSchemeId;
+          return (
+            <div className="space-y-6">
+              <section className="bg-white rounded-2xl border border-[#E5E3DC] p-5 space-y-5">
+                <div className="border-b border-[#F0EEE8] pb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#181A1B]">
+                      Choose Site Color Scheme &amp; Preview Live
+                    </h2>
+                    <p className="text-xs text-[#5E6266]">
+                      Select any palette below to preview how headers, buttons, badges, and cards
+                      look alongside your new 8420 Pages logo before applying it site-wide.
+                    </p>
+                  </div>
+                  {activeColorSchemeId !== 'classic-green' && onUpdateColorScheme && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setPreviewSchemeId('classic-green');
+                        void handleAction(
+                          () => onUpdateColorScheme('classic-green'),
+                          'Restored Classic 8420 Green color scheme.'
+                        );
+                      }}
+                      className="min-h-[38px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer"
+                    >
+                      Reset to Classic Green
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr] gap-6 items-start">
+                  {/* Left: Palette Choices */}
+                  <div className="space-y-2.5">
+                    {COLOR_SCHEMES.map((scheme) => {
+                      const isSelected = previewSchemeId === scheme.id;
+                      const isLive = activeColorSchemeId === scheme.id;
+                      return (
+                        <button
+                          key={scheme.id}
+                          type="button"
+                          onClick={() => setPreviewSchemeId(scheme.id)}
+                          className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
+                            isSelected
+                              ? 'border-[#181A1B] bg-[#FAF9F6] ring-2 ring-[#181A1B]/10'
+                              : 'border-[#E5E3DC] bg-white hover:border-[#B5B1A6]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-display text-sm font-bold text-[#181A1B]">
+                              {scheme.name}
+                            </span>
+                            {isLive && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#EEF5F0] text-[#1B5E3F] text-[10px] font-bold uppercase tracking-wide shrink-0">
+                                Live
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#5E6266] leading-snug">{scheme.tagline}</p>
+                          <div className="flex items-center gap-1.5 pt-1">
+                            {scheme.swatches.map((hex, i) => (
+                              <span
+                                key={i}
+                                title={hex}
+                                style={{ backgroundColor: hex }}
+                                className="w-6 h-4 rounded-md border border-black/15"
+                              />
+                            ))}
+                            <span className="ml-auto text-[11px] font-mono text-[#6B7075]">
+                              {scheme.primary}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Right: Real-Time Interactive Preview Mockup */}
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#5E6266]">
+                        Live Preview: {previewDef.name}
+                      </p>
+                      <span className="text-[11px] text-[#6B7075]">
+                        Not live until you click Apply
+                      </span>
+                    </div>
+
+                    <div
+                      style={{ backgroundColor: previewDef.surfaceBg }}
+                      className="rounded-2xl border border-[#D4D0C5] overflow-hidden shadow-sm"
+                    >
+                      {/* Mock Top Header Row */}
+                      <div className="bg-white border-b border-[#E5E3DC] px-4 py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <img
+                            src="/assets/logo-8420-transparent.png"
+                            alt="8420 Pages logo preview"
+                            className="w-9 h-9 object-contain shrink-0"
+                          />
+                          <span className="font-display text-sm font-extrabold tracking-tight text-[#181A1B]">
+                            8420 PAGES
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            style={{
+                              backgroundColor: previewDef.primarySoft,
+                              color: previewDef.primary,
+                              borderColor: previewDef.primarySoftBorder,
+                            }}
+                            className="relative px-2 py-1.5 rounded-lg border inline-flex items-center gap-1 text-[11px] font-bold"
+                          >
+                            <Bell size={13} />
+                            <span>3</span>
+                          </span>
+                          <span
+                            style={{ backgroundColor: previewDef.primary }}
+                            className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold"
+                          >
+                            Sign In
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Mock Nav Strip */}
+                      <div
+                        style={{ backgroundColor: previewDef.navStripBg }}
+                        className="border-b border-[#EFECE6] px-4 flex items-center gap-4 text-xs font-medium text-[#5E6266]"
+                      >
+                        <span
+                          style={{
+                            color: previewDef.primary,
+                            borderBottomColor: previewDef.primary,
+                          }}
+                          className="py-2.5 border-b-2 font-semibold"
+                        >
+                          Services
+                        </span>
+                        <span className="py-2.5">Buy &amp; Sell</span>
+                        <span className="py-2.5 text-[#DC2626] font-semibold">Emergency</span>
+                        <span className="py-2.5">Notifications</span>
+                      </div>
+
+                      {/* Mock Directory Body */}
+                      <div className="p-4 space-y-3">
+                        <div className="bg-white rounded-xl border border-[#E5E3DC] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <span
+                              style={{
+                                backgroundColor: previewDef.primarySoft,
+                                color: previewDef.primary,
+                              }}
+                              className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide"
+                            >
+                              Verified Local Trade
+                            </span>
+                            <h3 className="font-display text-sm font-bold text-[#181A1B]">
+                              Spark &amp; Volt Electrical Co.
+                            </h3>
+                            <p className="text-xs text-[#5E6266]">
+                              Call-outs from <strong className="text-[#181A1B]">R350</strong> · 4.9 ★
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              style={{
+                                borderColor: previewDef.primary,
+                                color: previewDef.primary,
+                              }}
+                              className="px-3 py-1.5 rounded-lg border text-xs font-semibold bg-white"
+                            >
+                              Quick View
+                            </span>
+                            <span
+                              style={{ backgroundColor: previewDef.primary }}
+                              className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold"
+                            >
+                              View Profile
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Mock Portal Banner */}
+                        <div
+                          style={{
+                            backgroundColor: previewDef.portalBg,
+                            borderColor: previewDef.portalBorder,
+                          }}
+                          className="rounded-xl border p-3.5 text-white flex items-center justify-between gap-3"
+                        >
+                          <div className="space-y-0.5">
+                            <p
+                              style={{ color: previewDef.accent }}
+                              className="text-[11px] font-bold uppercase tracking-wide"
+                            >
+                              For Local Trades &amp; Businesses
+                            </p>
+                            <p className="font-display text-sm font-bold">
+                              List your business in 8420 Pages
+                            </p>
+                          </div>
+                          <span className="px-3 py-1.5 rounded-lg bg-white text-[#181A1B] text-xs font-bold shrink-0">
+                            Get Listed
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {onUpdateColorScheme && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <p className="text-xs text-[#5E6266]">
+                          {isAlreadyLive
+                            ? 'This color scheme is currently active across the website.'
+                            : `Ready to switch the live website to "${previewDef.name}".`}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={busy || isAlreadyLive}
+                          onClick={() =>
+                            handleAction(
+                              () => onUpdateColorScheme(previewSchemeId),
+                              `Website color scheme switched to "${previewDef.name}".`
+                            )
+                          }
+                          className={`min-h-[42px] px-5 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
+                            isAlreadyLive
+                              ? 'bg-[#EFECE6] text-[#6B7075] cursor-default'
+                              : 'bg-[#181A1B] hover:bg-black text-white'
+                          }`}
+                        >
+                          {isAlreadyLive ? 'Currently Active ✓' : 'Apply Color Scheme Site-Wide'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              {/* Emergency Numbers Periodic Review Reminder Also Highlighted Here */}
+              <section className="rounded-2xl border border-[#F5E0A3] bg-[#FEF9EC] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <Clock size={18} className="text-[#B45309] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-bold text-[#78350F]">
+                      Monthly Emergency Directory Checkup
+                    </p>
+                    <p className="text-xs text-[#92400E]">
+                      {emergencyNumbersVerifiedAt
+                        ? `Last confirmed up to date on ${emergencyNumbersVerifiedAt.slice(0, 10)}.`
+                        : 'Not yet marked as verified — confirm Postmasburg (8420) numbers regularly.'}
+                    </p>
+                  </div>
+                </div>
+                {onMarkEmergencyNumbersVerified && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      handleAction(
+                        onMarkEmergencyNumbersVerified,
+                        'Emergency numbers confirmed up to date.'
+                      )
+                    }
+                    className="min-h-[38px] px-4 rounded-xl bg-[#181A1B] text-white text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    Mark Checked Today
+                  </button>
+                )}
+              </section>
+            </div>
+          );
+        })()}
 
         {/* ============================================================== */}
         {/* 2. TRUST, FLAGS & COMPLAINTS                                   */}

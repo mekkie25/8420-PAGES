@@ -40,6 +40,7 @@ import {
   getWhatsAppHref,
   sanitizePhoneForTel,
 } from '../utils/contactAvailability';
+import { validatePhoneNumber } from '../utils/contactValidation';
 import { getCategoryIcon, ProviderAvatar, SVG_PRESETS } from './PortfolioVisual';
 import { formatZarPrice } from './ProductsMarketplace';
 import { getProviderRatingStats } from '../utils/profileCompleteness';
@@ -188,9 +189,12 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
       setFormError('Enter a name or business label (at least 2 characters).');
       return;
     }
-    const digits = sanitizePhoneForTel(newPhone);
-    if (digits.length < 7) {
-      setFormError('Enter a valid South African phone number (at least 7 digits).');
+    const phoneCheck = validatePhoneNumber(newPhone, {
+      required: true,
+      label: 'Phone number',
+    });
+    if (!phoneCheck.valid) {
+      setFormError(phoneCheck.error || 'Enter a valid South African phone number.');
       return;
     }
     onAddSavedNumber(
@@ -1109,53 +1113,19 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Smart Search, Sort (A-Z / Z-A / By Category) & Category Filter Controls */}
+              {/* Prominent Bulk Select & Delete Header Bar (matching Saved Profiles & Engagements) */}
               <div className="bg-white rounded-2xl border border-[#E5E3DC] p-3.5 sm:p-4 space-y-3">
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <div className="flex-1 flex items-center gap-2 px-3 min-h-[42px] rounded-xl border border-[#D4D0C5] focus-within:border-[#1B5E3F] bg-[#FAF9F6]">
-                    <Search size={16} className="text-[#5E6266] shrink-0" />
-                    <input
-                      type="text"
-                      value={numberSearch}
-                      onChange={(e) => setNumberSearch(e.target.value)}
-                      placeholder="Smart search saved numbers (e.g. plumber, car, geyser, 082)..."
-                      aria-label="Smart search saved numbers"
-                      className="w-full bg-transparent text-sm text-[#181A1B] focus:outline-none"
-                    />
-                    {numberSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setNumberSearch('')}
-                        aria-label="Clear saved numbers search"
-                        className="text-[#5E6266] hover:text-[#181A1B] cursor-pointer"
-                      >
-                        <X size={15} />
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 sm:w-56">
-                    <ArrowUpDown size={15} className="text-[#1B5E3F] shrink-0" />
-                    <select
-                      value={numberSort}
-                      onChange={(e) => setNumberSort(e.target.value as NumberSortOption)}
-                      aria-label="Sort saved numbers"
-                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs sm:text-sm font-medium text-[#181A1B]"
-                    >
-                      <option value="alpha_asc">Sort: A to Z</option>
-                      <option value="alpha_desc">Sort: Z to A</option>
-                      <option value="category">Sort: By Category</option>
-                      <option value="recent">Sort: Recently Saved</option>
-                    </select>
-                  </div>
-
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs sm:text-sm text-[#42464A]">
+                    Tap <strong>Select</strong> to tick saved numbers and delete multiple entries at once.
+                  </p>
                   <button
                     type="button"
                     onClick={() => {
                       setNumberSelectMode((prev) => !prev);
                       setSelectedNumberIds([]);
                     }}
-                    className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${
+                    className={`min-h-[40px] px-4 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${
                       numberSelectMode
                         ? 'bg-[#181A1B] text-white border-[#181A1B]'
                         : 'bg-[#FAF9F6] text-[#181A1B] border-[#D4D0C5] hover:border-[#181A1B]'
@@ -1212,6 +1182,46 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
                     </button>
                   </div>
                 )}
+
+                {/* Smart Search & Sort (A-Z / Z-A / By Category) */}
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <div className="flex-1 flex items-center gap-2 px-3 min-h-[42px] rounded-xl border border-[#D4D0C5] focus-within:border-[#1B5E3F] bg-[#FAF9F6]">
+                    <Search size={16} className="text-[#5E6266] shrink-0" />
+                    <input
+                      type="text"
+                      value={numberSearch}
+                      onChange={(e) => setNumberSearch(e.target.value)}
+                      placeholder="Smart search saved numbers (e.g. plumber, car, geyser, 082)..."
+                      aria-label="Smart search saved numbers"
+                      className="w-full bg-transparent text-sm text-[#181A1B] focus:outline-none"
+                    />
+                    {numberSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setNumberSearch('')}
+                        aria-label="Clear saved numbers search"
+                        className="text-[#5E6266] hover:text-[#181A1B] cursor-pointer"
+                      >
+                        <X size={15} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 sm:w-56">
+                    <ArrowUpDown size={15} className="text-[#1B5E3F] shrink-0" />
+                    <select
+                      value={numberSort}
+                      onChange={(e) => setNumberSort(e.target.value as NumberSortOption)}
+                      aria-label="Sort saved numbers"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs sm:text-sm font-medium text-[#181A1B]"
+                    >
+                      <option value="alpha_asc">Sort: A to Z</option>
+                      <option value="alpha_desc">Sort: Z to A</option>
+                      <option value="category">Sort: By Category</option>
+                      <option value="recent">Sort: Recently Saved</option>
+                    </select>
+                  </div>
+                </div>
 
                 {/* Interactive Category Filter Buttons (Toggle On/Off) */}
                 {savedNumberCategories.length > 0 && (
@@ -1296,10 +1306,27 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
                           const waHref = getWhatsAppHref(num.phone);
                           const isCatActive = selectedNumberCategory === resolvedCategory;
 
+                          const isSelected = selectedNumberIds.includes(num.id);
+
                           return (
                             <article
                               key={num.id}
-                              className="bg-white rounded-2xl border border-[#E5E3DC] p-4 flex flex-col justify-between gap-3"
+                              onClick={(e) => {
+                                if (!numberSelectMode) return;
+                                if ((e.target as HTMLElement).closest('button, a')) return;
+                                setSelectedNumberIds((prev) =>
+                                  prev.includes(num.id)
+                                    ? prev.filter((id) => id !== num.id)
+                                    : [...prev, num.id]
+                                );
+                              }}
+                              className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                                numberSelectMode && isSelected
+                                  ? 'bg-[#EEF5F0]/55 border-[#1B5E3F] ring-2 ring-[#1B5E3F]/15 cursor-pointer'
+                                  : numberSelectMode
+                                  ? 'bg-white border-[#D4D0C5] hover:border-[#1B5E3F] cursor-pointer'
+                                  : 'bg-white border-[#E5E3DC]'
+                              }`}
                             >
                               <div className="space-y-1.5">
                                 <div className="flex items-start justify-between gap-2">
@@ -1339,14 +1366,14 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
                                             : [...prev, num.id]
                                         )
                                       }
-                                      className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center cursor-pointer shrink-0"
+                                      className={`min-h-[34px] min-w-[34px] rounded-lg border flex items-center justify-center cursor-pointer shrink-0 shadow-xs ${
+                                        isSelected
+                                          ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                                          : 'bg-white border-[#D4D0C5] text-[#181A1B]'
+                                      }`}
                                       aria-label={`Select ${num.label}`}
                                     >
-                                      {selectedNumberIds.includes(num.id) ? (
-                                        <CheckSquare size={18} className="text-[#1B5E3F]" />
-                                      ) : (
-                                        <Square size={18} className="text-[#6B7280]" />
-                                      )}
+                                      {isSelected ? <CheckSquare size={15} /> : <Square size={15} />}
                                     </button>
                                   ) : (
                                     <button
@@ -1420,10 +1447,27 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
                     const waHref = getWhatsAppHref(num.phone);
                     const isCatActive = selectedNumberCategory === resolvedCategory;
 
+                    const isSelected = selectedNumberIds.includes(num.id);
+
                     return (
                       <article
                         key={num.id}
-                        className="bg-white rounded-2xl border border-[#E5E3DC] p-4 flex flex-col justify-between gap-3"
+                        onClick={(e) => {
+                          if (!numberSelectMode) return;
+                          if ((e.target as HTMLElement).closest('button, a')) return;
+                          setSelectedNumberIds((prev) =>
+                            prev.includes(num.id)
+                              ? prev.filter((id) => id !== num.id)
+                              : [...prev, num.id]
+                          );
+                        }}
+                        className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                          numberSelectMode && isSelected
+                            ? 'bg-[#EEF5F0]/55 border-[#1B5E3F] ring-2 ring-[#1B5E3F]/15 cursor-pointer'
+                            : numberSelectMode
+                            ? 'bg-white border-[#D4D0C5] hover:border-[#1B5E3F] cursor-pointer'
+                            : 'bg-white border-[#E5E3DC]'
+                        }`}
                       >
                         <div className="space-y-1.5">
                           <div className="flex items-start justify-between gap-2">
@@ -1463,14 +1507,14 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
                                       : [...prev, num.id]
                                   )
                                 }
-                                className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center cursor-pointer shrink-0"
+                                className={`min-h-[34px] min-w-[34px] rounded-lg border flex items-center justify-center cursor-pointer shrink-0 shadow-xs ${
+                                  isSelected
+                                    ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                                    : 'bg-white border-[#D4D0C5] text-[#181A1B]'
+                                }`}
                                 aria-label={`Select ${num.label}`}
                               >
-                                {selectedNumberIds.includes(num.id) ? (
-                                  <CheckSquare size={18} className="text-[#1B5E3F]" />
-                                ) : (
-                                  <Square size={18} className="text-[#6B7280]" />
-                                )}
+                                {isSelected ? <CheckSquare size={15} /> : <Square size={15} />}
                               </button>
                             ) : (
                               <button

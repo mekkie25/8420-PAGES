@@ -4,7 +4,8 @@
 >
 > 1. **Read this file before modifying existing features or components.**
 > 2. **Do NOT remove, simplify away, or silently disable any working feature listed below** unless the user explicitly asks to remove or replace it. If refactoring a component, preserve all existing capabilities, props, edge cases, and Firestore/API contracts.
-> 3. **Log every new integration, feature, or significant UI/behavior change** by appending a dated entry at the bottom of the **Changelog** section below (listing what was added/changed, why, and which files were touched), so subsequent AI agents know exactly what exists and never break useful work.
+> 3. **Permanent Hosting Domain (`https://8420pages.web.app`):** This app's permanent primary web domain is **`https://8420pages.web.app`** (Firebase Hosting), until a custom domain (`8420pages.co.za`) is connected later. Never replace it with temporary `*.run.app` preview URLs in canonical metadata, hosting config, or docs. Keep Firebase Auth authorized domains compatible with `8420pages.web.app`.
+> 4. **Log every new integration, feature, or significant UI/behavior change** by appending a dated entry at the bottom of the **Changelog** section below (listing what was added/changed, why, and which files were touched), so subsequent AI agents know exactly what exists and never break useful work.
 
 ---
 
@@ -99,3 +100,19 @@
   - Added `Select / Select All / Delete Selected` bulk mode across **Saved Profiles**, **Saved Numbers**, **Previous Engagements** (requests, chats, reviews, search history), and **Notifications**.
 - **Accessible Easy Guide Widget** (`src/components/GuideChatbotWidget.tsx`, `server.ts`, `.env.example`):
   - Added floating `"Need Help?"` guide drawer with large 1-tap navigation shortcuts for users of all ages plus server-side `/api/guide-chat` & `/api/guide-chat/status` backed by `@google/genai` (`gemini-4-hydrogen`) when `GEMINI_API_KEY` is configured.
+
+### 2026-12-10 (Update 5) — Permanent `8420pages.web.app` Domain Config, Flush Transparent Logo, Emergency Hours & Maps, Saved Numbers Multi-Select, Intro Book Splash & Instant Tabs
+- **Permanent Domain Standard (`AGENT_CHANGELOG.md`, `firebase.json`, `index.html`, `.env.example`)**:
+  - Standardized **`https://8420pages.web.app`** as the official permanent Firebase Hosting domain in AI agent instructions, canonical/OpenGraph HTML metadata, `.env.example`, and `firebase.json`.
+- **Transparent Header Logo, Book Intro Splash & Instant Tab Navigation (`public/assets/logo-8420-transparent.png`, `src/App.tsx`, `src/components/IntroBookSplash.tsx`, `src/components/AdminPanel.tsx`, `src/index.css`)**:
+  - Replaced boxed logo with background-removed `/assets/logo-8420-transparent.png` sitting flush beside `8420 PAGES`.
+  - Updated `IntroBookSplash` to play once per fresh app/page runtime (with living fountain pen & ink flourish) and disabled `WaveLoader` overlays on ordinary tab switches.
+- **Postmasburg Emergency Opening Hours + Maps Directions & Saved Numbers Bulk Delete (`src/components/EmergencyTab.tsx`, `src/components/SavedSection.tsx`, `src/services/firestoreService.ts`)**:
+  - Added explicit opening hours (showing `Unknown` where unpublished) and native Google Maps / Apple Maps **Directions** buttons on Postmasburg/Northern Cape emergency listings.
+  - Added multi-select checkboxes, `Select All`, and bulk deletion for Saved Numbers matching Saved Profiles and Previous Engagements.
+
+### 2026-12-10 (Update 6) — Comprehensive Buyer, Seller & Service Client Safety & Anti-Scam Warnings
+- **Reusable Safety & Anti-Scam Notice System (`src/components/SafetyNoticeBanner.tsx`, `src/components/SitePopupAdModal.tsx`, `src/components/ProductsMarketplace.tsx`, `src/components/ProductDetailModal.tsx`, `src/components/ProductProfilePage.tsx`, `src/components/SellProductModal.tsx`, `src/components/MessengerCenter.tsx`, `src/components/ProviderProfilePage.tsx`, `src/components/ProviderQuickViewModal.tsx`, `src/components/GuideChatbotWidget.tsx`)**:
+  - Added clear, consistent warnings informing residents that 8420 Pages actively screens listings and bans scammers, yet bad actors can still try to slip through.
+  - Covered safe daylight public meetups (never sketchy/isolated areas), bringing a friend, never paying upfront deposits/eWallet/couriers before inspection or material delivery, waiting for cleared funds in your own bank app (ignoring fake EFT screenshots/PDFs), verifying serial numbers/quotes, protecting OTPs/PINs, and reporting suspicious accounts via Flag / Report.
+

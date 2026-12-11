@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageSquareText, RotateCcw, Sparkles } from 'lucide-react';
+import { MessageSquareText, RotateCcw } from 'lucide-react';
 
 interface ContactInstructionsEditorProps {
   value: string;
@@ -144,9 +144,8 @@ export const ContactInstructionsEditor: React.FC<ContactInstructionsEditorProps>
             key={preset.id}
             type="button"
             onClick={() => onChange(preset.buildText(userInfo))}
-            className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#C6DFCD] bg-[#EEF5F0]/75 hover:bg-[#DFECE3] text-[11px] font-semibold text-[#1B5E3F] inline-flex items-center gap-1 transition-colors cursor-pointer"
+            className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#C6DFCD] bg-[#EEF5F0]/75 hover:bg-[#DFECE3] text-[11px] font-semibold text-[#1B5E3F] inline-flex items-center transition-colors cursor-pointer"
           >
-            <Sparkles size={11} />
             <span>{preset.label}</span>
           </button>
         ))}

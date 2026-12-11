@@ -36,6 +36,7 @@ import {
 } from '../types';
 import { formatZarPrice } from './ProductsMarketplace';
 import { ContactOptionsPanel } from './ContactOptionsPanel';
+import { SafetyNoticeBanner } from './SafetyNoticeBanner';
 
 type ProductProfileTab = 'details' | 'contact' | 'seller' | 'reviews';
 
@@ -850,14 +851,11 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
             </div>
           )}
 
-          <div className="text-xs text-[#7F1D1D] bg-[#FEF2F2] border border-[#FECACA] rounded-xl p-3.5 flex items-start gap-2.5 leading-relaxed">
-            <AlertTriangle size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
-            <p>
-              <strong>Safety reminder:</strong> Meet in a safe, well-lit public spot in Postmasburg
-              and inspect items carefully before paying. 8420 Pages is a local noticeboard only and
-              is not responsible for transactions or item condition between buyers and sellers.
-            </p>
-          </div>
+          <SafetyNoticeBanner
+            variant="product"
+            compact
+            onReportClick={() => onFlagProduct(product)}
+          />
         </section>
       )}
 
@@ -921,14 +919,17 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
             }
           />
 
-          <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] text-xs text-[#42464A] space-y-1.5">
-            <p className="font-semibold text-[#181A1B] inline-flex items-center gap-1.5">
-              <Clock size={14} className="text-[#1B5E3F]" />
-              <span>Pickup Location &amp; Safe Exchange</span>
+          <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] space-y-1.5 leading-relaxed">
+            <p className="font-semibold text-[#991B1B] inline-flex items-center gap-1.5">
+              <AlertTriangle size={14} className="text-[#DC2626]" />
+              <span>Pickup Location &amp; Safe Exchange ({product.area})</span>
             </p>
             <p>
-              Seller area: <strong>{product.area}</strong>. Never pay a deposit to someone you
-              haven’t met or before seeing the item in person.
+              We actively screen and ban scammers reported on 8420 Pages, but bad actors can still
+              try to slip through. Meet only in busy daylight public spots (never isolated or
+              sketchy areas), bring someone along for high-value items, never pay deposits/eWallet
+              before inspecting in person, and sellers should wait for cleared funds in their bank
+              app before handing over items.
             </p>
           </div>
         </section>

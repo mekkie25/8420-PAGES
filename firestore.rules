@@ -287,7 +287,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'seeded', 'subscriptionMonthlyPriceZar',
-          'autoApproveListings', 'autoApproveUpdatedAt', 'updatedAt'
+          'autoApproveListings', 'autoApproveUpdatedAt',
+          'colorSchemeId', 'emergencyNumbersVerifiedAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.id == settingId
@@ -295,6 +296,8 @@ service cloud.firestore {
         && (!('subscriptionMonthlyPriceZar' in data) || (data.subscriptionMonthlyPriceZar is int && data.subscriptionMonthlyPriceZar >= 0 && data.subscriptionMonthlyPriceZar <= 10000))
         && (!('autoApproveListings' in data) || data.autoApproveListings is bool)
         && (!('autoApproveUpdatedAt' in data) || (data.autoApproveUpdatedAt is string && data.autoApproveUpdatedAt.size() <= 40))
+        && (!('colorSchemeId' in data) || (data.colorSchemeId is string && data.colorSchemeId.size() <= 40))
+        && (!('emergencyNumbersVerifiedAt' in data) || (data.emergencyNumbersVerifiedAt is string && data.emergencyNumbersVerifiedAt.size() <= 40))
         && data.updatedAt is timestamp;
     }
 
@@ -325,7 +328,7 @@ service cloud.firestore {
         && data.condition is string && data.condition.size() >= 1 && data.condition.size() <= 40
         && data.area is string && data.area.size() >= 1 && data.area.size() <= 80
         && data.description is string && data.description.size() <= 1000
-        && data.photos is list && data.photos.size() <= 4
+        && data.photos is list && data.photos.size() <= 30
         && (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 150000))
         && data.status in ['available', 'sold']
         && (!('hiddenFromPublic' in data) || data.hiddenFromPublic is bool)

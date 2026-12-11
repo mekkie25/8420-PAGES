@@ -60,7 +60,24 @@ function isValidYyMmDd(yy: number, mm: number, dd: number): boolean {
 }
 
 export function validateSouthAfricanId(raw: string): SaIdValidationResult {
-  const digits = extractDigits(raw);
+  const rawStr = raw || '';
+  if (/[a-zA-Z]/.test(rawStr)) {
+    return {
+      valid: false,
+      digits: '',
+      masked: '',
+      error: 'South African ID numbers cannot contain letters — enter 13 digits only (spaces between digits are okay).',
+    };
+  }
+  if (rawStr.trim() && !/^[\d\s\-]+$/.test(rawStr)) {
+    return {
+      valid: false,
+      digits: '',
+      masked: '',
+      error: 'South African ID numbers can only contain digits and spaces.',
+    };
+  }
+  const digits = extractDigits(rawStr);
   if (!digits) {
     return {
       valid: false,
@@ -137,18 +154,38 @@ export function maskCipcNumber(normalized: string): string {
 }
 
 export function validateCipcNumber(raw: string): RegistrationValidationResult {
-  const trimmed = (raw || '').trim().toUpperCase().replace(/\s+/g, '');
+  const rawStr = raw || '';
+  if (/[a-zA-Z]/.test(rawStr)) {
+    return {
+      valid: false,
+      idType: 'cipc',
+      normalized: '',
+      masked: '',
+      error: 'CIPC registration numbers cannot contain letters — use the 12-digit format (e.g. 2021/123456/07; spaces are okay).',
+    };
+  }
+  if (rawStr.trim() && !/^[\d\s/]+$/.test(rawStr)) {
+    return {
+      valid: false,
+      idType: 'cipc',
+      normalized: '',
+      masked: '',
+      error: 'CIPC registration numbers can only contain digits, slashes (/), and spaces.',
+    };
+  }
+
+  const trimmed = rawStr.trim().replace(/\s+/g, '');
   if (!trimmed) {
     return {
       valid: false,
       idType: 'cipc',
       normalized: '',
       masked: '',
-      error: 'Enter your CIPC enterprise or close corporation registration number (e.g. 2021/123456/07).',
+      error: 'Enter your 12-digit CIPC enterprise registration number (e.g. 2021/123456/07).',
     };
   }
 
-  // Standard SA CIPC formats: YYYY/NNNNNN/NN (e.g. 2019/458120/07 or 1998/012345/23) or B2008123456 or K2019123456
+  // Standard SA CIPC formats: YYYY/NNNNNN/NN (e.g. 2019/458120/07 or 1998/012345/23)
   const slashMatch = /^(\d{4})\/(\d{6})\/(\d{2})$/.exec(trimmed);
   if (slashMatch) {
     const year = Number(slashMatch[1]);
@@ -170,7 +207,7 @@ export function validateCipcNumber(raw: string): RegistrationValidationResult {
     };
   }
 
-  // Support compact 12-digit numeric or K/B-prefixed CIPC reference (e.g. K2021123456 or 202112345607)
+  // Support compact 12-digit numeric CIPC reference (e.g. 202112345607 or 2021 123456 07)
   const digitsOnly = extractDigits(trimmed);
   if (/^\d{12}$/.test(digitsOnly)) {
     const formatted = `${digitsOnly.slice(0, 4)}/${digitsOnly.slice(4, 10)}/${digitsOnly.slice(10, 12)}`;
@@ -185,21 +222,12 @@ export function validateCipcNumber(raw: string): RegistrationValidationResult {
     }
   }
 
-  if (/^[KB]\d{10,12}$/.test(trimmed)) {
-    return {
-      valid: true,
-      idType: 'cipc',
-      normalized: trimmed,
-      masked: maskCipcNumber(trimmed),
-    };
-  }
-
   return {
     valid: false,
     idType: 'cipc',
     normalized: trimmed,
     masked: '',
-    error: 'Use standard CIPC format such as 2021/123456/07, 1998/012345/23, or K2021123456.',
+    error: `CIPC registration numbers must be 12 digits like 2021/123456/07 (${digitsOnly.length}/12 digits entered).`,
   };
 }
 

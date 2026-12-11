@@ -24,6 +24,7 @@ import {
   ServiceRequest,
 } from '../types';
 import { ProductCard } from './ProductsMarketplace';
+import { validatePhoneNumber } from '../utils/contactValidation';
 
 interface CustomerDashboardProps {
   customer: CustomerAccount;
@@ -94,6 +95,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
   const [areaInput, setAreaInput] = useState(customer.area);
   const [phoneInput, setPhoneInput] = useState(customer.phone);
   const [profileSavedMsg, setProfileSavedMsg] = useState('');
+  const [profileErrorMsg, setProfileErrorMsg] = useState('');
 
   const myRequests = requests.filter((r) => r.customerUid === customer.uid);
   const myOpenRequests = openTownRequests.filter((r) => r.customerUid === customer.uid);
@@ -226,6 +228,17 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              setProfileErrorMsg('');
+              if (phoneInput.trim()) {
+                const phoneCheck = validatePhoneNumber(phoneInput, {
+                  required: false,
+                  label: 'Cellphone number',
+                });
+                if (!phoneCheck.valid) {
+                  setProfileErrorMsg(phoneCheck.error || 'Enter a valid phone number.');
+                  return;
+                }
+              }
               await onSaveProfile(nameInput, areaInput, phoneInput);
               setEditingProfile(false);
               setProfileSavedMsg('Your contact details were saved to your cloud profile.');
@@ -255,7 +268,10 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
               <input
                 type="tel"
                 value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value)}
+                onChange={(e) => {
+                  setPhoneInput(e.target.value);
+                  setProfileErrorMsg('');
+                }}
                 placeholder="082 123 4567"
                 className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] text-sm"
               />
@@ -268,6 +284,12 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
               <span>Save details</span>
             </button>
           </form>
+        )}
+
+        {profileErrorMsg && (
+          <p className="text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 rounded-lg">
+            {profileErrorMsg}
+          </p>
         )}
 
         {profileSavedMsg && (

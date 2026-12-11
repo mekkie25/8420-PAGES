@@ -14,6 +14,7 @@ import {
   sendChatMessageInCloud,
   subscribeToConversationMessages,
 } from '../services/firestoreService';
+import { SafetyNoticeBanner } from './SafetyNoticeBanner';
 
 interface MessengerCenterProps {
   conversations: Conversation[];
@@ -345,6 +346,8 @@ export const MessengerCenter: React.FC<MessengerCenterProps> = ({
                     <ExternalLink size={13} />
                   </button>
                 </div>
+
+                <SafetyNoticeBanner variant="chat" />
 
                 {/* Messages Scroll Area */}
                 <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-[#FAF9F6]">

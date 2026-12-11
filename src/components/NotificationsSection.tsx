@@ -430,19 +430,23 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
           </p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {productAlerts.map((alert) => (
-              <div
-                key={alert.id}
-                className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="font-semibold text-sm text-[#181A1B] truncate">
-                    {alert.sourceTitle || alert.keywords}
-                  </p>
-                  <p className="text-xs text-[#5E6266]">
-                    {alert.category} · Watching for: {alert.keywords}
-                  </p>
-                </div>
+            {productAlerts.map((alert) => {
+              const keywordsLabel = Array.isArray(alert.keywords)
+                ? alert.keywords.join(', ')
+                : alert.keywords;
+              return (
+                <div
+                  key={alert.id}
+                  className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm text-[#181A1B] truncate">
+                      {alert.sourceTitle || alert.title || keywordsLabel}
+                    </p>
+                    <p className="text-xs text-[#5E6266]">
+                      {alert.category} · Watching for: {keywordsLabel}
+                    </p>
+                  </div>
                 <button
                   type="button"
                   onClick={() => onRemoveProductAlert(alert.id)}
@@ -453,7 +457,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
                   <span>Remove</span>
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

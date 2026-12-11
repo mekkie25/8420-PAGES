@@ -1,6 +1,7 @@
 import { ProviderProfile } from '../types';
 import { checkProhibitedContent } from './contentModeration';
 import { sanitizeExternalWebsiteUrl } from './contactAvailability';
+import { validateEmailAddress, validatePhoneNumber } from './contactValidation';
 
 export interface SaveDiagnosticReport {
   summary: string;
@@ -49,6 +50,28 @@ export function collectProviderSaveValidationErrors(
   const cat = (options.resolvedCategory ?? provider.category ?? '').trim();
   if (cat.length < 2) {
     reasons.push('Service category is required (at least 2 characters).');
+  }
+
+  const emailTrimmed = (provider.email || '').trim();
+  if (emailTrimmed || provider.allowEmail !== false) {
+    const emailCheck = validateEmailAddress(emailTrimmed, {
+      required: Boolean(emailTrimmed) || provider.allowEmail !== false,
+      label: 'Business email address',
+    });
+    if (!emailCheck.valid && emailCheck.error) {
+      reasons.push(emailCheck.error);
+    }
+  }
+
+  const phoneTrimmed = (provider.phone || '').trim();
+  if (phoneTrimmed || provider.allowCall !== false || provider.allowWhatsApp !== false) {
+    const phoneCheck = validatePhoneNumber(phoneTrimmed, {
+      required: Boolean(phoneTrimmed) || provider.allowCall !== false || provider.allowWhatsApp !== false,
+      label: 'Business cellphone number',
+    });
+    if (!phoneCheck.valid && phoneCheck.error) {
+      reasons.push(phoneCheck.error);
+    }
   }
 
   const website = (provider.websiteUrl || '').trim();

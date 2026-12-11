@@ -2030,7 +2030,10 @@ export function matchAlertToProduct(
     Boolean(alert.category) &&
     product.category.toLowerCase() === alert.category.toLowerCase();
 
-  const keywordQuery = alert.keywords.trim();
+  const rawKeywords = Array.isArray(alert.keywords)
+    ? alert.keywords.join(' ')
+    : alert.keywords || alert.sourceTitle || alert.title || '';
+  const keywordQuery = rawKeywords.trim();
   if (!keywordQuery) {
     return sameCategory;
   }
