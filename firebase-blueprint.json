@@ -476,7 +476,7 @@
         "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "businessName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "providerOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "gateway": { "type": "string", "enum": ["payfast", "yoco", "demo", "manual"] },
+        "gateway": { "type": "string", "enum": ["paystack", "payfast", "yoco", "demo", "manual"] },
         "amountZar": { "type": "integer" },
         "status": { "type": "string", "enum": ["completed", "pending", "failed"] },
         "checkoutId": { "type": "string", "maxLength": 128 },

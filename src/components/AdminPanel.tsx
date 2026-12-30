@@ -3086,7 +3086,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     ok: true,
                   },
                   {
-                    name: 'Payment Gateway (PayFast / Yoco)',
+                    name: 'Payment Gateway (Paystack / PayFast / Yoco)',
                     detail: `Active mode: ${integrationStatus.payments.activeGateway.toUpperCase()}`,
                     status:
                       integrationStatus.payments.activeGateway === 'demo'

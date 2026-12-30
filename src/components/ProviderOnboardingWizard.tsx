@@ -96,7 +96,7 @@ interface ProviderOnboardingWizardProps {
   onCompleteSignup: (providerData: Partial<ProviderProfile>) => Promise<ProviderProfile>;
   onActivateCheckout: (
     provider: ProviderProfile,
-    gateway: 'payfast' | 'yoco' | 'auto',
+    gateway: 'paystack' | 'payfast' | 'yoco' | 'auto',
     billingPlan?: SubscriptionBillingPlan,
     termsConsent?: TermsConsentRecord
   ) => Promise<void>;
@@ -741,7 +741,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
 
   const handleFinishAndPay = async (
     payNow: boolean,
-    gateway: 'payfast' | 'yoco' | 'auto' = 'auto',
+    gateway: 'paystack' | 'payfast' | 'yoco' | 'auto' = 'auto',
     billingPlan?: SubscriptionBillingPlan,
     termsConsent?: TermsConsentRecord
   ) => {
@@ -2055,7 +2055,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 <span>
                   Payment gateway:{' '}
                   {integrationStatus.payments.activeGateway === 'demo'
-                    ? 'Sandbox Demo (add PayFast or Yoco keys in Secrets to charge live cards/EFT)'
+                    ? 'Sandbox Demo (add Paystack, PayFast, or Yoco keys to charge live cards/EFT)'
                     : integrationStatus.payments.activeGateway.toUpperCase()}
                 </span>
               </div>

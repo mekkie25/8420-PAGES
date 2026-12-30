@@ -235,7 +235,12 @@ function writeLocalSearchHistory(uid: string, list: SearchHistoryEntry[]): void 
 }
 
 const DEFAULT_INTEGRATION_STATUS: IntegrationStatus = {
-  payments: { payfastConfigured: false, yocoConfigured: false, activeGateway: 'demo' },
+  payments: {
+    paystackConfigured: false,
+    payfastConfigured: false,
+    yocoConfigured: false,
+    activeGateway: 'demo',
+  },
   sms: { twilioConfigured: false, clickatellConfigured: false, activeSmsProvider: 'demo' },
 };
 
@@ -1229,7 +1234,8 @@ export default function App() {
     if (!authReady || !firebaseUser) return;
     const params = new URLSearchParams(window.location.search);
     const paymentState = params.get('payment');
-    const checkoutId = params.get('checkoutId');
+    const checkoutId =
+      params.get('checkoutId') || params.get('reference') || params.get('trxref');
     const providerId = params.get('providerId');
     const gatewayParam = params.get('gateway');
     if (paymentState === 'success' && checkoutId && providerId) {
@@ -1239,13 +1245,16 @@ export default function App() {
       fetch('/api/payments/verify-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ checkoutId }),
+        body: JSON.stringify({
+          checkoutId,
+          ...(gatewayParam ? { gateway: gatewayParam } : {}),
+        }),
       })
         .then((r) => r.json())
         .then(
           async (res: {
             verified?: boolean;
-            gateway?: 'payfast' | 'yoco' | 'demo';
+            gateway?: 'paystack' | 'payfast' | 'yoco' | 'demo';
             amountZar?: number;
             billingPlan?: SubscriptionBillingPlan;
           }) => {
@@ -1291,7 +1300,9 @@ export default function App() {
                 providerOwnerUid: prov?.ownerUid || firebaseUser.uid,
                 gateway:
                   res.gateway ||
-                  (gatewayParam === 'yoco'
+                  (gatewayParam === 'paystack'
+                    ? 'paystack'
+                    : gatewayParam === 'yoco'
                     ? 'yoco'
                     : gatewayParam === 'payfast'
                     ? 'payfast'
@@ -1955,7 +1966,7 @@ export default function App() {
 
   const handleActivateCheckout = async (
     provider: ProviderProfile,
-    gateway: 'payfast' | 'yoco' | 'auto',
+    gateway: 'paystack' | 'payfast' | 'yoco' | 'auto',
     billingPlan?: SubscriptionBillingPlan,
     termsConsent?: TermsConsentRecord
   ) => {
@@ -2012,7 +2023,10 @@ export default function App() {
       }
     }
 
-    if (data.mode === 'yoco_redirect' && data.checkoutUrl) {
+    if (
+      (data.mode === 'paystack_redirect' || data.mode === 'yoco_redirect') &&
+      data.checkoutUrl
+    ) {
       window.location.href = data.checkoutUrl;
       return;
     }

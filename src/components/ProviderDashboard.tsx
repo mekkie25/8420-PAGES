@@ -124,7 +124,7 @@ interface ProviderDashboardProps {
   onSaveProfile: (providerId: string, updates: Partial<ProviderProfile>) => Promise<void>;
   onActivateCheckout: (
     provider: ProviderProfile,
-    gateway: 'payfast' | 'yoco' | 'auto',
+    gateway: 'paystack' | 'payfast' | 'yoco' | 'auto',
     billingPlan?: SubscriptionBillingPlan,
     termsConsent?: TermsConsentRecord
   ) => Promise<void>;
@@ -2408,7 +2408,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               Active payment gateway:{' '}
               <strong>
                 {integrationStatus.payments.activeGateway === 'demo'
-                  ? 'Sandbox Demo (add PayFast or Yoco keys in Secrets to accept real ZAR cards)'
+                  ? 'Sandbox Demo (add Paystack, PayFast, or Yoco keys to accept real ZAR cards & EFT)'
                   : integrationStatus.payments.activeGateway.toUpperCase()}
               </strong>
             </p>

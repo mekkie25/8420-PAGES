@@ -479,7 +479,7 @@ export interface PaymentRecord {
   providerId: string;
   businessName: string;
   providerOwnerUid: string;
-  gateway: 'payfast' | 'yoco' | 'demo' | 'manual';
+  gateway: 'paystack' | 'payfast' | 'yoco' | 'demo' | 'manual';
   amountZar: number;
   status: 'completed' | 'pending' | 'failed';
   checkoutId?: string;
@@ -518,9 +518,10 @@ export interface CrashLogEntry {
 
 export interface IntegrationStatus {
   payments: {
+    paystackConfigured: boolean;
     payfastConfigured: boolean;
     yocoConfigured: boolean;
-    activeGateway: 'payfast' | 'yoco' | 'demo';
+    activeGateway: 'paystack' | 'payfast' | 'yoco' | 'demo';
   };
   sms: {
     twilioConfigured: boolean;

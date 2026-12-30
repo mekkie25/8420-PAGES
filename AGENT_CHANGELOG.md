@@ -151,3 +151,11 @@
 - **Rules, Server Hardening & Bundle Splitting (`firestore.rules`, `server.ts`, `vite.config.ts`, `src/App.tsx`, `src/components/LegalModal.tsx`)**:
   - Hardened `firestore.rules` (payment minimum amount, payment provider ownership check, initial zero counters, featured/active tier consistency) and deployed rules.
   - Added rate limits, Firebase bearer auth on `/api/sms/notify`, periodic in-memory store cleanup, PayFast/Yoco validation checks, demo bypass protection when live keys are set, duplicate-safe checkout return handling, dynamic monthly price & CIPC wording in `LegalModal`, and `React.lazy` splitting for heavy secondary views.
+
+### 2026-12-30 (Update 10) — Paystack Integration & R0 Cloudflare Pages Functions
+- **Paystack Checkout, Verification & HMAC-SHA512 Webhook (`server.ts`, `functions/api/integrations/status.ts`, `functions/api/payments/create-checkout.ts`, `functions/api/payments/verify-checkout.ts`, `functions/api/payments/paystack-webhook.ts`)**:
+  - Added full **Paystack** support (one-off, multi-month advance, and optional recurring monthly plan code via `PAYSTACK_MONTHLY_PLAN_CODE`) as the primary gateway when `PAYSTACK_SECRET_KEY` is configured (supporting both `sk_test_...` and `sk_live_...`).
+  - Added zero-cost **Cloudflare Pages Functions** under `/functions/api/` so live Paystack payments, verification, and HMAC-SHA512 webhooks run directly on **`https://8420.pages.dev`** without a separate backend server.
+- **Types, Rules, Blueprint & UI (`src/types.ts`, `src/services/firestoreService.ts`, `src/App.tsx`, `src/components/ProviderDashboard.tsx`, `src/components/ProviderOnboardingWizard.tsx`, `src/components/AdminPanel.tsx`, `firestore.rules`, `firebase-blueprint.json`, `.env.example`)**:
+  - Added `'paystack'` gateway across types, `PaymentRecord` validation rules/blueprint, checkout redirect/callback handling (including Paystack `reference`/`trxref` query params), and Admin/Dashboard status labels.
+

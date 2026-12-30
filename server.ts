@@ -42,7 +42,7 @@ interface OtpRecord {
 interface CheckoutRecord {
   id: string;
   providerId: string;
-  gateway: 'payfast' | 'yoco' | 'demo';
+  gateway: 'paystack' | 'payfast' | 'yoco' | 'demo';
   amountZar: number;
   billingPlan: SubscriptionBillingPlan;
   status: 'pending' | 'paid';
@@ -356,6 +356,7 @@ function buildAdminTelemetryPayload(): AdminTelemetryPayload {
 }
 
 function getIntegrationStatus(): IntegrationStatus {
+  const paystackConfigured = Boolean(process.env.PAYSTACK_SECRET_KEY?.trim());
   const payfastConfigured = Boolean(
     process.env.PAYFAST_MERCHANT_ID?.trim() && process.env.PAYFAST_MERCHANT_KEY?.trim()
   );
@@ -369,9 +370,16 @@ function getIntegrationStatus(): IntegrationStatus {
 
   return {
     payments: {
+      paystackConfigured,
       payfastConfigured,
       yocoConfigured,
-      activeGateway: yocoConfigured ? 'yoco' : payfastConfigured ? 'payfast' : 'demo',
+      activeGateway: paystackConfigured
+        ? 'paystack'
+        : yocoConfigured
+        ? 'yoco'
+        : payfastConfigured
+        ? 'payfast'
+        : 'demo',
     },
     sms: {
       twilioConfigured,
@@ -842,7 +850,7 @@ async function startServer() {
         return;
       }
     }
-    const requestedGateway = req.body?.gateway as 'payfast' | 'yoco' | 'auto' | undefined;
+    const requestedGateway = req.body?.gateway as 'paystack' | 'payfast' | 'yoco' | 'auto' | undefined;
 
     if (!providerId || !/^[a-zA-Z0-9_-]{1,128}$/.test(providerId)) {
       res.status(400).json({ error: 'Provider ID is required to start checkout.' });
@@ -853,13 +861,92 @@ async function startServer() {
     const origin = getAppOrigin(req);
     const checkoutId = `chk_${crypto.randomBytes(10).toString('hex')}`;
 
+    const usePaystack =
+      (requestedGateway === 'paystack' ||
+        (requestedGateway !== 'yoco' &&
+          requestedGateway !== 'payfast' &&
+          status.activeGateway === 'paystack')) &&
+      status.paystackConfigured;
     const useYoco =
-      (requestedGateway === 'yoco' || (requestedGateway !== 'payfast' && status.activeGateway === 'yoco')) &&
+      !usePaystack &&
+      (requestedGateway === 'yoco' ||
+        (requestedGateway !== 'payfast' && status.activeGateway === 'yoco')) &&
       status.yocoConfigured;
     const usePayFast =
+      !usePaystack &&
       !useYoco &&
       (requestedGateway === 'payfast' || requestedGateway !== 'yoco') &&
       status.payfastConfigured;
+
+    if (usePaystack) {
+      try {
+        const paystackKey = process.env.PAYSTACK_SECRET_KEY!.trim();
+        const customerEmail = email && email.includes('@') ? email : 'mypostcodepages@gmail.com';
+        const planCode =
+          billingPlan.planType === 'monthly_recurring'
+            ? process.env.PAYSTACK_MONTHLY_PLAN_CODE?.trim()
+            : '';
+        const initBody: Record<string, unknown> = {
+          email: customerEmail,
+          amount: amountZar * 100,
+          currency: 'ZAR',
+          reference: checkoutId,
+          callback_url: `${origin}/?payment=success&gateway=paystack&providerId=${encodeURIComponent(providerId)}&checkoutId=${checkoutId}`,
+          metadata: {
+            providerId,
+            checkoutId,
+            businessName,
+            planType: billingPlan.planType,
+            months: billingPlan.months,
+            amountZar,
+            ...(billingPlan.billingDayOfMonth
+              ? { billingDayOfMonth: billingPlan.billingDayOfMonth }
+              : {}),
+          },
+        };
+        if (planCode) {
+          initBody.plan = planCode;
+        }
+        const psResp = await fetch('https://api.paystack.co/transaction/initialize', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${paystackKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(initBody),
+        });
+        const psData = (await psResp.json()) as {
+          status?: boolean;
+          message?: string;
+          data?: { authorization_url?: string; reference?: string };
+        };
+        if (!psResp.ok || !psData.status || !psData.data?.authorization_url) {
+          throw new Error(psData.message || 'Paystack checkout initialization failed.');
+        }
+        checkoutStore.set(checkoutId, {
+          id: psData.data.reference || checkoutId,
+          providerId,
+          gateway: 'paystack',
+          amountZar,
+          billingPlan,
+          status: 'pending',
+          createdAt: Date.now(),
+        });
+        res.json({
+          mode: 'paystack_redirect',
+          checkoutId: psData.data.reference || checkoutId,
+          checkoutUrl: psData.data.authorization_url,
+          amountZar,
+          billingPlan,
+        });
+        return;
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Paystack checkout request failed.',
+        });
+        return;
+      }
+    }
 
     if (useYoco) {
       try {
@@ -989,10 +1076,89 @@ async function startServer() {
     });
   });
 
-  // Verify checkout completion (live Yoco API check, PayFast ITN status, or sandbox confirmation)
+  // Verify checkout completion (live Paystack, Yoco, PayFast ITN status, or sandbox confirmation)
   app.post('/api/payments/verify-checkout', async (req, res) => {
     const checkoutId = typeof req.body?.checkoutId === 'string' ? req.body.checkoutId.trim() : '';
+    const requestedGateway = typeof req.body?.gateway === 'string' ? req.body.gateway.trim() : '';
+    if (!checkoutId || !/^[a-zA-Z0-9_-]{4,128}$/.test(checkoutId)) {
+      res.status(400).json({ error: 'Valid checkout reference is required.' });
+      return;
+    }
+
     const record = checkoutStore.get(checkoutId);
+
+    // Direct stateless Paystack verification works even if the server restarted after redirect
+    if (
+      (record?.gateway === 'paystack' || (!record && requestedGateway === 'paystack')) &&
+      process.env.PAYSTACK_SECRET_KEY?.trim()
+    ) {
+      try {
+        const psResp = await fetch(
+          `https://api.paystack.co/transaction/verify/${encodeURIComponent(checkoutId)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY.trim()}`,
+            },
+          }
+        );
+        const psJson = (await psResp.json()) as {
+          status?: boolean;
+          data?: {
+            status?: string;
+            amount?: number;
+            currency?: string;
+            metadata?: {
+              providerId?: string;
+              planType?: SubscriptionBillingPlanType;
+              months?: number;
+              amountZar?: number;
+              billingDayOfMonth?: number;
+            };
+          };
+        };
+        const tx = psJson.data;
+        const paidZar = typeof tx?.amount === 'number' ? Math.round(tx.amount / 100) : 0;
+        const expectedAmount = record?.amountZar ?? (Number(tx?.metadata?.amountZar) || 0);
+        const amountOk = !expectedAmount || Math.abs(paidZar - expectedAmount) <= 1;
+        const verified =
+          psResp.ok &&
+          psJson.status === true &&
+          tx?.status === 'success' &&
+          tx?.currency === 'ZAR' &&
+          paidZar >= 1 &&
+          amountOk;
+
+        if (verified && record) {
+          record.status = 'paid';
+        }
+        const metaPlan = tx?.metadata?.planType
+          ? normalizeCheckoutBillingPlan(
+              {
+                planType: tx.metadata.planType,
+                months: tx.metadata.months,
+                billingDayOfMonth: tx.metadata.billingDayOfMonth,
+              },
+              paidZar || record?.amountZar || 149
+            )
+          : record?.billingPlan;
+        res.json({
+          verified,
+          providerId: record?.providerId || tx?.metadata?.providerId || '',
+          gateway: 'paystack',
+          amountZar: paidZar || record?.amountZar || 0,
+          ...(metaPlan ? { billingPlan: metaPlan } : {}),
+        });
+        return;
+      } catch {
+        res.status(502).json({
+          verified: false,
+          gateway: 'paystack',
+          error: 'Could not reach Paystack to verify this transaction.',
+        });
+        return;
+      }
+    }
+
     if (!record) {
       res.status(404).json({ error: 'Checkout session not found or expired.' });
       return;
@@ -1039,6 +1205,7 @@ async function startServer() {
     // Sandbox demo verification (disabled automatically once live payment keys are configured)
     const liveStatus = getIntegrationStatus().payments;
     if (
+      liveStatus.paystackConfigured ||
       liveStatus.payfastConfigured ||
       liveStatus.yocoConfigured ||
       process.env.DISABLE_DEMO_PAYMENTS === 'true'
@@ -1057,6 +1224,44 @@ async function startServer() {
       amountZar: record.amountZar,
       billingPlan: record.billingPlan,
     });
+  });
+
+  // Paystack webhook with HMAC-SHA512 signature & amount verification
+  app.post('/api/payments/paystack-webhook', (req, res) => {
+    const secret = process.env.PAYSTACK_SECRET_KEY?.trim();
+    if (!secret) {
+      res.status(503).send('Paystack secret key not configured');
+      return;
+    }
+    const sigHeader = (req.get('x-paystack-signature') || '').trim().toLowerCase();
+    const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
+    if (!rawBody || !sigHeader) {
+      res.status(400).send('Missing signature');
+      return;
+    }
+    const expected = crypto.createHmac('sha512', secret).update(rawBody).digest('hex').toLowerCase();
+    if (!safeEqualHex(sigHeader, expected)) {
+      res.status(401).send('Invalid Paystack signature');
+      return;
+    }
+    const event = req.body as {
+      event?: string;
+      data?: { reference?: string; amount?: number; currency?: string };
+    };
+    if (event?.event === 'charge.success' && event.data?.reference) {
+      const record = checkoutStore.get(event.data.reference);
+      if (record) {
+        const paidCents = event.data.amount;
+        if (
+          event.data.currency === 'ZAR' &&
+          typeof paidCents === 'number' &&
+          Math.abs(paidCents - record.amountZar * 100) <= 100
+        ) {
+          record.status = 'paid';
+        }
+      }
+    }
+    res.status(200).send('OK');
   });
 
   // PayFast ITN webhook with signature, merchant, amount, and live server-to-server validation

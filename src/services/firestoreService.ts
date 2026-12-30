@@ -1313,6 +1313,7 @@ function mapListingFlagDoc(raw: Record<string, unknown>, id: string): ListingFla
 
 function mapPaymentDoc(raw: Record<string, unknown>, id: string): PaymentRecord {
   const gw =
+    raw.gateway === 'paystack' ||
     raw.gateway === 'payfast' ||
     raw.gateway === 'yoco' ||
     raw.gateway === 'manual'
@@ -3691,7 +3692,7 @@ export async function createPaymentRecordInCloud(payload: {
   providerId: string;
   businessName: string;
   providerOwnerUid: string;
-  gateway: 'payfast' | 'yoco' | 'demo' | 'manual';
+  gateway: 'paystack' | 'payfast' | 'yoco' | 'demo' | 'manual';
   amountZar: number;
   status: 'completed' | 'pending' | 'failed';
   checkoutId?: string;

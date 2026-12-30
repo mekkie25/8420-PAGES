@@ -471,7 +471,7 @@ service cloud.firestore {
         && isValidId(data.providerId)
         && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100
         && isValidId(data.providerOwnerUid)
-        && data.gateway in ['payfast', 'yoco', 'demo', 'manual']
+        && data.gateway in ['paystack', 'payfast', 'yoco', 'demo', 'manual']
         && data.amountZar is int && data.amountZar >= 1 && data.amountZar <= 100000
         && data.status in ['completed', 'pending', 'failed']
         && (!('checkoutId' in data) || (data.checkoutId is string && data.checkoutId.size() <= 128))
