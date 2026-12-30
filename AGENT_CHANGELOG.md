@@ -188,4 +188,14 @@
 - **Planned Next (User Approved Idea — Awaiting Go-Ahead)**:
   - Refactor `ProviderOnboardingWizard.tsx` into a **Preview-First** flow (short basics → instant live editable listing preview → pay & publish).
 
-
+### 2026-12-30 (Update 12) — Listing Pop-Up Visual Polish (Trial Preview)
+- **Services Quick View (`src/components/ProviderQuickViewModal.tsx`)**:
+  - Upgraded the cover/photo area into an interactive **hero carousel** with **photo indicator dots**, a **scrollable mini thumbnail strip**, and frosted glass prev/next photo arrows (tap active photo to open full lightbox).
+  - Added a real **`Open now` / `Closed` / `Open 24/7`** indicator beside the business name powered by `evaluateScheduleWindow` (only shown when explicit schedule/hours or 24/7 are configured; always paired with explicit text label for accessibility).
+  - Upgraded top-right actions (`Share`, desktop `Save`, `Close`) and prev/next business arrows to **soft frosted glass circular buttons** with subtler modal card elevation and a subtle mobile bottom-sheet grab handle.
+  - Added a **Share / Copy Link** button (`navigator.share` on mobile or clipboard copy with `"Link copied for WhatsApp"` feedback).
+  - Pinned a **thumb-zone bottom action bar on mobile** (`Save` + `View Full Profile & Book`) while keeping desktop's clean full-width primary button.
+- **Buy & Sell Quick Look (`src/components/ProductDetailModal.tsx`)**:
+  - Mobile opens with a full-bleed photo gallery, bottom-sheet grab handle, floating frosted glass `Share` + `Close` buttons, inline category switcher underneath, and a **pinned bottom `Save` + `View Full Profile & Contact` bar**.
+  - Desktop preserves the **rich 2-column layout** with single-row header (`Share`, `Save`, category swipe selector, `Close`).
+  - Both layouts include **photo indicator dots**, a **compact scrollable mini thumbnail strip**, frosted glass prev/next photo arrows, and subtler card shadow.
