@@ -2104,7 +2104,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                 <span>
                   Payment gateway:{' '}
                   {integrationStatus.payments.activeGateway === 'demo'
-                    ? 'Sandbox Demo (add Paystack, PayFast, or Yoco keys to charge live cards/EFT)'
+                    ? 'Sandbox Demo (add Paystack keys to charge live cards/EFT)'
                     : integrationStatus.payments.activeGateway.toUpperCase()}
                 </span>
               </div>

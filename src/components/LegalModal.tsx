@@ -222,7 +222,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                   <li>
                     <strong>Strict Non-Disclosure:</strong> We never sell, rent, or share personal
                     details with marketers or third-party data brokers. Information is disclosed
-                    only to payment processors (such as PayFast/Yoco when paying R149/month) or to
+                    only to payment processors (such as Paystack when paying R{monthlyPriceZar}/month) or to
                     the <strong>South African Police Service (SAPS) / law enforcement</strong> upon
                     presentation of an official subpoena or valid criminal <strong>CAS number</strong>.
                   </li>

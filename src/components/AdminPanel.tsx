@@ -2022,7 +2022,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
               {state.payments.length === 0 ? (
                 <p className="text-sm text-[#5E6266] py-4">
-                  No subscription payments recorded yet. New PayFast, Yoco, Demo, and Manual EFT
+                  No subscription payments recorded yet. New Paystack, Demo, and Manual EFT
                   payments appear here with exact timestamps.
                 </p>
               ) : (
@@ -3086,7 +3086,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     ok: true,
                   },
                   {
-                    name: 'Payment Gateway (Paystack / PayFast / Yoco)',
+                    name: 'Payment Gateway (Paystack)',
                     detail: `Active mode: ${integrationStatus.payments.activeGateway.toUpperCase()}`,
                     status:
                       integrationStatus.payments.activeGateway === 'demo'

@@ -2566,47 +2566,6 @@ export default function App() {
             {/* Everything else hides cleanly while ☰ menu is open */}
             {!mobileMenuOpen && (
               <>
-                {/* Desktop Core 3 Tabs */}
-                <nav
-                  aria-label="Primary navigation"
-                  className="hidden md:flex items-center gap-1 lg:gap-2 text-sm font-medium text-[#5E6266]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
-                    className={`min-h-[40px] px-3.5 rounded-xl inline-flex items-center transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      view === 'home' || view === 'profile'
-                        ? 'bg-[#EEF5F0] text-[#1B5E3F] font-semibold'
-                        : 'hover:bg-[#FAF9F6] hover:text-[#181A1B]'
-                    }`}
-                  >
-                    Services
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateWithLoader('products', 'Opening Buy & Sell...')}
-                    className={`min-h-[40px] px-3.5 rounded-xl inline-flex items-center transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      view === 'products' || view === 'product_profile'
-                        ? 'bg-[#EEF5F0] text-[#1B5E3F] font-semibold'
-                        : 'hover:bg-[#FAF9F6] hover:text-[#181A1B]'
-                    }`}
-                  >
-                    Buy &amp; Sell
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateWithLoader('emergency', 'Opening Emergency directory...')}
-                    className={`min-h-[40px] px-3.5 rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      view === 'emergency'
-                        ? 'bg-[#FEF2F2] text-[#DC2626] font-semibold'
-                        : 'hover:bg-[#FEF2F2] hover:text-[#B91C1C]'
-                    }`}
-                  >
-                    <Siren size={15} className="text-[#DC2626]" />
-                    <span>Emergency</span>
-                  </button>
-                </nav>
-
                 {/* Right: Alerts Bell + Profile Photo/Initials (or Sign In) */}
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <button
@@ -2812,102 +2771,107 @@ export default function App() {
         </header>
       )}
 
-      {/* Full-width Edge-to-Edge Banner below Header — art breathes openly above a sleek bottom search bar */}
+      {/* Full-width Edge-to-Edge Banner — unobstructed artwork with bordered search bar straddling the bottom line */}
       {!mobileMenuOpen && (view === 'home' || view === 'products') && (
-        <section className="relative w-full min-h-[210px] sm:min-h-[270px] md:min-h-[310px] flex flex-col justify-end overflow-hidden bg-[#0B2239] border-b border-[#071B30]/20">
-          <img
-            src="/assets/aistudio/Postmasburg_Sunset_Welcome_Banner__1__cabd057a.png"
-            alt="Postmasburg sunset banner"
-            className="absolute inset-0 w-full h-full object-cover object-center sm:object-[68%_38%]"
-          />
-          <div
-            className="absolute inset-0 bg-gradient-to-b from-transparent via-[#071B30]/15 to-[#071B30]/80"
-            aria-hidden="true"
-          />
+        <div className="w-full">
+          <div className="relative w-full h-[155px] sm:h-[220px] md:h-[260px] lg:h-[290px] overflow-hidden bg-[#0B2239] border-b border-[#D4D0C5]">
+            <img
+              src="/assets/aistudio/Postmasburg_Sunset_Welcome_Banner__1__cabd057a.png"
+              alt="Postmasburg sunset banner"
+              className="w-full h-full object-cover object-center sm:object-[65%_42%]"
+            />
+          </div>
 
-          <div className="relative z-10 w-full max-w-2xl mx-auto px-3.5 sm:px-4 pt-14 pb-3.5 sm:pt-20 sm:pb-5 text-center space-y-2 sm:space-y-2.5">
-            <h1 className="font-display text-lg sm:text-2xl md:text-[1.85rem] font-bold text-white leading-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.55)] [text-wrap:balance]">
-              {view === 'home'
-                ? 'What service are you looking for?'
-                : 'What product are you looking for?'}
-            </h1>
-
+          <div className="relative z-20 -mt-[26px] sm:-mt-[28px] w-full max-w-xl mx-auto px-3.5 sm:px-4 space-y-2 text-center">
             {view === 'home' ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   runSearch(searchInput);
                 }}
-                className="flex items-center gap-1.5 bg-white/95 backdrop-blur-xs rounded-xl p-1 shadow-lg border border-white/50 max-w-lg mx-auto"
+                className="flex items-center gap-1.5 bg-white border-2 border-[#D4D0C5] focus-within:border-[#1B5E3F] rounded-2xl p-1 shadow-md transition-colors"
               >
-                <div className="flex-1 flex items-center gap-2 pl-2.5 min-w-0">
-                  <Search className="w-4 h-4 text-[#5E6266] shrink-0" />
-                  <input
-                    ref={heroSearchInputRef}
-                    type="text"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Plumber, geyser, electrician..."
-                    aria-label="What service are you looking for?"
-                    className="w-full min-h-[38px] sm:min-h-[40px] text-sm text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent min-w-0"
-                  />
-                  {searchInput && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchInput('');
-                        setSearchResult(null);
-                        setSearchError('');
-                      }}
-                      className="min-h-[32px] min-w-[32px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
-                      aria-label="Clear search"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+                <input
+                  ref={heroSearchInputRef}
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="What service are you looking for?"
+                  aria-label="What service are you looking for?"
+                  className="flex-1 min-h-[40px] sm:min-h-[42px] pl-3 text-sm text-[#181A1B] placeholder:text-[#6B7075] focus:outline-none bg-transparent min-w-0"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput('');
+                      setSearchResult(null);
+                      setSearchError('');
+                    }}
+                    className="min-h-[34px] min-w-[34px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={searching}
-                  className="min-h-[36px] sm:min-h-[40px] px-4 rounded-lg bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  aria-label={searching ? `Searching ${searchProgress}%` : 'Search services'}
+                  title="Search"
+                  className="w-10 h-10 sm:w-[42px] sm:h-[42px] rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-xs inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
-                  {searching ? `${searchProgress}%` : 'Search'}
+                  {searching ? (
+                    <span className="tabular-nums text-[11px]">{searchProgress}%</span>
+                  ) : (
+                    <Search className="w-[18px] h-[18px]" />
+                  )}
                 </button>
               </form>
             ) : (
-              <div className="flex items-center gap-2 bg-white/95 backdrop-blur-xs rounded-xl p-1 shadow-lg border border-white/50 max-w-lg mx-auto">
-                <div className="flex-1 flex items-center gap-2 pl-2.5 min-w-0">
-                  <Search className="w-4 h-4 text-[#5E6266] shrink-0" />
-                  <input
-                    type="text"
-                    value={productSearchText}
-                    onChange={(e) => setProductSearchText(e.target.value)}
-                    placeholder="Bakkie, room, solar..."
-                    aria-label="What product are you looking for?"
-                    className="w-full min-h-[38px] sm:min-h-[40px] text-sm text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent min-w-0"
-                  />
-                  {productSearchText && (
-                    <button
-                      type="button"
-                      onClick={() => setProductSearchText('')}
-                      className="min-h-[32px] min-w-[32px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
-                      aria-label="Clear product search"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                }}
+                className="flex items-center gap-1.5 bg-white border-2 border-[#D4D0C5] focus-within:border-[#1B5E3F] rounded-2xl p-1 shadow-md transition-colors"
+              >
+                <input
+                  type="text"
+                  value={productSearchText}
+                  onChange={(e) => setProductSearchText(e.target.value)}
+                  placeholder="What product are you looking for?"
+                  aria-label="What product are you looking for?"
+                  className="flex-1 min-h-[40px] sm:min-h-[42px] pl-3 text-sm text-[#181A1B] placeholder:text-[#6B7075] focus:outline-none bg-transparent min-w-0"
+                />
+                {productSearchText && (
+                  <button
+                    type="button"
+                    onClick={() => setProductSearchText('')}
+                    className="min-h-[34px] min-w-[34px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
+                    aria-label="Clear product search"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  aria-label="Search products"
+                  title="Search"
+                  className="w-10 h-10 sm:w-[42px] sm:h-[42px] rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                >
+                  <Search className="w-[18px] h-[18px]" />
+                </button>
+              </form>
             )}
 
-            <p className="text-xs text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]">
+            <p className="text-xs text-[#5E6266]">
               {view === 'home' ? (
                 <>
                   Own a local business?{' '}
                   <button
                     type="button"
                     onClick={handleAddMyServicesClick}
-                    className="font-semibold text-[#D6F3E2] underline underline-offset-2 hover:text-white cursor-pointer"
+                    className="font-semibold text-[#1B5E3F] underline underline-offset-2 hover:text-[#154A31] cursor-pointer"
                   >
                     List Your Business
                   </button>
@@ -2918,7 +2882,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleSellProductClick}
-                    className="font-semibold text-[#D6F3E2] underline underline-offset-2 hover:text-white cursor-pointer"
+                    className="font-semibold text-[#1B5E3F] underline underline-offset-2 hover:text-[#154A31] cursor-pointer"
                   >
                     Sell it here
                   </button>
@@ -2926,10 +2890,10 @@ export default function App() {
               )}
             </p>
           </div>
-        </section>
+        </div>
       )}
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-4 py-3.5 sm:py-6 space-y-4 md:space-y-6">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-4 pt-3 pb-4 sm:pt-4 sm:pb-6 space-y-4 md:space-y-6">
         <React.Suspense
           fallback={
             <div className="py-12 text-center text-sm text-[#5E6266]">Loading...</div>
@@ -4136,7 +4100,7 @@ export default function App() {
       {!mobileMenuOpen && (
         <nav
           aria-label="Quick navigation"
-          className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DC] min-h-[56px] pb-safe grid grid-cols-4 md:bottom-4 md:left-1/2 md:-translate-x-1/2 md:right-auto md:w-[400px] md:rounded-2xl md:border md:shadow-lg md:pb-0"
+          className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t-2 border-[#181A1B] min-h-[56px] pb-safe grid grid-cols-4 md:bottom-4 md:left-1/2 md:-translate-x-1/2 md:right-auto md:w-[400px] md:rounded-2xl md:border-2 md:border-[#181A1B] md:shadow-lg md:pb-0"
         >
           <button
             type="button"
@@ -4203,9 +4167,9 @@ export default function App() {
               <div>
                 <h2 className="font-display text-xl font-bold text-[#181A1B]">
                   {postLoginView === 'onboarding'
-                    ? 'Sign in to add your services'
+                    ? 'Sign in to List Your Business'
                     : postLoginView === 'sell'
-                    ? 'Sign in to sell an item for free'
+                    ? 'Sign in to sell it here'
                     : 'Choose how you want to sign in'}
                 </h2>
                 <p className="text-xs text-[#5E6266] mt-0.5">
@@ -4276,14 +4240,14 @@ export default function App() {
                   >
                     {firebaseUser
                       ? postLoginView === 'onboarding'
-                        ? 'Continue to Add Services'
+                        ? 'Continue to List Your Business'
                         : postLoginView === 'sell'
-                        ? 'Continue to Sell an Item'
+                        ? 'Continue to Sell it here'
                         : 'Open My Bookings'
                       : postLoginView === 'onboarding'
-                      ? 'Sign in & Add Services'
+                      ? 'Sign in & List Your Business'
                       : postLoginView === 'sell'
-                      ? 'Sign in & Sell Item'
+                      ? 'Sign in & Sell it here'
                       : 'Sign in as Customer'}
                   </button>
                   {firebaseUser && (

@@ -82,7 +82,7 @@ const HELP_SECTIONS: HelpSection[] = [
         question: 'How do I sell an item on Buy & Sell?',
         keywords: 'sell post advertise upload photo product free item couch car tool',
         steps: [
-          'Open the Buy & Sell tab and tap the green "Sell an Item (Free)" button.',
+          'Open the Buy & Sell tab and tap "Sell it here" right below the search bar.',
           'Sign in with Google if prompted so only you can edit or mark your item Sold later.',
           'Add your photos, item title, category, condition, price (or tick Free), and your contact preference (in-app chat, WhatsApp, or phone).',
           'Preview your card and tap "Publish Item" — posting in Buy & Sell is 100% free.',
@@ -107,7 +107,7 @@ const HELP_SECTIONS: HelpSection[] = [
         steps: [
           'Open the sold item in Buy & Sell.',
           'Click the "Notify me when something similar comes through" button.',
-          'As soon as a seller lists a similar item in that category or title keywords, an alert appears in your Notifications bell and Notifications tab.',
+          'As soon as a seller lists a similar item in that category or title keywords, an alert appears under the top bell icon.',
         ],
         actionLabel: 'Check Notifications',
         actionView: 'notifications',
@@ -280,7 +280,7 @@ const HELP_SECTIONS: HelpSection[] = [
         keywords: 'bell badge unread notifications quote reply booking approved alert',
         steps: [
           'Look at the Notification Bell icon in the top-right header — the red number shows your unread alerts from any page.',
-          'Click the bell (or the Notifications tab) to see new chat messages, approved bookings, quote replies, and Buy & Sell watch alerts.',
+          'Click the top bell icon to see new chat messages, approved bookings, quote replies, and Buy & Sell watch alerts.',
           'Tap any notification row to jump directly to that exact business profile, item listing, or chat thread.',
         ],
         actionLabel: 'View Notifications',
@@ -325,10 +325,10 @@ const HELP_SECTIONS: HelpSection[] = [
         question: 'Does the Emergency tab include nearby towns around Postmasburg?',
         keywords: 'kathu kuruman danielskuil lime acres olifantshoek griekwastad kimberley surrounding',
         steps: [
-          'Yes — tap "Surrounding Areas" at the top of the Emergency tab.',
+          'Yes — tap "Nearby" at the top of the Emergency tab.',
           'You will find verified numbers for Daniëlskuil, Lime Acres, Olifantshoek, Kathu (including Lenmed Private Hospital), Kuruman, Griekwastad, ZF Mgcawu Disaster Management, and Kimberley.',
         ],
-        actionLabel: 'View Surrounding Areas',
+        actionLabel: 'View Nearby Towns',
         actionView: 'emergency',
       },
     ],
@@ -432,17 +432,16 @@ export const GuideChatbotWidget: React.FC<GuideChatbotWidgetProps> = ({
 
   return (
     <>
-      {/* Floating Help Trigger */}
+      {/* Compact Circular ? Help Trigger */}
       {!open && (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          aria-label="Open 8420 Pages Help and FAQs"
-          className="fixed bottom-[62px] right-3 md:bottom-5 md:right-5 z-30 min-h-[36px] sm:min-h-[44px] px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-[#181A1B] hover:bg-[#1B5E3F] text-white shadow-lg border border-white/15 inline-flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
+          aria-label="Open Help & FAQs"
+          title="Help & FAQs"
+          className="fixed bottom-[68px] right-3 md:bottom-5 md:right-5 z-30 w-10 h-10 rounded-full bg-[#181A1B] hover:bg-[#1B5E3F] text-white shadow-lg border-2 border-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
         >
-          <MessageCircleQuestion size={16} className="sm:w-[18px] sm:h-[18px]" />
-          <span className="sm:hidden">Help</span>
-          <span className="hidden sm:inline">Help &amp; FAQs</span>
+          <HelpCircle size={20} />
         </button>
       )}
 

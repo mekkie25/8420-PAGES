@@ -2425,7 +2425,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               Active payment gateway:{' '}
               <strong>
                 {integrationStatus.payments.activeGateway === 'demo'
-                  ? 'Sandbox Demo (add Paystack, PayFast, or Yoco keys to accept real ZAR cards & EFT)'
+                  ? 'Sandbox Demo (add Paystack keys to accept real ZAR cards & EFT)'
                   : integrationStatus.payments.activeGateway.toUpperCase()}
               </strong>
             </p>

@@ -159,3 +159,33 @@
 - **Types, Rules, Blueprint & UI (`src/types.ts`, `src/services/firestoreService.ts`, `src/App.tsx`, `src/components/ProviderDashboard.tsx`, `src/components/ProviderOnboardingWizard.tsx`, `src/components/AdminPanel.tsx`, `firestore.rules`, `firebase-blueprint.json`, `.env.example`)**:
   - Added `'paystack'` gateway across types, `PaymentRecord` validation rules/blueprint, checkout redirect/callback handling (including Paystack `reference`/`trxref` query params), and Admin/Dashboard status labels.
 
+### 2026-12-30 (Update 11) — Recurring Duration, Edge-to-Edge Sunset Banner, Overlay Scrollbar, Single Outlined Bottom Nav, Clear Install Guide, Simplified Cards & Synced Copy
+- **Paystack Recurring Subscription Duration (`functions/api/payments/create-checkout.ts`, `functions/api/payments/verify-checkout.ts`, `src/services/firestoreService.ts`, `src/components/ProviderOnboardingWizard.tsx`, `src/components/ProviderDashboard.tsx`, `src/components/PaymentTermsModal.tsx`, `src/App.tsx`)**:
+  - Added user-selectable auto-renewal durations (`Ongoing until cancelled` = `1`, or fixed `2–24` months via Paystack `invoice_limit`) while charging only **1 month today** and auto-creating/reusing a Paystack monthly ZAR Plan when `PAYSTACK_MONTHLY_PLAN_CODE` is unset.
+  - Replaced misleading `"pick any day 1–31"` picker with honest same-day monthly auto-billing copy (`Math.min(28, today.getDate())`). Zero `firestore.rules` changes needed (reuses `subscriptionPlan.months`).
+- **One-Time Visual Safety Prompt & Session-Only Intro Splash (`src/utils/safetyPrompt.ts`, `src/components/SitePopupAdModal.tsx`, `src/components/IntroBookSplash.tsx`, `src/components/ContactOptionsPanel.tsx`, `src/components/SafetyNoticeBanner.tsx`, `src/App.tsx`)**:
+  - `IntroBookSplash` plays with **no skip button** only on a fresh browser session (`sessionStorage` + payment-return bypass).
+  - Visual 2×2 safety popup appears **once ever** on first contact (`localStorage`) instead of on homepage load. Removed full-screen loader from search and tab switches.
+- **Unobstructed Edge-to-Edge Sunset Banner & Seam-Straddling Search Bars (`src/App.tsx`, `src/components/ProductsMarketplace.tsx`)**:
+  - Placed a pure, unobstructed full-width Postmasburg sunset image directly beneath the top header on both **Services** and **Buy & Sell** (no overlaid text or dark wash covering the artwork).
+  - Centered a crisp **bordered white search bar** straddling the exact bottom seam line (`-mt-[26px] sm:-mt-[28px]`) with `"What service are you looking for?"` / `"What product are you looking for?"` placeholders and matching **green icon-only magnifying-glass submit buttons** (no `"Search"` word text).
+  - Placed quiet single-line links right below: **`Own a local business? List Your Business`** and **`Have something to sell? Sell it here`**.
+- **Single Outlined Bottom Navigation Bar & Clean Header (`src/App.tsx`, `src/components/UserAvatarMenu.tsx`)**:
+  - Removed the duplicate desktop top `<nav>` so there is **only ONE navigation bar** — pinned at the bottom on phones and floating centered on desktop — framed with a crisp **dark black outline** (`border-t-2 border-[#181A1B]` / `md:border-2 md:border-[#181A1B]`) covering **Services**, **Buy & Sell**, **Emergency**, and **Messages**.
+  - Top bar keeps only the permanent Logo + `☰` menu button (opening `☰` hides everything else except Close `X` + Logo), Alerts Bell, and circular top-right Profile Avatar (custom uploaded photo → Google photo → initials).
+- **Overlay Scrollbar & Compact Mobile Headers/Filters (`src/index.css`, `src/components/OverlayScrollbar.tsx`, `src/components/EmergencyTab.tsx`, `src/components/ProductsMarketplace.tsx`, `src/App.tsx`)**:
+  - Hid native right-side scrollbar gutter and added auto-hiding floating `OverlayScrollbar` pill that appears only while scrolling/swiping and takes zero layout width.
+  - Compacted Emergency header strip (with `112 SOS`, `10111`, `10177` + `SAPS 053 313 9300`) and slimmed filter buttons/dropdowns across Services and Buy & Sell to Instagram-proportioned **40 px** touch targets with `max-h-56` category menus.
+- **Dual-Design Standard — Mobile vs. PC/Desktop (`src/components/ProviderCard.tsx`)**:
+  - **Rule for all future AI agents:** Keep **both** a **Mobile layout** (calm, uncluttered, thumb-friendly) and a **PC/Desktop layout** (richer details taking advantage of wider screens) in mind — never strip useful desktop detail just to fix tight phone spacing.
+  - **Mobile (`< md`) `ProviderCard`**: Clean unobstructed banner photo (no corner icon, no floating save button, no placeholder text), **Business Name + Save button beside it**, **Location** directly under, and a **short 2-line description**.
+  - **PC/Desktop (`md+`) `ProviderCard`**: Restored rich card with banner category icon & save button, rating/years row, avatar + owner name, top 2 services & prices, special occasion notice, location, and `View & Book →` footer.
+- **Install Web App Guide & Floating `?` Help Button (`src/components/InstallAppGuideModal.tsx`, `src/components/GuideChatbotWidget.tsx`)**:
+  - Rebuilt `InstallAppGuideModal` with a prominent top Install button, honest iOS note, accurate HTML/Lucide browser UI previews (iPhone Safari Share → Add to Home Screen → Add, Android Chrome 3 dots, Samsung Internet, Desktop Chrome/Edge), and zero text overlapping images.
+  - Compacted the floating Help trigger to a clean circular **`?`** icon button (`w-10 h-10 rounded-full`).
+- **Copy Alignment (`src/App.tsx`, `src/components/GuideChatbotWidget.tsx`, `src/components/LegalModal.tsx`, `src/components/ProviderDashboard.tsx`, `src/components/ProviderOnboardingWizard.tsx`, `src/components/AdminPanel.tsx`)**:
+  - Synced `"List Your Business"`, `"Sell it here"`, `"Nearby"`, `"top bell icon"`, and replaced legacy `"PayFast/Yoco"` & hardcoded `"R149/month"` text with **Paystack** and dynamic `monthlyPriceZar`.
+- **Planned Next (User Approved Idea — Awaiting Go-Ahead)**:
+  - Refactor `ProviderOnboardingWizard.tsx` into a **Preview-First** flow (short basics → instant live editable listing preview → pay & publish).
+
+
