@@ -88,6 +88,8 @@ export async function onRequestPost(context: {
             months:
               planType === 'multi_month'
                 ? Math.max(2, Math.min(24, Math.round(Number(tx?.metadata?.months) || 3)))
+                : planType === 'monthly_recurring'
+                ? Math.max(1, Math.min(24, Math.round(Number(tx?.metadata?.months) || 1)))
                 : 1,
             totalAmountZar: paidZar,
             ...(planType === 'monthly_recurring' && tx?.metadata?.billingDayOfMonth

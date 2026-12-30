@@ -243,11 +243,18 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   const [subPlanType, setSubPlanType] = useState<SubscriptionBillingPlanType>(
     provider?.subscriptionPlan?.planType || 'monthly_recurring'
   );
-  const [subMonths, setSubMonths] = useState<number>(provider?.subscriptionPlan?.months || 10);
-  const [subBillingDay, setSubBillingDay] = useState<number>(
-    provider?.subscriptionPlan?.billingDayOfMonth ||
-      Math.min(31, Math.max(1, new Date().getDate()))
+  const [subMonths, setSubMonths] = useState<number>(
+    provider?.subscriptionPlan?.planType === 'multi_month'
+      ? Math.max(2, provider.subscriptionPlan.months || 10)
+      : 10
   );
+  // 1 = ongoing until cancelled; 2..24 = fixed number of monthly auto-renewals via Paystack
+  const [subRecurringMonths, setSubRecurringMonths] = useState<number>(
+    provider?.subscriptionPlan?.planType === 'monthly_recurring'
+      ? Math.max(1, Math.min(24, provider.subscriptionPlan.months || 1))
+      : 1
+  );
+  const subBillingDay = Math.min(28, Math.max(1, new Date().getDate()));
   const [showSubTermsModal, setShowSubTermsModal] = useState(false);
 
   const [smsSent, setSmsSent] = useState(false);
@@ -305,11 +312,18 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
     if (provider.subscriptionPlan?.planType) {
       setSubPlanType(provider.subscriptionPlan.planType);
     }
-    if (provider.subscriptionPlan?.months && provider.subscriptionPlan.months >= 2) {
+    if (
+      provider.subscriptionPlan?.planType === 'multi_month' &&
+      provider.subscriptionPlan?.months &&
+      provider.subscriptionPlan.months >= 2
+    ) {
       setSubMonths(provider.subscriptionPlan.months);
     }
-    if (provider.subscriptionPlan?.billingDayOfMonth) {
-      setSubBillingDay(provider.subscriptionPlan.billingDayOfMonth);
+    if (
+      provider.subscriptionPlan?.planType === 'monthly_recurring' &&
+      provider.subscriptionPlan?.months
+    ) {
+      setSubRecurringMonths(Math.max(1, Math.min(24, provider.subscriptionPlan.months)));
     }
   }, [provider]);
 
@@ -876,8 +890,9 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             No service business linked to your account yet
           </h2>
           <p className="text-sm text-[#42464A]">
-            Create your Postmasburg service profile, verify your phone number, and start receiving
-            local job requests on 8420 Pages.
+            {integrationStatus.sms.activeSmsProvider !== 'demo'
+              ? 'Create your Postmasburg service profile, verify your phone number, and start receiving local job requests on 8420 Pages.'
+              : 'Create your Postmasburg service profile, add your contact number, and start receiving local job requests on 8420 Pages.'}
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             <button
@@ -1821,13 +1836,15 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                     className="min-h-[38px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-sm font-mono"
                   />
                 </div>
-                <span
-                  className={`text-xs font-semibold ${
-                    draft.phoneVerified ? 'text-[#1B5E3F]' : 'text-[#B45309]'
-                  }`}
-                >
-                  {draft.phoneVerified ? 'Phone verified' : 'Not verified yet'}
-                </span>
+                {(draft.phoneVerified || integrationStatus.sms.activeSmsProvider !== 'demo') && (
+                  <span
+                    className={`text-xs font-semibold ${
+                      draft.phoneVerified ? 'text-[#1B5E3F]' : 'text-[#B45309]'
+                    }`}
+                  >
+                    {draft.phoneVerified ? 'Phone verified' : 'Not verified yet'}
+                  </span>
+                )}
               </div>
               {draft.phone.trim().length > 0 &&
                 (() => {
@@ -1840,7 +1857,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                   ) : null;
                 })()}
 
-              {!draft.phoneVerified && (
+              {integrationStatus.sms.activeSmsProvider !== 'demo' && !draft.phoneVerified && (
                 <div className="space-y-2">
                   <button
                     type="button"
@@ -2462,7 +2479,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
                       Monthly Recurring Subscription
                     </span>
                     <span className="block text-xs text-[#5E6266]">
-                      Automatically deducts R{monthlyPriceZar} every month on your chosen day.
+                      Bills R{monthlyPriceZar} today, then automatically on the same day each month.
                     </span>
                   </div>
                   <strong className="text-[#1B5E3F] tabular-nums">R{monthlyPriceZar}/mo</strong>
@@ -2470,36 +2487,63 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               </div>
               {subPlanType === 'monthly_recurring' && (
                 <div
-                  className="ml-6 space-y-2 pt-2 border-t border-[#C6DFCD]"
+                  className="ml-6 space-y-2.5 pt-2 border-t border-[#C6DFCD]"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="text-xs text-[#7F1D1D] bg-[#FEF2F2] border border-[#FECACA] p-2.5 rounded-lg flex items-start gap-2">
-                    <AlertTriangle size={15} className="text-[#DC2626] shrink-0 mt-0.5" />
-                    <p>
-                      <strong>Disclaimer:</strong> This is a recurring monthly fee that automatically
-                      deducts each month on your selected date until cancelled.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="space-y-1.5 text-xs">
                     <label
-                      htmlFor="dash-billing-day"
+                      htmlFor="dash-recurring-duration"
                       className="font-semibold text-[#181A1B] inline-flex items-center gap-1"
                     >
                       <CalendarDays size={13} className="text-[#1B5E3F]" />
-                      <span>Monthly debit day:</span>
+                      <span>How long should it auto-renew?</span>
                     </label>
-                    <select
-                      id="dash-billing-day"
-                      value={subBillingDay}
-                      onChange={(e) => setSubBillingDay(Number(e.target.value))}
-                      className="min-h-[36px] px-2.5 rounded-lg border border-[#D4D0C5] bg-white font-semibold"
-                    >
-                      {Array.from({ length: 31 }, (_, idx) => idx + 1).map((dayNum) => (
-                        <option key={dayNum} value={dayNum}>
-                          Day {dayNum} of every month
-                        </option>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { value: 1, label: 'Ongoing' },
+                        { value: 3, label: '3 mo' },
+                        { value: 6, label: '6 mo' },
+                        { value: 12, label: '12 mo' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setSubRecurringMonths(opt.value)}
+                          className={`min-h-[32px] px-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                            subRecurringMonths === opt.value
+                              ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                              : 'bg-white border-[#D4D0C5] text-[#181A1B] hover:border-[#1B5E3F]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
                       ))}
-                    </select>
+                      <select
+                        id="dash-recurring-duration"
+                        aria-label="Choose custom auto-renewal duration"
+                        value={subRecurringMonths}
+                        onChange={(e) => setSubRecurringMonths(Number(e.target.value))}
+                        className="min-h-[32px] px-2 rounded-lg border border-[#D4D0C5] bg-white font-semibold text-xs"
+                      >
+                        <option value={1}>Ongoing (until cancelled)</option>
+                        {Array.from({ length: 23 }, (_, idx) => idx + 2).map((m) => (
+                          <option key={m} value={m}>
+                            {m} months total
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="text-xs text-[#7F1D1D] bg-[#FEF2F2] border border-[#FECACA] p-2.5 rounded-lg flex items-start gap-2">
+                    <AlertTriangle size={15} className="text-[#DC2626] shrink-0 mt-0.5" />
+                    <p>
+                      <strong>Auto-Renewal Notice:</strong> Bills{' '}
+                      <strong>R{monthlyPriceZar} today</strong>, then automatically on day{' '}
+                      {subBillingDay} each month{' '}
+                      {subRecurringMonths >= 2
+                        ? `for ${subRecurringMonths} monthly payments total, then stops automatically.`
+                        : 'until cancelled.'}
+                    </p>
                   </div>
                 </div>
               )}
@@ -2615,7 +2659,13 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         open={showSubTermsModal}
         businessName={provider.businessName}
         planType={subPlanType}
-        months={subPlanType === 'multi_month' ? subMonths : 1}
+        months={
+          subPlanType === 'multi_month'
+            ? subMonths
+            : subPlanType === 'monthly_recurring'
+            ? subRecurringMonths
+            : 1
+        }
         billingDayOfMonth={subBillingDay}
         monthlyPriceZar={monthlyPriceZar}
         totalAmountZar={
@@ -2624,12 +2674,18 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
         onCancel={() => setShowSubTermsModal(false)}
         onAcceptAndPay={async () => {
           setShowSubTermsModal(false);
-          const months = subPlanType === 'multi_month' ? subMonths : 1;
-          const totalAmountZar = monthlyPriceZar * months;
+          const planMonths =
+            subPlanType === 'multi_month'
+              ? subMonths
+              : subPlanType === 'monthly_recurring'
+              ? subRecurringMonths
+              : 1;
+          const totalAmountZar =
+            subPlanType === 'multi_month' ? monthlyPriceZar * subMonths : monthlyPriceZar;
           const acceptedAt = new Date().toISOString();
           const billingPlan: SubscriptionBillingPlan = {
             planType: subPlanType,
-            months,
+            months: planMonths,
             ...(subPlanType === 'monthly_recurring' ? { billingDayOfMonth: subBillingDay } : {}),
             totalAmountZar,
             acceptedTermsAt: acceptedAt,
@@ -2641,10 +2697,10 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             signerName: provider.ownerName || 'Business Owner',
             businessName: provider.businessName || 'Local Business',
             planType: subPlanType,
-            months,
+            months: planMonths,
             ...(subPlanType === 'monthly_recurring' ? { billingDayOfMonth: subBillingDay } : {}),
             totalAmountZar,
-            summary: `Accepted 8420 Pages billing & no-refund terms (${subPlanType}, R${totalAmountZar})`,
+            summary: `Accepted 8420 Pages billing & no-refund terms (${subPlanType}, ${planMonths}mo, R${totalAmountZar})`,
           };
           setBusy(true);
           setErrorMsg('');

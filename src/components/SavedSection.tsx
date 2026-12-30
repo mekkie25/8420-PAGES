@@ -468,7 +468,7 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
             }`}
           >
             <Bookmark size={15} />
-            <span>Saved Profiles ({savedProfiles.length})</span>
+            <span>Saved Posts ({savedProfiles.length})</span>
           </button>
           <button
             type="button"
@@ -509,8 +509,8 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
                     type="text"
                     value={profileSearch}
                     onChange={(e) => setProfileSearch(e.target.value)}
-                    placeholder="Smart search saved profiles & items (e.g. car, plumber, inverter)..."
-                    aria-label="Smart search saved profiles"
+                    placeholder="Smart search saved posts & items (e.g. car, plumber, inverter)..."
+                    aria-label="Smart search saved posts"
                     className="w-full min-h-[38px] text-sm text-[#181A1B] bg-transparent focus:outline-none"
                   />
                   {profileSearch && (
@@ -609,11 +609,11 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
                 <Bookmark size={22} />
               </div>
               <h2 className="font-display text-lg font-bold text-[#181A1B]">
-                No saved profiles yet
+                No saved posts yet
               </h2>
               <p className="text-sm text-[#5E6266] max-w-md mx-auto">
-                Tap &ldquo;Save Profile&rdquo; on any Postmasburg tradesperson or Buy &amp; Sell item
-                to bookmark it here for quick future access.
+                Tap &ldquo;Save&rdquo; on any Postmasburg business or Buy &amp; Sell item to
+                bookmark it here for quick future access.
               </p>
               <button
                 type="button"
@@ -626,14 +626,14 @@ export const SavedSection: React.FC<SavedSectionProps> = ({
           ) : filteredSavedProfiles.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#E5E3DC] p-6 text-center space-y-2">
               <p className="text-sm font-semibold text-[#181A1B]">
-                No saved profiles match &ldquo;{profileSearch}&rdquo;.
+                No saved posts match &ldquo;{profileSearch}&rdquo;.
               </p>
               <button
                 type="button"
                 onClick={() => setProfileSearch('')}
                 className="text-xs font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
               >
-                Show all saved profiles
+                Show all saved posts
               </button>
             </div>
           ) : (

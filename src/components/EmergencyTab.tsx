@@ -607,133 +607,162 @@ export const EmergencyTab: React.FC<EmergencyTabProps> = ({
     }
   };
 
+  const getCategoryIcon = (cat: string) => {
+    switch (cat) {
+      case 'Police & Security':
+        return <ShieldAlert size={13} />;
+      case 'Medical & Ambulance':
+        return <HeartPulse size={13} />;
+      case 'Fire & Disaster':
+        return <Flame size={13} />;
+      case 'Municipal & Faults':
+        return <Wrench size={13} />;
+      case 'Veterinary & Animal':
+        return <PawPrint size={13} />;
+      case 'Crisis & Helplines':
+        return <Phone size={13} />;
+      default:
+        return null;
+    }
+  };
+
   return (
-    <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      {/* Life-Threatening Emergency Quick Dial Banner */}
-      <div className="rounded-2xl bg-[#FEF2F2] border-2 border-[#FCA5A5] p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <AlertTriangle size={24} className="text-[#DC2626] shrink-0 mt-0.5" />
-            <div>
-              <h1 className="font-display text-xl sm:text-2xl font-bold text-[#7F1D1D]">
-                Emergency Directory — Postmasburg (8420) &amp; Surrounding Areas
+    <section className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-4 space-y-3">
+      {/* Compact Emergency Quick-Dial Strip */}
+      <div className="rounded-xl sm:rounded-2xl bg-[#FEF2F2] border border-[#FCA5A5] p-3 sm:p-4 space-y-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#FEE2E2] text-[#DC2626] flex items-center justify-center shrink-0">
+              <Siren size={17} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-display text-base sm:text-lg font-bold text-[#7F1D1D] leading-tight truncate">
+                Emergency — 8420 &amp; Area
               </h1>
-              <p className="text-sm text-[#991B1B] mt-1 leading-relaxed">
-                Verified emergency numbers for Postmasburg (Tsantsabane 8420), Daniëlskuil, Lime
-                Acres, Olifantshoek, Kathu, Kuruman, Griekwastad, Kimberley &amp; South Africa. Tap
-                any red number to call or tap <strong>Directions</strong> to open your Maps app.
+              <p className="text-[11px] sm:text-xs text-[#991B1B] leading-snug truncate">
+                Tap to call · Busy? Dial SAPS{' '}
+                <a href="tel:0533139300" className="underline font-semibold">
+                  053 313 9300
+                </a>
+                {lastVerifiedAt ? ` · Verified ${lastVerifiedAt.slice(0, 10)}` : ''}
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2 shrink-0">
+          <div className="grid grid-cols-3 sm:flex gap-1.5 sm:gap-2 shrink-0">
             <a
               href="tel:112"
-              className="min-h-[44px] px-4 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-bold inline-flex items-center gap-2 shadow-sm"
+              className="min-h-[36px] px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1 shadow-sm whitespace-nowrap"
             >
-              <Phone size={16} />
-              <span>112 Mobile SOS</span>
+              <Phone size={13} />
+              <span>112 SOS</span>
             </a>
             <a
               href="tel:10111"
-              className="min-h-[44px] px-4 rounded-xl bg-[#181A1B] hover:bg-black text-white text-sm font-bold inline-flex items-center gap-2"
+              className="min-h-[36px] px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl bg-[#181A1B] hover:bg-black text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap"
             >
-              <ShieldAlert size={16} />
-              <span>10111 Police</span>
+              <ShieldAlert size={13} />
+              <span>10111</span>
             </a>
             <a
               href="tel:10177"
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-[#DC2626] text-[#B91C1C] hover:bg-[#FEE2E2] text-sm font-bold inline-flex items-center gap-2"
+              className="min-h-[36px] px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl bg-white border border-[#DC2626] text-[#B91C1C] hover:bg-[#FEE2E2] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap"
             >
-              <HeartPulse size={16} />
-              <span>10177 Ambulance</span>
+              <HeartPulse size={13} />
+              <span>10177</span>
             </a>
           </div>
         </div>
-
-        <div className="text-xs text-[#7F1D1D] flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[#FECACA]">
-          <p className="flex items-start gap-2">
-            <AlertTriangle size={14} className="text-[#DC2626] shrink-0 mt-0.5" />
-            <span>
-              Standby numbers can occasionally be busy — if a local number does not answer, dial{' '}
-              <strong>SAPS Postmasburg (053 313 9300)</strong>,{' '}
-              <strong>Tsantsabane Switchboard (053 313 7300)</strong>, or national{' '}
-              <strong>112</strong>.
-            </span>
-          </p>
-          {lastVerifiedAt && (
-            <span className="font-mono text-[11px] font-semibold text-[#991B1B] shrink-0">
-              Owner verified: {lastVerifiedAt.slice(0, 10)}
-            </span>
-          )}
-        </div>
       </div>
 
-      {/* Filters & Smart Search */}
-      <div className="bg-white rounded-2xl border border-[#E5E3DC] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
-          {/* Area Switcher */}
-          <div className="flex flex-wrap gap-2">
+      {/* Compact Filters & Search */}
+      <div className="bg-white rounded-xl sm:rounded-2xl border border-[#E5E3DC] p-2.5 sm:p-3 space-y-2">
+        <div className="flex flex-col sm:flex-row gap-2 sm:items-center justify-between">
+          {/* Area Chips (single scrollable row on mobile) */}
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
             {AREA_FILTERS.map((area) => {
               const active = selectedArea === area;
+              const shortLabel =
+                area === 'Postmasburg (8420)'
+                  ? '8420 Local'
+                  : area === 'Surrounding Areas'
+                  ? 'Nearby'
+                  : area === 'SA National'
+                  ? 'National'
+                  : 'All';
               return (
                 <button
                   key={area}
                   type="button"
                   onClick={() => setSelectedArea(area)}
-                  className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
+                  className={`min-h-[32px] px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-[#181A1B] text-white border-[#181A1B]'
                       : 'bg-[#FAF9F6] text-[#42464A] border-[#E2DFD7] hover:border-[#181A1B]'
                   }`}
                 >
-                  {area === 'Postmasburg (8420)' ? 'Postmasburg 8420 (Tsantsabane)' : area}
+                  {shortLabel}
                 </button>
               );
             })}
           </div>
 
-          {/* Smart Search */}
-          <div className="relative w-full md:w-80">
+          {/* Compact Search */}
+          <div className="relative w-full sm:w-64">
             <Search
-              size={16}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#6B7075]"
+              size={14}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#6B7075]"
             />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search police, hospital, Kathu, water, power..."
-              className="w-full min-h-[42px] pl-10 pr-9 rounded-xl border border-[#D4D0C5] bg-[#FAF9F6] focus:bg-white text-sm text-[#181A1B]"
+              placeholder="Search police, hospital, water..."
+              className="w-full min-h-[34px] pl-8 pr-8 rounded-lg border border-[#D4D0C5] bg-[#FAF9F6] focus:bg-white text-xs sm:text-sm text-[#181A1B]"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear emergency search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#6B7075] hover:text-[#181A1B] cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#6B7075] hover:text-[#181A1B] cursor-pointer"
               >
-                <X size={15} />
+                <X size={13} />
               </button>
             )}
           </div>
         </div>
 
-        {/* Category Filters */}
-        <div className="flex flex-wrap gap-1.5 pt-1 border-t border-[#F0EEE8]">
+        {/* Category Chips with Icons (single scrollable row on mobile) */}
+        <div className="flex gap-1.5 overflow-x-auto pt-1.5 border-t border-[#F0EEE8] pb-0.5 sm:pb-0">
           {CATEGORY_FILTERS.map((cat) => {
             const active = selectedCategory === cat;
+            const shortCat =
+              cat === 'Police & Security'
+                ? 'Police'
+                : cat === 'Medical & Ambulance'
+                ? 'Medical'
+                : cat === 'Fire & Disaster'
+                ? 'Fire'
+                : cat === 'Municipal & Faults'
+                ? 'Faults'
+                : cat === 'Veterinary & Animal'
+                ? 'Vet'
+                : cat === 'Crisis & Helplines'
+                ? 'Helplines'
+                : 'All';
             return (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setSelectedCategory(cat)}
-                className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                className={`min-h-[30px] px-2.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[#1B5E3F] text-white border-[#1B5E3F]'
                     : 'bg-white text-[#5E6266] border-[#E5E3DC] hover:border-[#1B5E3F]'
                 }`}
               >
-                {cat}
+                {getCategoryIcon(cat)}
+                <span>{shortCat}</span>
               </button>
             );
           })}

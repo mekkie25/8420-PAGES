@@ -48,9 +48,11 @@ export const PaymentTermsModal: React.FC<PaymentTermsModalProps> = ({
     }
   };
 
+  const recurringDurationText =
+    months >= 2 ? `for ${months} monthly payments total` : 'until cancelled';
   const planDescription =
     planType === 'monthly_recurring'
-      ? `Monthly Recurring Subscription (R${monthlyPriceZar}/month automatically deducted on day ${billingDayOfMonth} of every month)`
+      ? `Monthly Recurring Subscription (R${monthlyPriceZar} today, then automatically on day ${billingDayOfMonth} each month ${recurringDurationText})`
       : planType === 'multi_month'
       ? `Custom Advance Payment (${months} months upfront at once: R${totalAmountZar})`
       : `One-off Listing Pass (1 month non-recurring: R${totalAmountZar})`;
@@ -174,11 +176,13 @@ export const PaymentTermsModal: React.FC<PaymentTermsModalProps> = ({
             </h3>
             <p>
               If you select <strong>Monthly Recurring Subscription</strong>, you expressly authorise
-              8420 Pages and its third-party payment processor (PayFast or Yoco) to automatically
-              deduct R{monthlyPriceZar} per month from your payment method on your chosen billing day
-              of the month (day {billingDayOfMonth}) each month until you cancel prior to the next
-              billing cycle. Failed recurring payments may automatically suspend search visibility
-              until settled.
+              8420 Pages and its payment processor (Paystack) to charge R{monthlyPriceZar} today and
+              automatically renew R{monthlyPriceZar} per month on the same day of each month (day{' '}
+              {billingDayOfMonth}){' '}
+              {months >= 2
+                ? `for a total of ${months} monthly payments, after which it stops automatically.`
+                : 'until you cancel prior to the next billing cycle.'}{' '}
+              Failed recurring payments may automatically suspend search visibility until settled.
             </p>
             <p>
               If you select a <strong>Custom Advance Range</strong> (e.g., 10 months upfront), the

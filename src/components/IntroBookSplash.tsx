@@ -4,16 +4,38 @@ interface IntroBookSplashProps {
   onComplete: () => void;
 }
 
-// Track per fresh browser/app startup runtime so refreshing or restarting the app
-// replays the intro animation, while switching tabs or resuming in-memory never replays it.
-let introHasPlayedThisRuntime = false;
+const INTRO_SESSION_KEY = '8420_intro_played_session_v1';
+
+// Fallback in case sessionStorage is unavailable (e.g., restricted private mode).
+let introHasPlayedMemoryFallback = false;
+
+function isPaymentReturnUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.has('payment') || params.has('reference') || params.has('trxref');
+  } catch {
+    return false;
+  }
+}
 
 export function shouldPlayIntroSplash(): boolean {
-  return !introHasPlayedThisRuntime;
+  if (isPaymentReturnUrl()) return false;
+  if (introHasPlayedMemoryFallback) return false;
+  try {
+    return window.sessionStorage.getItem(INTRO_SESSION_KEY) !== '1';
+  } catch {
+    return true;
+  }
 }
 
 export function markIntroSplashPlayed(): void {
-  introHasPlayedThisRuntime = true;
+  introHasPlayedMemoryFallback = true;
+  try {
+    window.sessionStorage.setItem(INTRO_SESSION_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export const IntroBookSplash: React.FC<IntroBookSplashProps> = ({ onComplete }) => {

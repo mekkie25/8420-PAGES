@@ -292,7 +292,7 @@ const HELP_SECTIONS: HelpSection[] = [
         keywords: 'select all delete multiple bulk saved numbers history engagements',
         steps: [
           'Open the "Saved" or "Notifications" tab.',
-          'Tap the "Select" button at the top of the list (such as Saved Profiles, Saved Numbers, Previous Engagements, or Notifications).',
+          'Tap the "Select" button at the top of the list (such as Saved Posts, Saved Numbers, Previous Engagements, or Notifications).',
           'Tick the items you want to remove (or tap "Select All") and tap "Delete Selected" to clean them up in one click.',
         ],
         actionLabel: 'Open Saved Library',
@@ -676,7 +676,7 @@ export const GuideChatbotWidget: React.FC<GuideChatbotWidgetProps> = ({
                 >
                   <span className="inline-flex items-center gap-2">
                     <Bookmark size={14} className="text-[#1B5E3F]" />
-                    <span>Jump straight to Saved Profiles &amp; Numbers</span>
+                    <span>Jump straight to Saved Posts &amp; Numbers</span>
                   </span>
                   <ArrowRight size={14} />
                 </button>

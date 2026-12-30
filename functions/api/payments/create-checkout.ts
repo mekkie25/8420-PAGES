@@ -9,6 +9,11 @@ type PlanType = 'one_off' | 'multi_month' | 'monthly_recurring';
 
 interface NormalizedPlan {
   planType: PlanType;
+  /**
+   * - one_off: always 1
+   * - multi_month: 2..24 (paid upfront in a single transaction)
+   * - monthly_recurring: 1 = ongoing until cancelled; 2..24 = auto-renew for N monthly charges (Paystack invoice_limit)
+   */
   months: number;
   totalAmountZar: number;
   billingDayOfMonth?: number;
@@ -36,20 +41,23 @@ function normalizeBillingPlan(raw: unknown, amountZar: number): NormalizedPlan {
     obj.planType === 'monthly_recurring' || obj.planType === 'multi_month'
       ? obj.planType
       : 'one_off';
-  const months =
-    planType === 'multi_month'
-      ? Math.max(2, Math.min(24, Math.round(Number(obj.months) || 3)))
-      : 1;
+
+  let months = 1;
+  if (planType === 'multi_month') {
+    months = Math.max(2, Math.min(24, Math.round(Number(obj.months) || 3)));
+  } else if (planType === 'monthly_recurring') {
+    const rawMonths = Math.round(Number(obj.months) || 1);
+    months = rawMonths >= 2 ? Math.min(24, rawMonths) : 1;
+  }
+
   const plan: NormalizedPlan = {
     planType,
     months,
     totalAmountZar: amountZar,
   };
   if (planType === 'monthly_recurring') {
-    const rawDay = Number(obj.billingDayOfMonth);
-    plan.billingDayOfMonth = Number.isFinite(rawDay)
-      ? Math.max(1, Math.min(28, Math.round(rawDay)))
-      : 1;
+    const todayDay = Math.min(28, Math.max(1, new Date().getUTCDate()));
+    plan.billingDayOfMonth = todayDay;
   }
   if (typeof obj.acceptedTermsAt === 'string' && obj.acceptedTermsAt.trim()) {
     plan.acceptedTermsAt = obj.acceptedTermsAt.trim().slice(0, 40);
@@ -67,6 +75,70 @@ function resolveOrigin(request: Request, env: Env): string {
   } catch {
     return 'https://8420.pages.dev';
   }
+}
+
+async function resolveOrCreateMonthlyPlanCode(
+  secretKey: string,
+  configuredPlanCode: string | undefined,
+  amountZar: number
+): Promise<string> {
+  const trimmed = configuredPlanCode?.trim();
+  if (trimmed) return trimmed;
+
+  const amountSubunit = amountZar * 100;
+
+  // Reuse an existing monthly ZAR plan for this exact price so Paystack stays tidy.
+  const listResp = await fetch('https://api.paystack.co/plan?perPage=50', {
+    headers: { Authorization: `Bearer ${secretKey}` },
+  });
+  if (listResp.ok) {
+    const listJson = (await listResp.json()) as {
+      status?: boolean;
+      data?: Array<{
+        plan_code?: string;
+        amount?: number;
+        interval?: string;
+        currency?: string;
+        name?: string;
+        invoice_limit?: number | null;
+      }>;
+    };
+    const match = (listJson.data || []).find(
+      (p) =>
+        Boolean(p.plan_code) &&
+        p.interval === 'monthly' &&
+        p.currency === 'ZAR' &&
+        p.amount === amountSubunit &&
+        !p.invoice_limit &&
+        String(p.name || '').startsWith('8420 PAGES Monthly')
+    );
+    if (match?.plan_code) {
+      return match.plan_code;
+    }
+  }
+
+  const createResp = await fetch('https://api.paystack.co/plan', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: `8420 PAGES Monthly (R${amountZar})`,
+      interval: 'monthly',
+      amount: amountSubunit,
+      currency: 'ZAR',
+    }),
+  });
+  const createJson = (await createResp.json()) as {
+    status?: boolean;
+    message?: string;
+    data?: { plan_code?: string };
+  };
+  if (!createResp.ok || !createJson.status || !createJson.data?.plan_code) {
+    throw new Error(createJson.message || 'Could not create recurring Paystack monthly plan.');
+  }
+  return createJson.data.plan_code;
 }
 
 export async function onRequestPost(context: {
@@ -102,7 +174,8 @@ export async function onRequestPost(context: {
 
   const envMinMonthly = Number(env.SUBSCRIPTION_MONTHLY_PRICE_ZAR);
   if (Number.isFinite(envMinMonthly) && envMinMonthly >= 10) {
-    const expectedMinimum = Math.round(envMinMonthly) * billingPlan.months;
+    const chargedMonths = billingPlan.planType === 'multi_month' ? billingPlan.months : 1;
+    const expectedMinimum = Math.round(envMinMonthly) * chargedMonths;
     if (amountZar < expectedMinimum) {
       return jsonResponse({ error: 'Checkout amount does not match the selected plan price.' }, 400);
     }
@@ -123,10 +196,6 @@ export async function onRequestPost(context: {
 
   const origin = resolveOrigin(request, env);
   const customerEmail = emailRaw.includes('@') ? emailRaw : 'mypostcodepages@gmail.com';
-  const planCode =
-    billingPlan.planType === 'monthly_recurring'
-      ? env.PAYSTACK_MONTHLY_PLAN_CODE?.trim()
-      : '';
 
   const initPayload: Record<string, unknown> = {
     email: customerEmail,
@@ -146,11 +215,21 @@ export async function onRequestPost(context: {
         : {}),
     },
   };
-  if (planCode) {
-    initPayload.plan = planCode;
-  }
 
   try {
+    if (billingPlan.planType === 'monthly_recurring') {
+      const planCode = await resolveOrCreateMonthlyPlanCode(
+        secretKey,
+        env.PAYSTACK_MONTHLY_PLAN_CODE,
+        amountZar
+      );
+      initPayload.plan = planCode;
+      // Optional fixed auto-renewal term (e.g., 3, 6, 12 months). Omit for ongoing until cancelled.
+      if (billingPlan.months >= 2) {
+        initPayload.invoice_limit = billingPlan.months;
+      }
+    }
+
     const psResp = await fetch('https://api.paystack.co/transaction/initialize', {
       method: 'POST',
       headers: {

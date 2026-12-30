@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, Camera, ChevronDown, MapPin, Plus, Search, Star, X } from 'lucide-react';
+import { Bookmark, Camera, ChevronDown, MapPin, Search, Star, X } from 'lucide-react';
 import { MarketplaceProduct, ProductCondition, SellerReview } from '../types';
 import { PRODUCT_CATEGORIES } from '../data/seedData';
 import {
@@ -9,7 +9,6 @@ import {
   PaginationBar,
 } from './PaginationControls';
 import { filterCategoriesSmart, getSmartProductScore } from '../utils/smartSearch';
-import { SafetyNoticeBanner } from './SafetyNoticeBanner';
 import {
   CLOTHING_TARGETS,
   getProductSpecChips,
@@ -213,6 +212,8 @@ interface ProductsMarketplaceProps {
   savedProductIds?: Set<string>;
   onToggleSaveProduct?: (product: MarketplaceProduct) => void;
   onOpenSellModal: () => void;
+  searchText?: string;
+  onSearchTextChange?: (value: string) => void;
   onSelectProduct: (
     product: MarketplaceProduct,
     activeCategoryScope: string,
@@ -249,10 +250,20 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
   savedProductIds,
   onToggleSaveProduct,
   onOpenSellModal,
+  searchText: controlledSearchText,
+  onSearchTextChange,
   onSelectProduct,
 }) => {
   const initialStored = useMemo(() => readStoredProductsViewState(), []);
-  const [searchText, setSearchText] = useState(initialStored.searchText || '');
+  const [internalSearchText, setInternalSearchText] = useState(initialStored.searchText || '');
+  const searchText = controlledSearchText !== undefined ? controlledSearchText : internalSearchText;
+  const setSearchText = (val: string) => {
+    if (onSearchTextChange) {
+      onSearchTextChange(val);
+    } else {
+      setInternalSearchText(val);
+    }
+  };
   const [selectedCategories, setSelectedCategories] = useState<string[]>(
     Array.isArray(initialStored.selectedCategories) ? initialStored.selectedCategories : []
   );
@@ -518,79 +529,18 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
       : 'All';
 
   return (
-    <div className="space-y-4 md:space-y-6">
-      {/* Buy & Sell Hero Banner matching Services Tab */}
-      <section className="rounded-2xl md:rounded-3xl overflow-hidden border border-[#E5E3DC] bg-[#0B2239] relative shadow-sm">
-        <img
-          src="/assets/aistudio/Postmasburg_Sunset_Welcome_Banner__1__cabd057a.png"
-          alt="Postmasburg 1893–1993 stone monument and water tower at sunset"
-          className="absolute inset-0 w-full h-full object-cover object-[78%_center] md:object-[82%_center]"
-        />
-        <div
-          className="absolute inset-0 bg-gradient-to-r from-[#071B30]/92 via-[#071B30]/65 to-[#071B30]/25"
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 p-3.5 sm:p-6 md:px-8 md:py-7 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
-          <div className="space-y-1 sm:space-y-1.5 max-w-2xl">
-            <p className="text-[11px] sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
-              Postmasburg (8420) Buy &amp; Sell
-            </p>
-            <h1 className="font-display text-lg sm:text-3xl md:text-4xl font-bold text-white leading-tight drop-shadow-sm">
-              Browse local items in 8420
-            </h1>
-            <p className="hidden sm:block text-sm md:text-base text-white/90 leading-relaxed drop-shadow-xs">
-              Pick a category to swipe right through electronics, furniture, appliances, or tools — or
-              post your own item for free in seconds.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenSellModal}
-            className="w-fit sm:w-auto min-h-[36px] sm:min-h-[44px] md:min-h-[48px] px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-lg sm:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
-          >
-            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            <span>Sell an Item (Free)</span>
-          </button>
-        </div>
-      </section>
-
-      {/* Search + Clean Dropdown Filter & Sort Controls */}
-      <section className="space-y-2.5 sm:space-y-3">
-        <div className="bg-white rounded-xl md:rounded-2xl border border-[#D4D0C5] px-2.5 sm:px-3 md:px-3.5 flex items-center gap-2 focus-within:border-[#1B5E3F]">
-          <Search className="w-4 h-4 md:w-[19px] md:h-[19px] text-[#5E6266] shrink-0" />
-          <input
-            type="text"
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            placeholder="Search bakkie, room to rent, solar..."
-            aria-label="Search local products for sale"
-            className="w-full min-h-[38px] md:min-h-[46px] text-xs sm:text-sm md:text-base text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent min-w-0"
-          />
-          {searchText && (
-            <button
-              type="button"
-              onClick={() => setSearchText('')}
-              className="min-h-[32px] min-w-[32px] flex items-center justify-center text-[#5E6266] hover:text-[#181A1B] cursor-pointer"
-              aria-label="Clear item search"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-
-        {/* Filter & Sort Dropdown Bar (Category Dropdown First) */}
-        <div className="bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] p-2.5 md:p-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end gap-2.5 md:gap-3">
-            <div className="relative lg:min-w-[230px]" ref={catDropdownRef}>
-              <span className="block text-[11px] font-semibold text-[#5E6266] mb-1">
-                Category
-              </span>
+    <div className="space-y-3 md:space-y-4">
+      {/* Compact Filter Bar (Search & banner sit full-width right beneath the header) */}
+      <section className="bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] p-2 sm:p-2.5 md:p-3 space-y-2">
+        <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 md:gap-2 w-full">
+            <div className="relative col-span-2 sm:min-w-[200px]" ref={catDropdownRef}>
               <button
                 type="button"
                 id="prod-cat-select"
+                aria-label="Filter by category"
                 onClick={() => setCatMenuOpen((prev) => !prev)}
-                className={`w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border text-xs md:text-sm font-medium text-[#181A1B] flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                className={`w-full min-h-[34px] md:min-h-[38px] px-2.5 rounded-lg md:rounded-xl border text-xs font-medium text-[#181A1B] flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
                   selectedCategories.length > 0
                     ? 'border-[#1B5E3F] bg-[#EEF5F0]/50'
                     : 'border-[#D4D0C5] bg-white hover:border-[#1B5E3F]'
@@ -717,86 +667,69 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               )}
             </div>
 
-            <div className="lg:min-w-[145px]">
-              <label
-                htmlFor="prod-condition-select"
-                className="block text-[11px] font-semibold text-[#5E6266] mb-1"
-              >
-                Condition
-              </label>
-              <select
-                id="prod-condition-select"
-                value={selectedCondition}
-                onChange={(e) => setSelectedCondition(e.target.value as 'All' | ProductCondition)}
-                className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
-              >
-                {conditionFilterOptions.map((cond) => (
-                  <option key={cond} value={cond}>
-                    {cond === 'All' ? 'All conditions' : cond}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              id="prod-condition-select"
+              aria-label="Filter by condition"
+              value={selectedCondition}
+              onChange={(e) => setSelectedCondition(e.target.value as 'All' | ProductCondition)}
+              className="min-h-[34px] md:min-h-[38px] px-2 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-xs text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+            >
+              {conditionFilterOptions.map((cond) => (
+                <option key={cond} value={cond}>
+                  {cond === 'All' ? 'Condition: All' : cond}
+                </option>
+              ))}
+            </select>
 
-            <div className="lg:min-w-[215px]">
-              <label
-                htmlFor="prod-sort-select"
-                className="block text-[11px] font-semibold text-[#5E6266] mb-1"
-              >
-                Sort by
-              </label>
-              <select
-                id="prod-sort-select"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as ProductSortOption)}
-                className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
-              >
-                <option value="newest">Newest first</option>
-                <option value="oldest">Oldest first</option>
-                <option value="alpha_asc">Alphabetical (A to Z)</option>
-                <option value="alpha_desc">Opposite alphabetical (Z to A)</option>
-                <option value="price_asc">Price: Low to High (Cheapest)</option>
-                <option value="price_desc">Price: High to Low (Expensive)</option>
-                <option value="rating_desc">Seller rating: High to Low</option>
-                <option value="rating_asc">Seller rating: Low to High</option>
-              </select>
-            </div>
+            <select
+              id="prod-sort-select"
+              aria-label="Sort listings"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as ProductSortOption)}
+              className="min-h-[34px] md:min-h-[38px] px-2 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-xs font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+            >
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+              <option value="alpha_asc">A → Z</option>
+              <option value="alpha_desc">Z → A</option>
+              <option value="price_asc">Price: Low</option>
+              <option value="price_desc">Price: High</option>
+              <option value="rating_desc">Rating: High</option>
+              <option value="rating_asc">Rating: Low</option>
+            </select>
 
-            <div className="flex items-end">
-              <label className="w-full sm:w-auto min-h-[38px] md:min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white inline-flex items-center justify-center gap-2 text-xs md:text-sm font-medium text-[#42464A] cursor-pointer select-none whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  checked={showSold}
-                  onChange={(e) => setShowSold(e.target.checked)}
-                  className="w-3.5 h-3.5 md:w-4 md:h-4 accent-[#1B5E3F]"
-                />
-                <span>Show sold</span>
-              </label>
-            </div>
+            <label className="min-h-[34px] md:min-h-[38px] px-2.5 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#42464A] cursor-pointer select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={showSold}
+                onChange={(e) => setShowSold(e.target.checked)}
+                className="w-3.5 h-3.5 accent-[#1B5E3F]"
+              />
+              <span>Sold</span>
+            </label>
 
             {hasActiveFilters && (
-              <div className="flex items-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchText('');
-                    setSelectedCategories([]);
-                    setCatMenuOpen(false);
-                    setSelectedCondition('All');
-                    setPropertyListingFilter('All');
-                    setVehicleTransFilter('All');
-                    setVehicleFuelFilter('All');
-                    setClothingTargetFilter('All');
-                    setSortBy('newest');
-                    setShowSold(false);
-                  }}
-                  className="w-full sm:w-auto min-h-[38px] md:min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
-                >
-                  Reset
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchText('');
+                  setSelectedCategories([]);
+                  setCatMenuOpen(false);
+                  setSelectedCondition('All');
+                  setPropertyListingFilter('All');
+                  setVehicleTransFilter('All');
+                  setVehicleFuelFilter('All');
+                  setClothingTargetFilter('All');
+                  setSortBy('newest');
+                  setShowSold(false);
+                }}
+                className="min-h-[34px] md:min-h-[38px] px-2.5 rounded-lg md:rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
+              >
+                Reset
+              </button>
             )}
           </div>
+        </div>
 
           {activeSpecKind === 'property' && (
             <div className="mt-3 pt-3 border-t border-[#F0EEE8] flex flex-wrap items-center gap-2">
@@ -869,10 +802,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               ))}
             </div>
           )}
-        </div>
       </section>
-
-      <SafetyNoticeBanner variant="marketplace" compact />
 
       {/* Listings Display Controls */}
       <div

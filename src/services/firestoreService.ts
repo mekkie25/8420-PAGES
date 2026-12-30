@@ -632,6 +632,8 @@ function sanitizeTermsConsent(raw?: unknown): TermsConsentRecord | undefined {
   const months =
     planType === 'multi_month'
       ? Math.max(2, Math.min(24, Math.round(Number(r.months) || 2)))
+      : planType === 'monthly_recurring'
+      ? Math.max(1, Math.min(24, Math.round(Number(r.months) || 1)))
       : 1;
   const out: TermsConsentRecord = {
     accepted: Boolean(r.accepted),
@@ -684,6 +686,8 @@ function sanitizeSubscriptionPlan(
   const months =
     planType === 'multi_month'
       ? Math.max(2, Math.min(24, Math.round(Number(raw.months) || 3)))
+      : planType === 'monthly_recurring'
+      ? Math.max(1, Math.min(24, Math.round(Number(raw.months) || 1)))
       : 1;
   const out: SubscriptionBillingPlan = {
     planType,

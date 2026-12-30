@@ -12,6 +12,7 @@ import {
   Phone,
 } from 'lucide-react';
 import { ContactTargetProfile, evaluateContactChannels } from '../utils/contactAvailability';
+import { hasSeenContactSafetyTips, runWithOneTimeSafetyCheck } from '../utils/safetyPrompt';
 
 interface ContactOptionsPanelProps {
   target: ContactTargetProfile;
@@ -55,21 +56,26 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
       return;
     }
     setNotice(null);
-    setOpeningChat(true);
-    try {
-      await onContactInApp();
-    } catch (err) {
-      setNotice({
-        channel: 'inApp',
-        message:
-          err instanceof Error && !err.message.startsWith('{')
-            ? err.message
-            : 'Could not open messenger right now. Please try again.',
-        suggestInApp: false,
-      });
-    } finally {
-      setOpeningChat(false);
-    }
+    const launchChat = async () => {
+      setOpeningChat(true);
+      try {
+        await onContactInApp();
+      } catch (err) {
+        setNotice({
+          channel: 'inApp',
+          message:
+            err instanceof Error && !err.message.startsWith('{')
+              ? err.message
+              : 'Could not open messenger right now. Please try again.',
+          suggestInApp: false,
+        });
+      } finally {
+        setOpeningChat(false);
+      }
+    };
+    runWithOneTimeSafetyCheck(() => {
+      void launchChat();
+    });
   };
 
   const handleUnavailableClick = (
@@ -161,6 +167,16 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
                 href={evaluation.whatsapp.href}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={(e) => {
+                  if (!hasSeenContactSafetyTips() && evaluation.whatsapp.href) {
+                    e.preventDefault();
+                    runWithOneTimeSafetyCheck(() => {}, {
+                      kind: 'link',
+                      href: evaluation.whatsapp.href,
+                      target: '_blank',
+                    });
+                  }
+                }}
                 className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#1B5E3F] bg-[#EEF5F0] hover:bg-[#DFECE3] text-xs font-semibold text-[#1B5E3F] inline-flex items-center gap-1.5"
               >
                 <MessageCircle size={13} />
@@ -205,6 +221,13 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
                 );
               } else {
                 setNotice(null);
+                if (!hasSeenContactSafetyTips() && fresh.call.href) {
+                  e.preventDefault();
+                  runWithOneTimeSafetyCheck(() => {}, {
+                    kind: 'link',
+                    href: fresh.call.href,
+                  });
+                }
               }
             }}
             className="min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#181A1B] hover:bg-[#2D3134] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
@@ -248,6 +271,14 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
                 );
               } else {
                 setNotice(null);
+                if (!hasSeenContactSafetyTips() && fresh.whatsapp.href) {
+                  e.preventDefault();
+                  runWithOneTimeSafetyCheck(() => {}, {
+                    kind: 'link',
+                    href: fresh.whatsapp.href,
+                    target: '_blank',
+                  });
+                }
               }
             }}
             className="min-h-[46px] px-3.5 py-2.5 rounded-xl border border-[#1B5E3F] bg-[#EEF5F0] hover:bg-[#DFECE3] text-[#1B5E3F] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
@@ -278,7 +309,16 @@ export const ContactOptionsPanel: React.FC<ContactOptionsPanelProps> = ({
         {evaluation.email.availableNow && evaluation.email.href ? (
           <a
             href={evaluation.email.href}
-            onClick={() => setNotice(null)}
+            onClick={(e) => {
+              setNotice(null);
+              if (!hasSeenContactSafetyTips() && evaluation.email.href) {
+                e.preventDefault();
+                runWithOneTimeSafetyCheck(() => {}, {
+                  kind: 'link',
+                  href: evaluation.email.href,
+                });
+              }
+            }}
             className="min-h-[46px] px-3.5 py-2.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] bg-white text-[#181A1B] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
           >
             <Mail size={16} className="shrink-0 text-[#1B5E3F]" />

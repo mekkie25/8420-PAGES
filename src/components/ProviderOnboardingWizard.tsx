@@ -124,6 +124,7 @@ interface DraftSnapshot {
   customCategory: string;
   billingPlanType: SubscriptionBillingPlanType;
   billingMonths: number;
+  recurringMonths?: number;
   billingDayOfMonth: number;
   updatedAt: string;
 }
@@ -269,9 +270,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   const [billingPlanType, setBillingPlanType] =
     useState<SubscriptionBillingPlanType>('monthly_recurring');
   const [billingMonths, setBillingMonths] = useState<number>(10);
-  const [billingDayOfMonth, setBillingDayOfMonth] = useState<number>(() =>
-    Math.min(31, Math.max(1, new Date().getDate()))
-  );
+  // 1 = ongoing until cancelled; 2..24 = fixed number of monthly auto-renewals via Paystack
+  const [recurringMonths, setRecurringMonths] = useState<number>(1);
+  const billingDayOfMonth = Math.min(28, Math.max(1, new Date().getDate()));
   const [showTermsModal, setShowTermsModal] = useState(false);
 
   // Interactive image cropper modal state
@@ -311,8 +312,8 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
           if (typeof parsed.billingMonths === 'number') {
             setBillingMonths(Math.max(2, Math.min(24, parsed.billingMonths)));
           }
-          if (typeof parsed.billingDayOfMonth === 'number') {
-            setBillingDayOfMonth(Math.max(1, Math.min(31, parsed.billingDayOfMonth)));
+          if (typeof parsed.recurringMonths === 'number') {
+            setRecurringMonths(Math.max(1, Math.min(24, Math.round(parsed.recurringMonths))));
           }
           if (parsed.updatedAt) {
             setLastDraftSavedAt(parsed.updatedAt);
@@ -402,6 +403,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         customCategory,
         billingPlanType,
         billingMonths,
+        recurringMonths,
         billingDayOfMonth,
         updatedAt: nowTime,
       };
@@ -437,6 +439,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     customCategory,
     billingPlanType,
     billingMonths,
+    recurringMonths,
     billingDayOfMonth,
   ]);
 
@@ -496,19 +499,25 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
     }, 80);
   };
 
-  const selectedMonthsCount =
+  const chargedMonthsCount =
     billingPlanType === 'multi_month' ? Math.max(2, Math.min(24, billingMonths)) : 1;
-  const computedTotalZar = monthlyPriceZar * selectedMonthsCount;
+  const planMonthsCount =
+    billingPlanType === 'multi_month'
+      ? Math.max(2, Math.min(24, billingMonths))
+      : billingPlanType === 'monthly_recurring'
+      ? Math.max(1, Math.min(24, recurringMonths))
+      : 1;
+  const computedTotalZar = monthlyPriceZar * chargedMonthsCount;
 
   const selectedBillingPlan: SubscriptionBillingPlan = useMemo(
     () => ({
       planType: billingPlanType,
-      months: selectedMonthsCount,
+      months: planMonthsCount,
       ...(billingPlanType === 'monthly_recurring' ? { billingDayOfMonth } : {}),
       totalAmountZar: computedTotalZar,
       acceptedTermsAt: new Date().toISOString(),
     }),
-    [billingPlanType, selectedMonthsCount, billingDayOfMonth, computedTotalZar]
+    [billingPlanType, planMonthsCount, billingDayOfMonth, computedTotalZar]
   );
 
   const handleSendSmsOtp = async () => {
@@ -1012,7 +1021,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         {step === 1 && (
           <div className="space-y-4">
             <h2 className="font-display text-xl font-semibold text-[#181A1B]">
-              1. Business details &amp; SMS phone verification
+              {integrationStatus.sms.activeSmsProvider !== 'demo'
+                ? '1. Business details & SMS phone verification'
+                : '1. Business details & contact number'}
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1137,7 +1148,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               )}
             </div>
 
-            {/* Real SMS OTP Verification */}
+            {/* Cellphone Number (& Live SMS OTP when Twilio/Clickatell is configured) */}
             <div
               id="field-phone"
               className={`p-4 rounded-xl border space-y-3 transition-colors ${
@@ -1151,16 +1162,18 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-semibold text-[#181A1B]">
                   <Phone size={16} className="text-[#1B5E3F]" />
-                  <span>Cellphone verification</span>
+                  <span>
+                    {integrationStatus.sms.activeSmsProvider !== 'demo'
+                      ? 'Cellphone verification'
+                      : 'Business cellphone number *'}
+                  </span>
                 </div>
-                <span className="text-xs text-[#5E6266]">
-                  SMS service:{' '}
-                  <strong>
-                    {integrationStatus.sms.activeSmsProvider === 'demo'
-                      ? 'Demo OTP (add Twilio/Clickatell keys for live SMS)'
-                      : integrationStatus.sms.activeSmsProvider.toUpperCase()}
-                  </strong>
-                </span>
+                {integrationStatus.sms.activeSmsProvider !== 'demo' && (
+                  <span className="text-xs text-[#5E6266]">
+                    SMS service:{' '}
+                    <strong>{integrationStatus.sms.activeSmsProvider.toUpperCase()}</strong>
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
@@ -1171,7 +1184,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   placeholder="082 123 4567"
                   className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm"
                 />
-                {!form.phoneVerified && (
+                {integrationStatus.sms.activeSmsProvider !== 'demo' && !form.phoneVerified && (
                   <button
                     type="button"
                     disabled={smsBusy}
@@ -1193,35 +1206,37 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   ) : null;
                 })()}
 
-              {smsSent && !form.phoneVerified && (
-                <div className="p-3 rounded-lg bg-[#FEF9EC] border border-[#F5E0A3] space-y-2">
-                  <p className="text-xs text-[#78350F]">
-                    {smsNotice}{' '}
-                    {smsDemoCode && (
-                      <>
-                        Demo code: <span className="font-mono font-bold">{smsDemoCode}</span>
-                      </>
-                    )}
-                  </p>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={smsCode}
-                      onChange={(e) => setSmsCode(e.target.value)}
-                      placeholder="Enter 6-digit code"
-                      className="min-h-[42px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-sm font-mono"
-                    />
-                    <button
-                      type="button"
-                      disabled={smsBusy}
-                      onClick={handleVerifySmsOtp}
-                      className="min-h-[42px] px-4 rounded-lg bg-[#1B5E3F] text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Verify code
-                    </button>
+              {integrationStatus.sms.activeSmsProvider !== 'demo' &&
+                smsSent &&
+                !form.phoneVerified && (
+                  <div className="p-3 rounded-lg bg-[#FEF9EC] border border-[#F5E0A3] space-y-2">
+                    <p className="text-xs text-[#78350F]">
+                      {smsNotice}{' '}
+                      {smsDemoCode && (
+                        <>
+                          Demo code: <span className="font-mono font-bold">{smsDemoCode}</span>
+                        </>
+                      )}
+                    </p>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={smsCode}
+                        onChange={(e) => setSmsCode(e.target.value)}
+                        placeholder="Enter 6-digit code"
+                        className="min-h-[42px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-sm font-mono"
+                      />
+                      <button
+                        type="button"
+                        disabled={smsBusy}
+                        onClick={handleVerifySmsOtp}
+                        className="min-h-[42px] px-4 rounded-lg bg-[#1B5E3F] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Verify code
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
               {form.phoneVerified && (
                 <p className="text-xs font-semibold text-[#1B5E3F] inline-flex items-center gap-1.5">
@@ -1229,7 +1244,9 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   <span>Phone number verified ({form.phone})</span>
                 </p>
               )}
-              {smsError && <p className="text-xs text-[#B91C1C]">{smsError}</p>}
+              {integrationStatus.sms.activeSmsProvider !== 'demo' && smsError && (
+                <p className="text-xs text-[#B91C1C]">{smsError}</p>
+              )}
             </div>
           </div>
         )}
@@ -1945,36 +1962,68 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                       className="ml-6 space-y-3 pt-2 border-t border-[#C6DFCD]"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] flex items-start gap-2">
-                        <AlertTriangle size={15} className="text-[#DC2626] shrink-0 mt-0.5" />
-                        <p>
-                          <strong>Auto-Deduction Disclaimer:</strong> This is a recurring monthly
-                          subscription fee of <strong>R{monthlyPriceZar}/month</strong> that will{' '}
-                          <strong>automatically deduct</strong> on your chosen day each month until
-                          cancelled.
-                        </p>
-                      </div>
-
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                      <div className="space-y-2">
                         <label
-                          htmlFor="wizard-billing-day"
+                          htmlFor="wizard-recurring-duration"
                           className="text-xs font-semibold text-[#181A1B] inline-flex items-center gap-1.5"
                         >
                           <CalendarDays size={14} className="text-[#1B5E3F]" />
-                          <span>Which day of the month should it deduct each month?</span>
+                          <span>How long should it auto-renew?</span>
                         </label>
-                        <select
-                          id="wizard-billing-day"
-                          value={billingDayOfMonth}
-                          onChange={(e) => setBillingDayOfMonth(Number(e.target.value))}
-                          className="min-h-[38px] px-3 rounded-lg border border-[#D4D0C5] bg-white text-xs font-semibold text-[#181A1B]"
-                        >
-                          {Array.from({ length: 31 }, (_, idx) => idx + 1).map((dayNum) => (
-                            <option key={dayNum} value={dayNum}>
-                              Day {dayNum} of every month
-                            </option>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            { value: 1, label: 'Ongoing' },
+                            { value: 3, label: '3 months' },
+                            { value: 6, label: '6 months' },
+                            { value: 12, label: '12 months' },
+                          ].map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setRecurringMonths(opt.value)}
+                              className={`min-h-[34px] px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                recurringMonths === opt.value
+                                  ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                                  : 'bg-white border-[#D4D0C5] text-[#181A1B] hover:border-[#1B5E3F]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
                           ))}
-                        </select>
+                          <select
+                            id="wizard-recurring-duration"
+                            aria-label="Choose custom auto-renewal duration"
+                            value={recurringMonths}
+                            onChange={(e) => setRecurringMonths(Number(e.target.value))}
+                            className="min-h-[34px] px-2.5 rounded-lg border border-[#D4D0C5] bg-white text-xs font-semibold text-[#181A1B]"
+                          >
+                            <option value={1}>Ongoing (until cancelled)</option>
+                            {Array.from({ length: 23 }, (_, idx) => idx + 2).map((m) => (
+                              <option key={m} value={m}>
+                                {m} months total
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] flex items-start gap-2">
+                        <AlertTriangle size={15} className="text-[#DC2626] shrink-0 mt-0.5" />
+                        <p>
+                          <strong>Auto-Renewal Notice:</strong> Bills{' '}
+                          <strong>R{monthlyPriceZar} today</strong>, then automatically on the same
+                          day each month (day {billingDayOfMonth}){' '}
+                          {recurringMonths >= 2 ? (
+                            <>
+                              for <strong>{recurringMonths} monthly payments total</strong>, then
+                              stops automatically.
+                            </>
+                          ) : (
+                            <>
+                              <strong>until you cancel</strong>.
+                            </>
+                          )}
+                        </p>
                       </div>
                     </div>
                   )}
@@ -2352,7 +2401,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         open={showTermsModal}
         businessName={form.businessName}
         planType={billingPlanType}
-        months={selectedMonthsCount}
+        months={planMonthsCount}
         billingDayOfMonth={billingDayOfMonth}
         monthlyPriceZar={monthlyPriceZar}
         totalAmountZar={computedTotalZar}
@@ -2367,10 +2416,10 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
             signerName: form.ownerName.trim() || userName || 'Business Owner',
             businessName: form.businessName.trim() || 'Local Business',
             planType: billingPlanType,
-            months: selectedMonthsCount,
+            months: planMonthsCount,
             ...(billingPlanType === 'monthly_recurring' ? { billingDayOfMonth } : {}),
             totalAmountZar: computedTotalZar,
-            summary: `Accepted 8420 Pages billing & no-refund terms (${billingPlanType}, R${computedTotalZar})`,
+            summary: `Accepted 8420 Pages billing & no-refund terms (${billingPlanType}, ${planMonthsCount}mo, R${computedTotalZar})`,
           };
           const planWithTimestamp: SubscriptionBillingPlan = {
             ...selectedBillingPlan,
