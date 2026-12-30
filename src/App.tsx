@@ -1340,7 +1340,7 @@ export default function App() {
           : 'this app domain';
       setUnauthorizedDomainHost(currentHost);
       setCopiedDomainHost(false);
-      return `Google Sign-In is blocked on preview domain "${currentHost}". Open https://8420pages.web.app or add this host to Firebase Authorized domains.`;
+      return `Google Sign-In is blocked on preview domain "${currentHost}". Open https://8420.pages.dev or add this host to Firebase Authorized domains.`;
     }
     setUnauthorizedDomainHost(null);
     if (code === 'auth/popup-blocked') {

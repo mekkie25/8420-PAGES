@@ -4,7 +4,7 @@
 >
 > 1. **Read this file before modifying existing features or components.**
 > 2. **Do NOT remove, simplify away, or silently disable any working feature listed below** unless the user explicitly asks to remove or replace it. If refactoring a component, preserve all existing capabilities, props, edge cases, and Firestore/API contracts.
-> 3. **Permanent Hosting Domain (`https://8420pages.web.app`):** This app's permanent primary web domain is **`https://8420pages.web.app`** (Firebase Hosting), until a custom domain (`8420pages.co.za`) is connected later. Never replace it with temporary `*.run.app` preview URLs in canonical metadata, hosting config, or docs. Keep Firebase Auth authorized domains compatible with `8420pages.web.app`.
+> 3. **Permanent Hosting Domain (`https://8420.pages.dev`):** This app's primary production domain is **`https://8420.pages.dev`** (Cloudflare Pages, auto-deploying from `mekkie25/8420-PAGES` `main` via `bun install && npm run build` outputting to `/dist`), until a custom domain (`8420pages.co.za`) is connected later. Never replace it with temporary `*.run.app` preview URLs in canonical metadata, hosting config, or docs. Keep Firebase Auth authorized domains compatible with `8420.pages.dev`.
 > 4. **Log every new integration, feature, or significant UI/behavior change** by appending a dated entry at the bottom of the **Changelog** section below (listing what was added/changed, why, and which files were touched), so subsequent AI agents know exactly what exists and never break useful work.
 
 ---
@@ -143,3 +143,11 @@
   - Shortened the `auth/unauthorized-domain` notice and fixed text wrapping (`[overflow-wrap:anywhere]`) with stacked mobile action buttons so `"Copy Domain"` never overlaps error copy.
   - Calibrated mobile hero banners, inline hero search bar, `ProviderCard`, 2-column Buy & Sell product grid, `ProviderProfilePage` cover/header, and floating Help widget proportions.
 
+### 2026-12-30 (Update 9) — Pre-Launch Hardening, Support Email Alignment & Cloudflare Pages Primary Domain (`https://8420.pages.dev`)
+- **Primary Production Domain (`index.html`, `public/robots.txt`, `public/sitemap.xml`, `src/App.tsx`, `.env.example`, `MARKETING_FEATURES.md`, `AGENT_CHANGELOG.md`)**:
+  - Updated canonical, OpenGraph, Twitter share image, sitemap, robots, `APP_URL`, unauthorized-domain notice, and marketing links to **`https://8420.pages.dev`** (Cloudflare Pages auto-deploy from `mekkie25/8420-PAGES` `main`).
+- **Owner Admin & Support Email (`src/components/LegalModal.tsx`, `src/App.tsx`, `src/utils/saveDiagnostics.ts`, `src/services/firestoreService.ts`)**:
+  - Standardized **`mypostcodepages@gmail.com`** as both Owner Admin and public support email (replacing `support@8420pages.co.za`).
+- **Rules, Server Hardening & Bundle Splitting (`firestore.rules`, `server.ts`, `vite.config.ts`, `src/App.tsx`, `src/components/LegalModal.tsx`)**:
+  - Hardened `firestore.rules` (payment minimum amount, payment provider ownership check, initial zero counters, featured/active tier consistency) and deployed rules.
+  - Added rate limits, Firebase bearer auth on `/api/sms/notify`, periodic in-memory store cleanup, PayFast/Yoco validation checks, demo bypass protection when live keys are set, duplicate-safe checkout return handling, dynamic monthly price & CIPC wording in `LegalModal`, and `React.lazy` splitting for heavy secondary views.

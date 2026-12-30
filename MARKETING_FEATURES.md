@@ -1,6 +1,6 @@
 # 8420 Pages — Complete Feature List & Marketing Toolkit
 
-**Permanent App Link:** `https://8420pages.web.app`  
+**Permanent App Link:** `https://8420.pages.dev`  
 **Tagline:** *Postmasburg (8420)’s Local Service Directory, Buy & Sell Marketplace & Community Hub — Faster, Safer, and Built for Locals.*
 
 ---
@@ -40,7 +40,7 @@
   - Upload up to **30 photos** per item (drag-and-drop cover order + crop/rotate tools), show optional **Price Drop** strikethroughs, toggle **In-App Chat / Call / WhatsApp / Email** + set contact hours, and hide sold items to **Sold History Only** anytime.
   - **Facebook Marketplace-Style Detail Without Cluttered Feeds:** Dedicated Vehicle, Clothing, and Property specification forms make your ad look crisp, trustworthy, and searchable by filter—not buried in hours of scrolling comments.
 - **All-in-One Storefront for Trades, Services & Guest Houses:**
-  - Get a clean, shareable page on `https://8420pages.web.app` with your logo, cover banner, gallery organized by work type, qualifications/trade certificates, PDF/image price lists, working schedule, and clickable external booking links (**Booking.com, Airbnb, NightsBridge, LekkeSlaap, Google Docs, or Facebook**).
+  - Get a clean, shareable page on `https://8420.pages.dev` with your logo, cover banner, gallery organized by work type, qualifications/trade certificates, PDF/image price lists, working schedule, and clickable external booking links (**Booking.com, Airbnb, NightsBridge, LekkeSlaap, Google Docs, or Facebook**).
   - Manage multiple businesses from one verified owner portal, track profile views & incoming requests, reply to customer reviews, and preview live edits interactively before publishing.
 - **Neat, Fixed Directory Categories:**
   - Listings never get lost inside hundreds of messy duplicate categories—every business sits inside clear, standardized town categories (with specialty notes searchable via Smart Search).
@@ -52,24 +52,24 @@
 ### Short WhatsApp / Community Group Post
 > **Stop scrolling through buried Facebook comments to find a plumber, bakkie, or flat in Postmasburg!**
 >
-> Check out **8420 Pages** (`https://8420pages.web.app`) — built right for Postmasburg (8420):
+> Check out **8420 Pages** (`https://8420.pages.dev`) — built right for Postmasburg (8420):
 > - **Local Services & Trades:** Plumbers, mechanics, electricians, solar, garden & **B&Bs / Guest Houses** (with 1-tap Booking.com / WhatsApp booking) + real verified job reviews.
 > - **Free Local Buy & Sell:** List & filter **Cars/Bakkies** (year, km, auto/manual, papers), **Property & Rentals** (beds, baths, W&E, pets), and **Clothing** (sizes & brands) — 100% FREE with up to 30 photos!
 > - **Emergency Tab + In-App Chat + Saved Numbers:** All in one lightweight mobile app you can add to your home screen.
 >
-> Try it free today: https://8420pages.web.app
+> Try it free today: https://8420.pages.dev
 
 ### Business Owner & Guest House Pitch (Facebook / Direct Outreach)
 > **Run a trade business, B&B, guest house, or rental in Postmasburg (8420)?**
 >
 > Give locals and mine contractors one link where they can see your prices, opening hours, photos, and verified reviews — or book your rooms directly via **Booking.com, Airbnb, NightsBridge, WhatsApp, or In-App Chat**.
 >
-> Register your business profile or post rentals, vehicles & stock for free at **https://8420pages.web.app**!
+> Register your business profile or post rentals, vehicles & stock for free at **https://8420.pages.dev**!
 
 ### Buy & Sell Seller Hook (Vehicles, Property & Clothing)
 > **Selling a car, renting out a flat, or clearing cupboards in 8420?**
 >
-> Post free on **8420 Pages** (`https://8420pages.web.app`):
+> Post free on **8420 Pages** (`https://8420.pages.dev`):
 > - **Cars & Bakkies:** Show Year, Mileage, Fuel, Transmission & Papers clearly.
 > - **Houses, Flats & Rooms:** Show Bedrooms, Bathrooms, Utilities, Pets & Parking.
 > - **Clothing & Kids:** List Sizes, Brands & Who it fits so buyers don't message just to ask the size!
