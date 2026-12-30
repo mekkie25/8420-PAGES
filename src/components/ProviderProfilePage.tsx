@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Eye,
   FileText,
   Flag,
@@ -238,6 +239,8 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
   const [selectedService, setSelectedService] = useState(
     provider.services[0]?.name || 'General enquiry'
   );
+  const [openedFromQuote, setOpenedFromQuote] = useState(false);
+  const [showPickerInQuoteMode, setShowPickerInQuoteMode] = useState(false);
   const [details, setDetails] = useState('');
   const [preferredTime, setPreferredTime] = useState('This week, morning or afternoon');
   const [area, setArea] = useState(customer.area || 'Postmasburg Town Centre');
@@ -261,6 +264,8 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
     setShowBookingModal(false);
     setNotRobotChecked(false);
     setSelectedService(provider.services[0]?.name || 'General enquiry');
+    setOpenedFromQuote(false);
+    setShowPickerInQuoteMode(false);
     setDetails('');
     setSentSuccess(false);
     setErrorMsg('');
@@ -397,7 +402,10 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                 provider={effectiveProvider}
                 allowInAppChat={effectiveProvider.allowInAppChat !== false}
                 onBookWithQuote={(serviceNeeded, quoteSummaryDetails) => {
+                  const hasBuiltQuote = Boolean(quoteSummaryDetails.trim());
                   setSelectedService(serviceNeeded);
+                  setOpenedFromQuote(hasBuiltQuote);
+                  setShowPickerInQuoteMode(false);
                   setDetails(quoteSummaryDetails);
                   setNotRobotChecked(false);
                   setSentSuccess(false);
@@ -465,6 +473,8 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                 type="button"
                 onClick={() => {
                   setSelectedService(sec.title);
+                  setOpenedFromQuote(false);
+                  setShowPickerInQuoteMode(false);
                   setSentSuccess(false);
                   setShowBookingModal(true);
                 }}
@@ -531,6 +541,8 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                 type="button"
                 onClick={() => {
                   setSelectedService('Price list / custom quote');
+                  setOpenedFromQuote(false);
+                  setShowPickerInQuoteMode(false);
                   setSentSuccess(false);
                   setShowBookingModal(true);
                 }}
@@ -752,6 +764,8 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setOpenedFromQuote(false);
+                  setShowPickerInQuoteMode(false);
                   setSentSuccess(false);
                   setShowBookingModal(true);
                 }}
@@ -1171,6 +1185,8 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    setOpenedFromQuote(false);
+                    setShowPickerInQuoteMode(false);
                     setSentSuccess(false);
                     setShowBookingModal(true);
                   }}
@@ -1398,7 +1414,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
       <section className="bg-white rounded-2xl border border-[#E5E3DC] overflow-hidden">
         {hasCoverImage ? (
           provider.coverFitMode === 'contain_border' ? (
-            <div className="h-44 sm:h-56 md:h-64 w-full bg-[#181A1B] relative overflow-hidden flex items-center justify-center">
+            <div className="h-36 sm:h-56 md:h-64 w-full bg-[#181A1B] relative overflow-hidden flex items-center justify-center">
               <img
                 src={provider.coverPhoto}
                 alt=""
@@ -1415,7 +1431,7 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
               />
             </div>
           ) : (
-            <div className="h-44 sm:h-56 md:h-64 w-full bg-[#EFECE6] relative overflow-hidden">
+            <div className="h-36 sm:h-56 md:h-64 w-full bg-[#EFECE6] relative overflow-hidden">
               <img
                 src={provider.coverPhoto}
                 alt={`${provider.businessName} cover`}
@@ -1426,30 +1442,30 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
             </div>
           )
         ) : (
-          <div className="h-28 sm:h-36 w-full bg-gradient-to-r from-[#14281D] via-[#1B5E3F] to-[#236B48] flex items-end justify-end px-6 py-4">
+          <div className="h-24 sm:h-36 w-full bg-gradient-to-r from-[#14281D] via-[#1B5E3F] to-[#236B48] flex items-end justify-end px-4 sm:px-6 py-3 sm:py-4">
             <span className="text-xs font-medium text-white/75">
               Postmasburg · 8420 Local Business
             </span>
           </div>
         )}
 
-        <div className="px-5 sm:px-8 pb-5">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
-            <div className="flex flex-col sm:flex-row sm:items-end gap-4">
-              <div className="-mt-12 sm:-mt-14 w-fit rounded-2xl bg-white p-1.5 shadow-sm border border-[#E5E3DC] relative z-10">
+        <div className="px-4 sm:px-8 pb-4 sm:pb-5">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 sm:gap-5">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-3 sm:gap-4">
+              <div className="-mt-10 sm:-mt-14 w-fit rounded-2xl bg-white p-1.5 shadow-sm border border-[#E5E3DC] relative z-10">
                 <ProviderAvatar
                   src={provider.profilePhoto}
                   name={provider.businessName}
-                  sizeClass="w-24 h-24 sm:w-28 sm:h-28"
+                  sizeClass="w-20 h-20 sm:w-28 sm:h-28"
                   shape={provider.avatarShape}
                 />
               </div>
 
-              <div className="space-y-1.5 pt-1">
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#181A1B] leading-tight">
+              <div className="space-y-1 sm:space-y-1.5 pt-0.5 sm:pt-1">
+                <h1 className="font-display text-xl sm:text-3xl font-bold text-[#181A1B] leading-tight">
                   {provider.businessName}
                 </h1>
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-[#42464A]">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-[#42464A]">
                   <span className="font-semibold text-[#1B5E3F]">{provider.category}</span>
                   <span aria-hidden="true">·</span>
                   <span>{provider.ownerName}</span>
@@ -1468,11 +1484,13 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
             </div>
 
             {/* Primary Actions */}
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setHeaderNotice(null);
+                  setOpenedFromQuote(false);
+                  setShowPickerInQuoteMode(false);
                   setSentSuccess(false);
                   setShowBookingModal(true);
                 }}
@@ -1501,6 +1519,30 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                 <MessageSquare size={17} />
                 <span>Message in App</span>
               </button>
+              {contactEval.links.slice(0, 2).map((link) => {
+                const isBnb =
+                  provider.category === 'B&Bs & Guest Houses' ||
+                  provider.category.toLowerCase().includes('b&b') ||
+                  provider.category.toLowerCase().includes('guest house');
+                return (
+                  <a
+                    key={link.id}
+                    href={isPreview ? undefined : link.href}
+                    target={isPreview ? undefined : '_blank'}
+                    rel={isPreview ? undefined : 'noopener noreferrer'}
+                    onClick={(e) => {
+                      if (isPreview) {
+                        e.preventDefault();
+                        setHeaderNotice(`Preview mode: Tapping opens ${link.label} (${link.href}).`);
+                      }
+                    }}
+                    className="w-full md:w-auto min-h-[44px] px-4 py-2.5 rounded-xl border border-[#1B5E3F] bg-[#EEF5F0] hover:bg-[#DFECE3] text-[#1B5E3F] text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                  >
+                    <ExternalLink size={16} />
+                    <span>{isBnb ? `Book via ${link.label}` : `Visit ${link.label}`}</span>
+                  </a>
+                );
+              })}
               {contactEval.call.availableNow && contactEval.call.href ? (
                 <a
                   href={isPreview ? undefined : contactEval.call.href}
@@ -1685,76 +1727,114 @@ export const ProviderProfilePage: React.FC<ProviderProfilePageProps> = ({
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleSubmitBooking} className="space-y-5">
-                {provider.services.length > 0 && (
-                  <div className="space-y-2.5">
-                    <label className="block text-sm font-semibold text-[#181A1B]">
-                      1. Tap the service you need
-                    </label>
-                    <div className="divide-y divide-[#ECEAE3] border border-[#E5E3DC] rounded-xl overflow-hidden max-h-60 overflow-y-auto">
-                      {provider.services.map((srv) => {
-                        const isSelected = selectedService === srv.name;
-                        return (
+              <form onSubmit={handleSubmitBooking} className="space-y-4 sm:space-y-5">
+                {openedFromQuote && !showPickerInQuoteMode ? (
+                  <div className="p-3.5 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-[#1B5E3F]">
+                          Selected Items from Your Quote
+                        </p>
+                        <p className="text-sm font-semibold text-[#181A1B] mt-0.5 break-words">
+                          {selectedService}
+                        </p>
+                      </div>
+                      {provider.services.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowPickerInQuoteMode(true)}
+                          className="text-xs font-semibold text-[#1B5E3F] underline underline-offset-2 shrink-0 cursor-pointer"
+                        >
+                          Switch to single service
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-[#2D3134]">
+                      Your itemised quote list is pre-filled below — no need to pick services again.
+                    </p>
+                  </div>
+                ) : (
+                  provider.services.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-sm font-semibold text-[#181A1B]">
+                          1. Tap the service you need
+                        </label>
+                        {openedFromQuote && (
                           <button
-                            key={srv.id}
                             type="button"
-                            onClick={() => setSelectedService(srv.name)}
-                            className={`w-full min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                              isSelected
-                                ? 'bg-[#EEF5F0] text-[#1B5E3F]'
-                                : 'bg-white hover:bg-[#FAF9F6] text-[#181A1B]'
-                            }`}
+                            onClick={() => setShowPickerInQuoteMode(false)}
+                            className="text-xs font-semibold text-[#1B5E3F] underline underline-offset-2 cursor-pointer"
                           >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <span
-                                className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
-                                  isSelected
-                                    ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
-                                    : 'border-[#C9C5B9] bg-white'
-                                }`}
-                              >
-                                {isSelected && <Check size={12} />}
-                              </span>
-                              <div className="min-w-0">
-                                <span className="text-sm font-medium block truncate">
-                                  {srv.name}
-                                </span>
-                                <span className="text-xs text-[#5E6266]">
-                                  {inferServiceSubCategory(srv, provider.category)}
-                                </span>
-                              </div>
-                            </div>
-                            <span className="text-sm font-semibold tabular-nums whitespace-nowrap shrink-0">
-                              {formatServicePriceDisplay(srv)}
-                            </span>
+                            Back to quote summary
                           </button>
-                        );
-                      })}
+                        )}
+                      </div>
+                      <div className="divide-y divide-[#ECEAE3] border border-[#E5E3DC] rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+                        {provider.services.map((srv) => {
+                          const isSelected = selectedService === srv.name;
+                          return (
+                            <button
+                              key={srv.id}
+                              type="button"
+                              onClick={() => setSelectedService(srv.name)}
+                              className={`w-full min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#EEF5F0] text-[#1B5E3F]'
+                                  : 'bg-white hover:bg-[#FAF9F6] text-[#181A1B]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span
+                                  className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                                    isSelected
+                                      ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                                      : 'border-[#C9C5B9] bg-white'
+                                  }`}
+                                >
+                                  {isSelected && <Check size={12} />}
+                                </span>
+                                <div className="min-w-0">
+                                  <span className="text-sm font-medium block truncate">
+                                    {srv.name}
+                                  </span>
+                                  <span className="text-xs text-[#5E6266]">
+                                    {inferServiceSubCategory(srv, provider.category)}
+                                  </span>
+                                </div>
+                              </div>
+                              <span className="text-sm font-semibold tabular-nums whitespace-nowrap shrink-0">
+                                {formatServicePriceDisplay(srv)}
+                              </span>
+                            </button>
+                          );
+                        })}
 
-                      <button
-                        type="button"
-                        onClick={() => setSelectedService('Custom job / quote')}
-                        className={`w-full min-h-[50px] px-4 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                          selectedService === 'Custom job / quote'
-                            ? 'bg-[#EEF5F0] text-[#1B5E3F]'
-                            : 'bg-white hover:bg-[#FAF9F6] text-[#181A1B]'
-                        }`}
-                      >
-                        <span
-                          className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                        <button
+                          type="button"
+                          onClick={() => setSelectedService('Custom job / quote')}
+                          className={`w-full min-h-[50px] px-4 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
                             selectedService === 'Custom job / quote'
-                              ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
-                              : 'border-[#C9C5B9] bg-white'
+                              ? 'bg-[#EEF5F0] text-[#1B5E3F]'
+                              : 'bg-white hover:bg-[#FAF9F6] text-[#181A1B]'
                           }`}
                         >
-                          {selectedService === 'Custom job / quote' && <Check size={12} />}
-                        </span>
-                        <span className="text-sm font-medium">
-                          Something else — ask for a quote
-                        </span>
-                      </button>
+                          <span
+                            className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                              selectedService === 'Custom job / quote'
+                                ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                                : 'border-[#C9C5B9] bg-white'
+                            }`}
+                          >
+                            {selectedService === 'Custom job / quote' && <Check size={12} />}
+                          </span>
+                          <span className="text-sm font-medium">
+                            Something else — ask for a quote
+                          </span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )
                 )}
 
                 <div className="space-y-4">

@@ -5,12 +5,14 @@ export type LegalTab = 'terms' | 'privacy' | 'takedown';
 
 interface LegalModalProps {
   activeTab: LegalTab;
+  monthlyPriceZar?: number;
   onChangeTab: (tab: LegalTab) => void;
   onClose: () => void;
 }
 
 export const LegalModal: React.FC<LegalModalProps> = ({
   activeTab,
+  monthlyPriceZar = 149,
   onChangeTab,
   onClose,
 }) => {
@@ -122,17 +124,17 @@ export const LegalModal: React.FC<LegalModalProps> = ({
 
               <section className="space-y-2">
                 <h3 className="font-display font-bold text-base text-[#181A1B]">
-                  2. Paid Business Directory Subscriptions (R149/month)
+                  2. Paid Business Directory Subscriptions (R{monthlyPriceZar}/month)
                 </h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    <strong>Business Directory Listing (R149/month):</strong> Displays your
+                    <strong>Business Directory Listing (R{monthlyPriceZar}/month):</strong> Displays your
                     business profile, work photo gallery, service price list, verified customer
                     reviews, and contact options in Postmasburg searches.
                   </li>
                   <li>
                     <strong>Subscription &amp; No-Refund Rule:</strong> Business subscriptions are
-                    billed monthly (R149/month) or upfront for multi-month plans and are
+                    billed monthly (R{monthlyPriceZar}/month) or upfront for multi-month plans and are
                     non-refundable once active. Expired listings are hidden from public search until
                     renewed without erasing historical reviews.
                   </li>
@@ -146,8 +148,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
                     Every business registration requires a unique cellphone number and a 13-digit
-                    South African ID number (stored as a one-way SHA-256 hash) to stop duplicate or
-                    banned accounts from re-listing.
+                    South African ID number or CIPC registration number (stored as a one-way SHA-256
+                    hash) to stop duplicate or banned accounts from re-listing.
                   </li>
                   <li>
                     Customer reviews are linked to completed jobs and remain tied to the business
@@ -158,10 +160,10 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                     impersonating, abusive, or prohibited account under South African law. For
                     assistance, contact{' '}
                     <a
-                      href="mailto:support@8420pages.co.za"
+                      href="mailto:mypostcodepages@gmail.com"
                       className="font-semibold text-[#1B5E3F] underline"
                     >
-                      support@8420pages.co.za
+                      mypostcodepages@gmail.com
                     </a>
                     .
                   </li>
@@ -195,9 +197,9 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                   </li>
                   <li>
                     <strong>Hashed Identity Records:</strong> When registering a business, your
-                    13-digit South African ID is hashed directly on your device using SHA-256
-                    encryption before it leaves your browser. Plaintext ID numbers are never stored
-                    in our directory database.
+                    13-digit South African ID or CIPC registration number is hashed directly on your
+                    device using SHA-256 before it leaves your browser. Plaintext ID or CIPC numbers
+                    are never stored in our directory database.
                   </li>
                   <li>
                     <strong>Security &amp; Fraud Prevention Purpose:</strong> Contact and hashed ID
@@ -236,10 +238,10 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                   copies of your personal data or request permanent POPIA account deletion (subject
                   to active fraud/ban retention rules), email{' '}
                   <a
-                    href="mailto:support@8420pages.co.za"
+                    href="mailto:mypostcodepages@gmail.com"
                     className="font-semibold text-[#1B5E3F] underline"
                   >
-                    support@8420pages.co.za
+                    mypostcodepages@gmail.com
                   </a>
                   .
                 </p>
@@ -278,10 +280,10 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                     You can also submit formal written ECTA takedown notices with supporting
                     screenshots or SAPS CAS details to{' '}
                     <a
-                      href="mailto:support@8420pages.co.za"
+                      href="mailto:mypostcodepages@gmail.com"
                       className="font-semibold text-[#B91C1C] underline"
                     >
-                      support@8420pages.co.za
+                      mypostcodepages@gmail.com
                     </a>
                     .
                   </li>
@@ -311,7 +313,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({
 
         <div className="px-5 sm:px-6 py-3.5 border-t border-[#E5E3DC] bg-[#FAF9F6] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-xs text-[#5E6266]">
-            8420 PAGES · Postmasburg (8420), Northern Cape · support@8420pages.co.za
+            8420 PAGES · Postmasburg (8420), Northern Cape · mypostcodepages@gmail.com
           </p>
           <button
             type="button"

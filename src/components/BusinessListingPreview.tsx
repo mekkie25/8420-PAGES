@@ -24,7 +24,7 @@ import { AvatarShape, PortfolioPhoto, ProviderProfile, ServiceItem } from '../ty
 import { AVATAR_SHAPE_OPTIONS, ProviderAvatar, WorkPhotoTile } from './PortfolioVisual';
 import { ProviderCard } from './ProviderCard';
 import { formatServicePriceDisplay } from '../utils/categoryExperiences';
-import { validateEmailAddress, validatePhoneNumber } from '../utils/contactValidation';
+import { validateEmailAddress, validatePhoneNumber, ValidationResult } from '../utils/contactValidation';
 import { ContactInstructionsEditor } from './ContactInstructionsEditor';
 
 interface BusinessListingPreviewProps {
@@ -85,7 +85,7 @@ export const BusinessListingPreview: React.FC<BusinessListingPreviewProps> = ({
 
   const previewProvider: ProviderProfile = {
     ...form,
-    category: resolvedCategory,
+    category: form.category || resolvedCategory,
     businessName: form.businessName.trim() || 'Your Business Name',
     ownerName: form.ownerName.trim() || 'Business Owner',
     description:
@@ -125,14 +125,14 @@ export const BusinessListingPreview: React.FC<BusinessListingPreviewProps> = ({
     });
   };
 
-  const emailCheck =
+  const emailCheck: ValidationResult =
     form.email.trim().length > 0
       ? validateEmailAddress(form.email, { required: false })
-      : { valid: true };
-  const phoneCheck =
+      : { valid: true, normalized: '' };
+  const phoneCheck: ValidationResult =
     form.phone.trim().length > 0
       ? validatePhoneNumber(form.phone, { required: false, label: 'Cellphone number' })
-      : { valid: true };
+      : { valid: true, normalized: '' };
 
   const handleAddQuickService = () => {
     if (!newServiceName.trim() || !newServicePrice.trim()) return;
@@ -141,7 +141,7 @@ export const BusinessListingPreview: React.FC<BusinessListingPreviewProps> = ({
       name: newServiceName.trim(),
       priceRange: newServicePrice.trim(),
       unitLabel: 'per job',
-      pricingMode: 'fixed_range',
+      pricingMode: 'fixed',
     };
     onUpdateForm((prev) => ({
       ...prev,
@@ -381,7 +381,7 @@ export const BusinessListingPreview: React.FC<BusinessListingPreviewProps> = ({
                           type="text"
                           value={customCategory}
                           onChange={(e) => onUpdateCustomCategory(e.target.value)}
-                          placeholder="Custom trade"
+                          placeholder="Optional specialty note"
                           className="min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs w-40"
                         />
                       )}
@@ -399,7 +399,11 @@ export const BusinessListingPreview: React.FC<BusinessListingPreviewProps> = ({
                       onClick={() => setActiveField('category')}
                       className="px-2.5 py-1 rounded-lg bg-[#EEF5F0] text-[#1B5E3F] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#DFECE3] cursor-pointer"
                     >
-                      <span>{resolvedCategory}</span>
+                      <span>
+                        {form.category === 'Other Services' && customCategory.trim()
+                          ? `Other Services · ${customCategory.trim()}`
+                          : form.category}
+                      </span>
                       <Pencil size={10} />
                     </button>
                   )}

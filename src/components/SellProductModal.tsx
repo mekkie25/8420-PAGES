@@ -22,11 +22,32 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { CustomerAccount, MarketplaceProduct, ProductCondition } from '../types';
+import { CustomerAccount, MarketplaceProduct, ProductCondition, ProductSpecs } from '../types';
 import { PRODUCT_CATEGORIES } from '../data/seedData';
 import { compressImageFile, fitProductPhotosToBudget } from '../utils/imageCompress';
 import { checkProhibitedContent } from '../utils/contentModeration';
-import { validateEmailAddress, validatePhoneNumber } from '../utils/contactValidation';
+import { validateEmailAddress, validatePhoneNumber, ValidationResult } from '../utils/contactValidation';
+import { sanitizeExternalWebsiteUrl } from '../utils/contactAvailability';
+import {
+  CLOTHING_SIZE_SUGGESTIONS,
+  CLOTHING_TARGETS,
+  CLOTHING_TYPES,
+  extractProductSpecsSearchText,
+  getProductSpecKind,
+  getProductSpecRows,
+  PROPERTY_FURNISHED_OPTIONS,
+  PROPERTY_LISTING_TYPES,
+  PROPERTY_PARKING_OPTIONS,
+  PROPERTY_PET_OPTIONS,
+  PROPERTY_TYPES,
+  PROPERTY_UTILITY_OPTIONS,
+  sanitizeProductSpecs,
+  VEHICLE_BODY_TYPES,
+  VEHICLE_FUEL_TYPES,
+  VEHICLE_PAPERS_OPTIONS,
+  VEHICLE_SALE_OPTIONS,
+  VEHICLE_TRANSMISSIONS,
+} from '../utils/productSpecs';
 import { formatZarPrice, ProductCard } from './ProductsMarketplace';
 import { ImageCropModal } from './ImageCropModal';
 import { ContactInstructionsEditor } from './ContactInstructionsEditor';
@@ -44,6 +65,7 @@ export interface SellProductPayload {
   area: string;
   description: string;
   photos: string[];
+  specs?: ProductSpecs;
   contactStartTime?: string;
   contactEndTime?: string;
   allowInAppChat?: boolean;
@@ -219,6 +241,7 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       : Boolean(customer.email)
   );
   const [description, setDescription] = useState(editingProduct?.description || '');
+  const [specs, setSpecs] = useState<ProductSpecs>(editingProduct?.specs || {});
   const [contactInstructions, setContactInstructions] = useState(
     editingProduct?.contactInstructions || ''
   );
@@ -228,6 +251,12 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [cropJob, setCropJob] = useState<{ src: string; targetIndex: number | null } | null>(null);
+
+  const specKind = getProductSpecKind(category);
+
+  const updateSpecField = <K extends keyof ProductSpecs>(key: K, value: ProductSpecs[K]) => {
+    setSpecs((prev) => ({ ...prev, [key]: value }));
+  };
 
   // Drag-and-drop photo ordering state (shared cleanly between Edit & Preview views)
   const [dragPhotoIdx, setDragPhotoIdx] = useState<number | null>(null);
@@ -401,22 +430,49 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       }
     }
 
-    const finalCategory =
-      category === 'Other' && customCategory.trim().length >= 2
+    const finalCategory = PRODUCT_CATEGORIES.includes(category) ? category : 'Other';
+    const extraTypeNote =
+      finalCategory === 'Other' && customCategory.trim().length >= 2
         ? customCategory.trim().slice(0, 60)
-        : category;
+        : '';
 
     const finalCondition = resolvedCondition || 'Good Used';
     const finalArea = resolvedArea || 'Postmasburg Town Centre';
+
+    if (specKind === 'property' && specs.externalUrl && specs.externalUrl.trim().length > 0) {
+      const validExtUrl = sanitizeExternalWebsiteUrl(specs.externalUrl.trim());
+      if (!validExtUrl) {
+        setErrorMsg(
+          'Please enter a valid external listing or booking URL (starting with https:// or www.).'
+        );
+        return null;
+      }
+    }
+
+    const cleanSpecs = sanitizeProductSpecs(specs, finalCategory);
+    const specsModerationText = [
+      extractProductSpecsSearchText(cleanSpecs),
+      cleanSpecs?.externalUrl || '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const baseDesc =
+      description.trim() || `${finalCondition} ${title.trim()} available in ${finalArea}.`;
+    const finalDescription =
+      extraTypeNote && !baseDesc.toLowerCase().includes(extraTypeNote.toLowerCase())
+        ? `Item type: ${extraTypeNote}.\n${baseDesc}`.slice(0, 1000)
+        : baseDesc.slice(0, 1000);
 
     const mod = checkProhibitedContent([
       { label: 'title', text: title },
       { label: 'category', text: finalCategory },
       { label: 'condition', text: finalCondition },
       { label: 'area', text: finalArea },
-      { label: 'description', text: description },
+      { label: 'description', text: finalDescription },
       { label: 'sellerName', text: sellerName },
       { label: 'contactInstructions', text: contactInstructions },
+      ...(specsModerationText ? [{ label: 'specs', text: specsModerationText }] : []),
     ]);
     if (!mod.allowed) {
       setErrorMsg(
@@ -440,9 +496,9 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
       category: finalCategory,
       condition: finalCondition,
       area: finalArea,
-      description:
-        description.trim() || `${finalCondition} ${title.trim()} available in ${finalArea}.`,
+      description: finalDescription,
       photos,
+      ...(cleanSpecs ? { specs: cleanSpecs } : {}),
       contactStartTime: restrictContactHours ? contactStartTime : '',
       contactEndTime: restrictContactHours ? contactEndTime : '',
       allowInAppChat,
@@ -494,29 +550,34 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     await executePublish();
   };
 
-  const phoneLiveCheck =
+  const phoneLiveCheck: ValidationResult =
     allowCall && sellerPhone.trim().length > 0
       ? validatePhoneNumber(sellerPhone, { required: false, label: 'Phone call number' })
-      : { valid: true };
-  const waLiveCheck =
+      : { valid: true, normalized: '' };
+  const waLiveCheck: ValidationResult =
     allowWhatsApp && sellerWhatsApp.trim().length > 0
       ? validatePhoneNumber(sellerWhatsApp, { required: false, label: 'WhatsApp number' })
-      : { valid: true };
-  const emailLiveCheck =
+      : { valid: true, normalized: '' };
+  const emailLiveCheck: ValidationResult =
     allowEmail && sellerEmail.trim().length > 0
       ? validateEmailAddress(sellerEmail, { required: false, label: 'Email address' })
-      : { valid: true };
+      : { valid: true, normalized: '' };
 
-  const previewFinalCategory =
-    category === 'Other' && customCategory.trim().length >= 2
+  const previewFinalCategory = PRODUCT_CATEGORIES.includes(category) ? category : 'Other';
+  const previewExtraTypeNote =
+    previewFinalCategory === 'Other' && customCategory.trim().length >= 2
       ? customCategory.trim().slice(0, 60)
-      : category;
+      : '';
   const previewCondition = resolvedCondition || 'Good Used';
   const previewArea = resolvedArea || 'Postmasburg Town Centre';
   const previewPrice = parsedCurrentPrice;
   const previewPrevPrice =
     canShowPriceChangeOption && showPreviousPrice ? candidatePreviousPrice : undefined;
   const previewEffectiveWa = sellerWhatsApp.trim() || sellerPhone.trim();
+  const previewCleanSpecs = sanitizeProductSpecs(specs, previewFinalCategory);
+  const previewBaseDescription =
+    description.trim() ||
+    `${previewCondition} ${title.trim() || 'item'} available in ${previewArea || 'Postmasburg'}.`;
   const previewProduct: MarketplaceProduct = {
     id: editingProduct?.id || 'preview-draft',
     sellerUid: editingProduct?.sellerUid || customer.uid || 'preview-seller',
@@ -531,9 +592,12 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     condition: previewCondition,
     area: previewArea,
     description:
-      description.trim() ||
-      `${previewCondition} ${title.trim() || 'item'} available in ${previewArea || 'Postmasburg'}.`,
+      previewExtraTypeNote &&
+      !previewBaseDescription.toLowerCase().includes(previewExtraTypeNote.toLowerCase())
+        ? `Item type: ${previewExtraTypeNote}.\n${previewBaseDescription}`
+        : previewBaseDescription,
     photos,
+    ...(previewCleanSpecs ? { specs: previewCleanSpecs } : {}),
     status: editingProduct?.status || 'available',
     createdAt: editingProduct?.createdAt || new Date().toISOString().slice(0, 10),
     contactStartTime: restrictContactHours ? contactStartTime : '',
@@ -544,6 +608,7 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
     allowEmail: allowEmail && Boolean(sellerEmail.trim()),
     contactInstructions: contactInstructions.trim(),
   };
+  const previewSpecRows = getProductSpecRows(previewProduct);
 
   const safePreviewPhotoIdx = Math.min(previewSelectedIdx, Math.max(0, photos.length - 1));
   const previewHeroHeightClass =
@@ -878,8 +943,8 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                               type="text"
                               value={customCategory}
                               onChange={(e) => setCustomCategory(e.target.value)}
-                              placeholder="Custom category"
-                              className="min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs w-36"
+                              placeholder="Optional item type (stays under Other)"
+                              className="min-h-[34px] px-2 rounded-lg border border-[#D4D0C5] bg-white text-xs w-48"
                             />
                           )}
                           <button
@@ -1112,6 +1177,38 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                     )}
                   </div>
                 </div>
+
+                {previewSpecRows.length > 0 && (
+                  <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
+                        Category Specifications
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('edit')}
+                        className="text-xs font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
+                      >
+                        Edit details
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                      {previewSpecRows.map((row) => (
+                        <div key={row.label} className="bg-white rounded-lg border border-[#E5E3DC] px-2.5 py-1.5">
+                          <span className="block text-[10px] uppercase tracking-wide text-[#6B7075]">
+                            {row.label}
+                          </span>
+                          <span className="font-semibold text-[#181A1B]">{row.value}</span>
+                        </div>
+                      ))}
+                    </div>
+                    {previewCleanSpecs?.externalUrl && (
+                      <p className="text-xs text-[#1B5E3F] font-semibold break-all">
+                        External listing link: {previewCleanSpecs.externalUrl}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Interactive Description */}
                 <div className="space-y-1.5">
@@ -1483,14 +1580,20 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                   ))}
                 </select>
                 {category === 'Other' && (
-                  <input
-                    type="text"
-                    value={customCategory}
-                    onChange={(e) => setCustomCategory(e.target.value)}
-                    maxLength={60}
-                    placeholder="Optional: specify category (e.g. Solar Batteries)"
-                    className="mt-2 w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
-                  />
+                  <div className="mt-2 space-y-1">
+                    <input
+                      type="text"
+                      value={customCategory}
+                      onChange={(e) => setCustomCategory(e.target.value)}
+                      maxLength={60}
+                      placeholder="Optional: item type note (e.g. Solar Batteries)"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm text-[#181A1B]"
+                    />
+                    <p className="text-[11px] text-[#5E6266]">
+                      To keep categories neat, your ad stays filed under <strong>Other</strong> and
+                      this note appears in your description for search.
+                    </p>
+                  </div>
                 )}
               </div>
 
@@ -1524,6 +1627,431 @@ export const SellProductModal: React.FC<SellProductModalProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Structured Category Specifications (Vehicles, Clothing, Property) */}
+            {specKind === 'vehicle' && (
+              <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#DCE8E0] space-y-3.5">
+                <div>
+                  <p className="text-sm font-semibold text-[#181A1B]">
+                    Vehicle &amp; Parts Specs (recommended for faster sale)
+                  </p>
+                  <p className="text-xs text-[#5E6266]">
+                    Fill in what applies — helps buyers filter by automatic/manual, fuel, year &amp; mileage.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">Make</label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={specs.vehicleMake || ''}
+                      onChange={(e) => updateSpecField('vehicleMake', e.target.value)}
+                      placeholder="e.g. Toyota, Ford, Isuzu, VW"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">Model</label>
+                    <input
+                      type="text"
+                      maxLength={50}
+                      value={specs.vehicleModel || ''}
+                      onChange={(e) => updateSpecField('vehicleModel', e.target.value)}
+                      placeholder="e.g. Hilux 2.4 GD-6, Polo Vivo"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">Year</label>
+                    <input
+                      type="number"
+                      min={1950}
+                      max={2035}
+                      value={specs.vehicleYear ?? ''}
+                      onChange={(e) =>
+                        updateSpecField(
+                          'vehicleYear',
+                          e.target.value === '' ? undefined : Number(e.target.value)
+                        )
+                      }
+                      placeholder="e.g. 2018"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Mileage (km)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2000000}
+                      value={specs.vehicleMileageKm ?? ''}
+                      onChange={(e) =>
+                        updateSpecField(
+                          'vehicleMileageKm',
+                          e.target.value === '' ? undefined : Number(e.target.value)
+                        )
+                      }
+                      placeholder="e.g. 142000"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Body / Item Type
+                    </label>
+                    <select
+                      value={specs.vehicleBodyType || ''}
+                      onChange={(e) => updateSpecField('vehicleBodyType', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select type...</option>
+                      {VEHICLE_BODY_TYPES.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Transmission
+                    </label>
+                    <select
+                      value={specs.vehicleTransmission || ''}
+                      onChange={(e) => updateSpecField('vehicleTransmission', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {VEHICLE_TRANSMISSIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Fuel Type
+                    </label>
+                    <select
+                      value={specs.vehicleFuelType || ''}
+                      onChange={(e) => updateSpecField('vehicleFuelType', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {VEHICLE_FUEL_TYPES.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Papers &amp; Licence
+                    </label>
+                    <select
+                      value={specs.vehiclePapersUpToDate || ''}
+                      onChange={(e) => updateSpecField('vehiclePapersUpToDate', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {VEHICLE_PAPERS_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Service History
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={specs.vehicleServiceHistory || ''}
+                      onChange={(e) => updateSpecField('vehicleServiceHistory', e.target.value)}
+                      placeholder="e.g. Full service history / Partial"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Sale Option
+                    </label>
+                    <select
+                      value={specs.vehicleSaleOption || ''}
+                      onChange={(e) => updateSpecField('vehicleSaleOption', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {VEHICLE_SALE_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {specKind === 'clothing' && (
+              <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#DCE8E0] space-y-3.5">
+                <div>
+                  <p className="text-sm font-semibold text-[#181A1B]">
+                    Clothing, Shoes &amp; Kids Specs
+                  </p>
+                  <p className="text-xs text-[#5E6266]">
+                    Adding size, age group, and brand avoids endless WhatsApp back-and-forth.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">For Who</label>
+                    <select
+                      value={specs.clothingTarget || ''}
+                      onChange={(e) => updateSpecField('clothingTarget', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {CLOTHING_TARGETS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Item Type
+                    </label>
+                    <select
+                      value={specs.clothingType || ''}
+                      onChange={(e) => updateSpecField('clothingType', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {CLOTHING_TYPES.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">Size</label>
+                    <input
+                      type="text"
+                      list="sell-clothing-sizes"
+                      maxLength={30}
+                      value={specs.clothingSize || ''}
+                      onChange={(e) => updateSpecField('clothingSize', e.target.value)}
+                      placeholder="e.g. M, XL, UK 8, 32, 4–5 yrs"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    />
+                    <datalist id="sell-clothing-sizes">
+                      {CLOTHING_SIZE_SUGGESTIONS.map((sz) => (
+                        <option key={sz} value={sz} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">Brand</label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={specs.clothingBrand || ''}
+                      onChange={(e) => updateSpecField('clothingBrand', e.target.value)}
+                      placeholder="e.g. Nike, Jonsson, Woolworths"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">Colour</label>
+                    <input
+                      type="text"
+                      maxLength={30}
+                      value={specs.clothingColour || ''}
+                      onChange={(e) => updateSpecField('clothingColour', e.target.value)}
+                      placeholder="e.g. Navy Blue, Black, Mixed bundle"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {specKind === 'property' && (
+              <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#DCE8E0] space-y-3.5">
+                <div>
+                  <p className="text-sm font-semibold text-[#181A1B]">
+                    Property, Room &amp; Rental Specs
+                  </p>
+                  <p className="text-xs text-[#5E6266]">
+                    Share rooms, utilities, parking, and an optional external link (Property24,
+                    PrivateProperty, or Booking.com).
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Listing Type
+                    </label>
+                    <select
+                      value={specs.propertyListingType || ''}
+                      onChange={(e) => updateSpecField('propertyListingType', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {PROPERTY_LISTING_TYPES.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Property Type
+                    </label>
+                    <select
+                      value={specs.propertyType || ''}
+                      onChange={(e) => updateSpecField('propertyType', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {PROPERTY_TYPES.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Bedrooms (0 = Studio)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={specs.propertyBedrooms ?? ''}
+                      onChange={(e) =>
+                        updateSpecField(
+                          'propertyBedrooms',
+                          e.target.value === '' ? undefined : Number(e.target.value)
+                        )
+                      }
+                      placeholder="e.g. 2"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Bathrooms
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={specs.propertyBathrooms ?? ''}
+                      onChange={(e) =>
+                        updateSpecField(
+                          'propertyBathrooms',
+                          e.target.value === '' ? undefined : Number(e.target.value)
+                        )
+                      }
+                      placeholder="e.g. 1"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Parking
+                    </label>
+                    <select
+                      value={specs.propertyParking || ''}
+                      onChange={(e) => updateSpecField('propertyParking', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {PROPERTY_PARKING_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Furnished
+                    </label>
+                    <select
+                      value={specs.propertyFurnished || ''}
+                      onChange={(e) => updateSpecField('propertyFurnished', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {PROPERTY_FURNISHED_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      Water &amp; Electricity
+                    </label>
+                    <select
+                      value={specs.propertyUtilities || ''}
+                      onChange={(e) => updateSpecField('propertyUtilities', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {PROPERTY_UTILITY_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">Pets</label>
+                    <select
+                      value={specs.propertyPetFriendly || ''}
+                      onChange={(e) => updateSpecField('propertyPetFriendly', e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    >
+                      <option value="">Select...</option>
+                      {PROPERTY_PET_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-[#42464A] mb-1">
+                      External Listing or Booking Link (optional)
+                    </label>
+                    <input
+                      type="url"
+                      maxLength={240}
+                      value={specs.externalUrl || ''}
+                      onChange={(e) => updateSpecField('externalUrl', e.target.value)}
+                      placeholder="https://www.property24.com/... or https://www.booking.com/..."
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#D4D0C5] bg-white text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Area & Your Name */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

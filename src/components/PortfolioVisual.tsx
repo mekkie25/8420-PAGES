@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
 import {
   Baby,
+  BedDouble,
   BookOpen,
   Briefcase,
   Bug,
@@ -637,6 +638,51 @@ export const WorkPhotoTile: React.FC<WorkPhotoProps> = ({
   );
 };
 
+export const ServiceItemThumb: React.FC<{
+  url: string;
+  alt: string;
+  sizeClass?: string;
+}> = ({ url, alt, sizeClass = 'w-16 h-16 sm:w-20 sm:h-20' }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (!url) return null;
+
+  if (url.startsWith('svg:') || imgFailed) {
+    const preset = SVG_PRESETS[url] || {
+      bg: '#F3F2EE',
+      fg: '#1B5E3F',
+      accent: '#B45309',
+      label: alt,
+      kind: 'default',
+    };
+    return (
+      <div
+        className={`${sizeClass} rounded-xl overflow-hidden border border-black/10 flex flex-col items-center justify-center p-1.5 shrink-0 select-none`}
+        style={{ backgroundColor: preset.bg }}
+        title={preset.label}
+      >
+        <div className="w-9 h-9 rounded-lg bg-white/90 border border-black/5 flex items-center justify-center shadow-2xs">
+          {renderPresetIcon(preset.kind, preset.fg)}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`${sizeClass} rounded-xl overflow-hidden border border-[#E5E3DC] bg-[#EFECE6] shrink-0`}
+    >
+      <img
+        src={url}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        className="w-full h-full object-cover"
+      />
+    </div>
+  );
+};
+
 export interface CategoryIconProps {
   className?: string;
   style?: React.CSSProperties;
@@ -718,6 +764,9 @@ export function getCategoryIcon(category: string): React.ComponentType<CategoryI
   if (lower.includes('child') || lower.includes('elder')) return Baby;
   if (lower.includes('pet')) return PawPrint;
   if (lower.includes('event') || lower.includes('decor') || lower.includes('sound')) return Music;
+  if (lower.includes('b&b') || lower.includes('guest house') || lower.includes('accommodat') || lower.includes('lodge')) {
+    return BedDouble;
+  }
   if (lower.includes('legal') || lower.includes('consult')) return Scale;
   if (lower.includes('clean')) return Sparkles;
   return Briefcase;

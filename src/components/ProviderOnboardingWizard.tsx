@@ -463,10 +463,11 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
   };
 
   const completeness = evaluateProfileCompleteness(form);
-  const resolvedCategory =
+  const resolvedCategory = form.category;
+  const specialtyNote =
     form.category === 'Other Services' && customCategory.trim().length >= 2
       ? customCategory.trim().slice(0, 60)
-      : form.category;
+      : '';
 
   const isFieldMissingHighlighted = (key: ProfileCheckKey): boolean => {
     if (!highlightedMissingKeys.includes(key)) return false;
@@ -760,9 +761,18 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
         form.qualificationsList || []
       );
 
+      const finalQualifications =
+        specialtyNote &&
+        !(form.qualifications || '').toLowerCase().includes(specialtyNote.toLowerCase())
+          ? form.qualifications?.trim()
+            ? `${specialtyNote} · ${form.qualifications.trim()}`
+            : specialtyNote
+          : form.qualifications;
+
       const created = await onCompleteSignup({
         ...form,
         category: resolvedCategory,
+        qualifications: finalQualifications,
         services: cleanServices,
         profileSections: syncedSections,
         contactInstructions: (form.contactInstructions || '').trim(),
@@ -1051,14 +1061,19 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
                   ))}
                 </select>
                 {form.category === 'Other Services' && (
-                  <input
-                    type="text"
-                    value={customCategory}
-                    onChange={(e) => setCustomCategory(e.target.value)}
-                    maxLength={60}
-                    placeholder="Optional: type your exact trade (e.g. Borehole Drilling)"
-                    className="mt-2 w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
-                  />
+                  <div className="mt-2 space-y-1">
+                    <input
+                      type="text"
+                      value={customCategory}
+                      onChange={(e) => setCustomCategory(e.target.value)}
+                      maxLength={60}
+                      placeholder="Optional specialty note (e.g. Borehole Drilling)"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] text-sm"
+                    />
+                    <p className="text-[11px] text-[#5E6266]">
+                      Listed under <strong>Other Services</strong> so the directory stays neat and easy to browse.
+                    </p>
+                  </div>
                 )}
               </div>
               <div id="field-email">
@@ -1341,6 +1356,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               </div>
 
               <CustomLinksEditor
+                category={form.category}
                 customLinks={resolveEditableLinks(form.customLinks, form.websiteUrl)}
                 legacyWebsiteUrl={form.websiteUrl}
                 onChange={(nextLinks, primaryUrl) =>
@@ -1437,6 +1453,7 @@ export const ProviderOnboardingWizard: React.FC<ProviderOnboardingWizardProps> =
               <ServiceCatalogEditor
                 category={resolvedCategory}
                 services={form.services}
+                workPhotos={form.workPhotos}
                 onChange={(nextServices) => {
                   const validIds = new Set(nextServices.map((s) => s.id));
                   setForm({

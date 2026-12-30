@@ -11,6 +11,10 @@ export interface CategoryStarterItem {
   packSummary?: string;
   priceRange: string;
   description?: string;
+  imageUrl?: string;
+  servesLabel?: string;
+  allergens?: string;
+  dietaryNotes?: string;
 }
 
 export interface CategoryExperience {
@@ -39,7 +43,7 @@ export const CATEGORY_EXPERIENCES: Record<string, CategoryExperience> = {
     kicker: 'Artisan Kitchen & Bakery Menu',
     headline: 'Freshly Baked & Catered to Order',
     subtitle:
-      'Pick a bakery category below to browse flavours and sizes. Items marked per unit calculate your instant quote automatically; preset boxes and platters show their fixed price.',
+      'Pick a bakery category below to browse flavours and sizes. Tap any option to set quantities for your instant quote, and check servings & allergens right on the menu.',
     itemNoun: 'Baked Item',
     quoteActionLabel: 'Order / Book Selected Items',
     subCategorySelectLabel: 'Choose bakery category',
@@ -65,9 +69,12 @@ export const CATEGORY_EXPERIENCES: Record<string, CategoryExperience> = {
         subCategory: 'Cakes',
         pricingMode: 'fixed',
         unitPriceZar: 490,
-        packSummary: 'Standard 20cm celebration cake · Fixed price',
+        packSummary: 'Standard 20cm cake · Fixed price',
         priceRange: 'R490 fixed',
         description: 'Rich cocoa-tinted sponge with smooth cream cheese icing.',
+        imageUrl: 'svg:bakery-cake',
+        servesLabel: 'Serves 14–16 people',
+        allergens: 'Gluten (Wheat), Dairy, Eggs',
       },
       {
         name: 'Chocolate Fudge Celebration Cake',
@@ -77,6 +84,9 @@ export const CATEGORY_EXPERIENCES: Record<string, CategoryExperience> = {
         packSummary: 'Standard 20cm cake · Fixed price',
         priceRange: 'R460 fixed',
         description: 'Decadent dark chocolate ganache finish.',
+        imageUrl: '/src/assets/images/work_bakery_cake_1796719208945.jpg',
+        servesLabel: 'Serves 14–16 people',
+        allergens: 'Gluten (Wheat), Dairy, Eggs, Soy',
       },
       {
         name: 'Red Velvet Cupcakes',
@@ -88,6 +98,9 @@ export const CATEGORY_EXPERIENCES: Record<string, CategoryExperience> = {
         maxQty: 120,
         priceRange: 'R24 / cupcake',
         description: 'Swirled cream cheese frosting. Instant quote per cupcake.',
+        imageUrl: 'svg:bakery-cupcakes',
+        servesLabel: '1 portion per cupcake (min 6)',
+        allergens: 'Gluten (Wheat), Dairy, Eggs',
       },
       {
         name: 'Box of 6 Mixed Cupcakes',
@@ -97,6 +110,9 @@ export const CATEGORY_EXPERIENCES: Record<string, CategoryExperience> = {
         packSummary: 'Preset box of 6 · Fixed pack',
         priceRange: 'R150 fixed',
         description: 'Sold strictly as a sealed box of 6.',
+        imageUrl: 'svg:bakery-cupcakes',
+        servesLabel: 'Serves 6 people (6 cupcakes)',
+        allergens: 'Gluten (Wheat), Dairy, Eggs',
       },
       {
         name: 'Blueberry & Bran Muffins',
@@ -108,6 +124,9 @@ export const CATEGORY_EXPERIENCES: Record<string, CategoryExperience> = {
         maxQty: 60,
         priceRange: 'R18 / muffin',
         description: 'Baked golden every morning.',
+        imageUrl: 'svg:bakery-muffins',
+        servesLabel: '1 jumbo muffin per person',
+        allergens: 'Gluten (Wheat), Dairy, Eggs',
       },
       {
         name: 'Farmhouse Brown Bread',
@@ -119,6 +138,10 @@ export const CATEGORY_EXPERIENCES: Record<string, CategoryExperience> = {
         maxQty: 20,
         priceRange: 'R32 / loaf',
         description: 'Soft stoneground loaf with seeded crust.',
+        imageUrl: 'svg:bakery-bread',
+        servesLabel: 'Approx. 10–12 slices per loaf',
+        allergens: 'Gluten (Wheat), Sesame seeds',
+        dietaryNotes: 'Dairy-free & vegan-friendly',
       },
       {
         name: 'Traditional White Bread',
@@ -129,6 +152,9 @@ export const CATEGORY_EXPERIENCES: Record<string, CategoryExperience> = {
         minQty: 1,
         maxQty: 20,
         priceRange: 'R30 / loaf',
+        imageUrl: 'svg:bakery-bread',
+        servesLabel: 'Approx. 10–12 slices per loaf',
+        allergens: 'Gluten (Wheat)',
       },
       {
         name: 'Jalapeño & Cheddar Pot Bread',
@@ -140,6 +166,66 @@ export const CATEGORY_EXPERIENCES: Record<string, CategoryExperience> = {
         maxQty: 15,
         priceRange: 'R58 / loaf',
         description: 'Warm savoury loaf loaded with mature cheddar and pickled jalapeño.',
+        imageUrl: 'svg:bakery-bread',
+        servesLabel: 'Serves 6–8 as braai side',
+        allergens: 'Gluten (Wheat), Dairy',
+      },
+    ],
+  },
+  'B&Bs & Guest Houses': {
+    key: 'bnb',
+    kicker: 'Accommodation & Room Rates',
+    headline: 'Rooms, Suites & Self-Catering Stays',
+    subtitle:
+      'Browse room types and nightly rates below, or tap any direct booking link (Booking.com, Airbnb, NightsBridge, LekkeSlaap) to check live availability and book straight away.',
+    itemNoun: 'Room / Stay',
+    quoteActionLabel: 'Enquire / Request Room Dates',
+    subCategorySelectLabel: 'Choose room or stay type',
+    defaultUnitLabel: 'night',
+    suggestedSubCategories: [
+      'En-Suite Rooms',
+      'Self-Catering Units',
+      'Contractor & Mine Stays',
+      'Meals & Extras',
+    ],
+    quickQuantities: [1, 3, 7],
+    headerBg: '#F6F3EC',
+    headerBorder: '#E2D8C3',
+    accentText: '#7C4D12',
+    accentBg: '#FBF4E4',
+    accentBorder: '#E5CFA0',
+    rowHoverBg: '#FDFBF7',
+    starterItems: [
+      {
+        name: 'Standard En-Suite B&B Room (per night)',
+        subCategory: 'En-Suite Rooms',
+        pricingMode: 'per_unit',
+        unitPriceZar: 850,
+        unitLabel: 'night',
+        minQty: 1,
+        maxQty: 30,
+        priceRange: 'R850 / night',
+        description: 'Queen bed, private bathroom, Wi-Fi, aircon, and secure parking.',
+      },
+      {
+        name: 'Self-Catering Garden Unit (per night)',
+        subCategory: 'Self-Catering Units',
+        pricingMode: 'per_unit',
+        unitPriceZar: 980,
+        unitLabel: 'night',
+        minQty: 1,
+        maxQty: 30,
+        priceRange: 'R980 / night',
+        description: 'Kitchenette, fridge, microwave, braai area, and Wi-Fi.',
+      },
+      {
+        name: 'Contractor Monthly Stay Package',
+        subCategory: 'Contractor & Mine Stays',
+        pricingMode: 'fixed',
+        unitPriceZar: 11500,
+        packSummary: 'Monthly rate · Laundry & parking included',
+        priceRange: 'R11,500 fixed',
+        description: 'Ideal for Kolomela & Beeshoek contractors working in Postmasburg.',
       },
     ],
   },

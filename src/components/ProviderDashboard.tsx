@@ -489,9 +489,13 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
     setDiagnosticReport(null);
     setFeedback('');
 
+    const normalizedCategory = categories.includes(draft.category)
+      ? draft.category
+      : 'Other Services';
+
     const validationErrors = collectProviderSaveValidationErrors(draft, {
       isSignedIn,
-      resolvedCategory: draft.category,
+      resolvedCategory: normalizedCategory,
     });
     if (validationErrors.length > 0) {
       setDiagnosticReport({
@@ -515,7 +519,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
       await onSaveProfile(provider.id, {
         businessName: draft.businessName.trim(),
         ownerName: draft.ownerName.trim(),
-        category: draft.category,
+        category: normalizedCategory,
         description: draft.description.trim(),
         services: draft.services.filter((s) => s.name.trim() && s.priceRange.trim()),
         serviceArea: draft.serviceArea.trim(),
@@ -1577,16 +1581,22 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               <div>
                 <label className="block text-sm font-medium mb-1">Category</label>
                 <select
-                  value={draft.category}
+                  value={categories.includes(draft.category) ? draft.category : 'Other Services'}
                   onChange={(e) => setDraft({ ...draft, category: e.target.value })}
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4D0C5] bg-white text-sm"
                 >
-                  {mergeCategoryLists(categories, [draft.category]).map((c) => (
+                  {categories.map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
                   ))}
                 </select>
+                {!categories.includes(draft.category) && draft.category && (
+                  <p className="text-[11px] text-[#5E6266] mt-1">
+                    Custom category &ldquo;{draft.category}&rdquo; is mapped under{' '}
+                    <strong>Other Services</strong> to keep directory categories fixed.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1">Email address</label>
@@ -1711,6 +1721,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
               )}
 
               <CustomLinksEditor
+                category={draft.category}
                 customLinks={resolveEditableLinks(draft.customLinks, draft.websiteUrl)}
                 legacyWebsiteUrl={draft.websiteUrl}
                 onChange={(nextLinks, primaryUrl) =>
@@ -1915,6 +1926,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
             <ServiceCatalogEditor
               category={draft.category}
               services={draft.services}
+              workPhotos={draft.workPhotos}
               onChange={(nextServices) => {
                 const validIds = new Set(nextServices.map((s) => s.id));
                 setDraft({

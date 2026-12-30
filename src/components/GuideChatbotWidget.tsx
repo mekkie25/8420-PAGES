@@ -438,10 +438,11 @@ export const GuideChatbotWidget: React.FC<GuideChatbotWidgetProps> = ({
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Open 8420 Pages Help and FAQs"
-          className="fixed bottom-16 right-4 md:bottom-5 md:right-5 z-40 min-h-[46px] px-4 py-2.5 rounded-full bg-[#181A1B] hover:bg-[#1B5E3F] text-white shadow-lg border border-white/15 inline-flex items-center gap-2 text-sm font-semibold cursor-pointer transition-colors"
+          className="fixed bottom-[62px] right-3 md:bottom-5 md:right-5 z-30 min-h-[36px] sm:min-h-[44px] px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-[#181A1B] hover:bg-[#1B5E3F] text-white shadow-lg border border-white/15 inline-flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
         >
-          <MessageCircleQuestion size={18} />
-          <span>Help &amp; FAQs</span>
+          <MessageCircleQuestion size={16} className="sm:w-[18px] sm:h-[18px]" />
+          <span className="sm:hidden">Help</span>
+          <span className="hidden sm:inline">Help &amp; FAQs</span>
         </button>
       )}
 

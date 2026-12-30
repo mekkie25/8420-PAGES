@@ -132,5 +132,16 @@ export const DIRTY_DOZEN_TESTS: SecurityTestCase[] = [
     expected: 'PERMISSION_DENIED',
     payload: { id: 'file1', name: 'spoof.pdf', sortOrder: 0 },
   },
+  {
+    name: '19. Reject unknown or oversized keys inside product specs map',
+    collection: 'products/prodInvalidSpecs',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: {
+      id: 'prodInvalidSpecs',
+      sellerUid: 'userA',
+      specs: { arbitraryKey: 'evil', vehicleYear: 9999, externalUrl: 'x'.repeat(500) },
+    },
+  },
 ];
 

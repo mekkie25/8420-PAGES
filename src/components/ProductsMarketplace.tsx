@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Camera, ChevronDown, MapPin, Plus, Search, Star, X } from 'lucide-react';
 import { MarketplaceProduct, ProductCondition, SellerReview } from '../types';
-import { mergeCategoryLists, PRODUCT_CATEGORIES } from '../data/seedData';
+import { PRODUCT_CATEGORIES } from '../data/seedData';
 import {
   BrowseMode,
   BrowseModeToggle,
@@ -10,6 +10,18 @@ import {
 } from './PaginationControls';
 import { filterCategoriesSmart, getSmartProductScore } from '../utils/smartSearch';
 import { SafetyNoticeBanner } from './SafetyNoticeBanner';
+import {
+  CLOTHING_TARGETS,
+  getProductSpecChips,
+  getProductSpecKind,
+  PROPERTY_LISTING_TYPES,
+  VEHICLE_FUEL_TYPES,
+  VEHICLE_TRANSMISSIONS,
+} from '../utils/productSpecs';
+
+const FIXED_NON_OTHER_PRODUCT_CATEGORIES = new Set(
+  PRODUCT_CATEGORIES.filter((c) => c !== 'Other')
+);
 
 export type ProductSortOption =
   | 'newest'
@@ -62,13 +74,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const [imgFailed, setImgFailed] = useState(false);
   const firstPhoto = !imgFailed ? product.photos[0] : '';
   const isSold = product.status === 'sold';
+  const specChips = getProductSpecChips(product);
 
   return (
-    <article className="bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] overflow-hidden flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 hover:border-[#1B5E3F]/50 hover:shadow-md">
+    <article className="min-w-0 bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] overflow-hidden flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 hover:border-[#1B5E3F]/50 hover:shadow-md">
       <button
         type="button"
         onClick={() => onSelect(product)}
-        className="text-left w-full flex-1 flex flex-col cursor-pointer"
+        className="text-left w-full min-w-0 flex-1 flex flex-col cursor-pointer"
       >
         <div className="aspect-[4/3] w-full bg-[#EFECE6] relative overflow-hidden">
           {firstPhoto ? (
@@ -157,6 +170,19 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               {product.title}
             </h3>
 
+            {specChips.length > 0 && (
+              <div className="flex flex-wrap gap-1 mt-1.5">
+                {specChips.map((chip, idx) => (
+                  <span
+                    key={`${chip}-${idx}`}
+                    className="px-1.5 py-0.5 rounded-md bg-[#FAF9F6] border border-[#E5E3DC] text-[10px] md:text-[11px] font-medium text-[#42464A] truncate max-w-[140px]"
+                  >
+                    {chip}
+                  </span>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] md:text-xs text-[#5E6266] mt-1">
               <span className="truncate font-medium text-[#2D3134]">{product.sellerName}</span>
               {reviewCount > 0 && (
@@ -237,6 +263,10 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
   );
   const [sortBy, setSortBy] = useState<ProductSortOption>(initialStored.sortBy || 'newest');
   const [showSold, setShowSold] = useState(Boolean(initialStored.showSold));
+  const [propertyListingFilter, setPropertyListingFilter] = useState<string>('All');
+  const [vehicleTransFilter, setVehicleTransFilter] = useState<string>('All');
+  const [vehicleFuelFilter, setVehicleFuelFilter] = useState<string>('All');
+  const [clothingTargetFilter, setClothingTargetFilter] = useState<string>('All');
   const [browseMode, setBrowseMode] = useState<BrowseMode>(() => {
     try {
       return localStorage.getItem('8420_products_browse_mode') === 'continuous'
@@ -306,10 +336,26 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
     ? publicProducts.filter((p) => p.sellerUid === currentUserUid).length
     : 0;
 
-  const allProductCategories = useMemo(
-    () => mergeCategoryLists(PRODUCT_CATEGORIES, publicProducts.map((p) => p.category)),
-    [publicProducts]
-  );
+  const allProductCategories = PRODUCT_CATEGORIES;
+
+  const activeSpecKind = useMemo(() => {
+    if (selectedCategories.length === 0) return null;
+    const kinds = new Set(
+      selectedCategories
+        .map((c) => getProductSpecKind(c))
+        .filter((k): k is NonNullable<typeof k> => Boolean(k))
+    );
+    return kinds.size === 1 ? Array.from(kinds)[0] : null;
+  }, [selectedCategories]);
+
+  useEffect(() => {
+    if (activeSpecKind !== 'property') setPropertyListingFilter('All');
+    if (activeSpecKind !== 'vehicle') {
+      setVehicleTransFilter('All');
+      setVehicleFuelFilter('All');
+    }
+    if (activeSpecKind !== 'clothing') setClothingTargetFilter('All');
+  }, [activeSpecKind]);
 
   const visibleProductCategories = useMemo(
     () => filterCategoriesSmart(allProductCategories, catSearchText, 'product'),
@@ -325,11 +371,28 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
           selectedCategories.includes('My Listings') &&
           Boolean(currentUserUid) &&
           p.sellerUid === currentUserUid;
-        const matchesCategory = selectedCategories.includes(p.category);
-        if (!matchesMyListings && !matchesCategory) return false;
+        const matchesDirect = selectedCategories.includes(p.category);
+        const matchesOtherFallback =
+          selectedCategories.includes('Other') &&
+          !FIXED_NON_OTHER_PRODUCT_CATEGORIES.has(p.category);
+        if (!matchesMyListings && !matchesDirect && !matchesOtherFallback) return false;
       }
       if (selectedCondition !== 'All' && p.condition !== selectedCondition) {
         return false;
+      }
+      if (activeSpecKind === 'property' && propertyListingFilter !== 'All') {
+        if (p.specs?.propertyListingType !== propertyListingFilter) return false;
+      }
+      if (activeSpecKind === 'vehicle') {
+        if (vehicleTransFilter !== 'All' && p.specs?.vehicleTransmission !== vehicleTransFilter) {
+          return false;
+        }
+        if (vehicleFuelFilter !== 'All' && p.specs?.vehicleFuelType !== vehicleFuelFilter) {
+          return false;
+        }
+      }
+      if (activeSpecKind === 'clothing' && clothingTargetFilter !== 'All') {
+        if (p.specs?.clothingTarget !== clothingTargetFilter) return false;
       }
       if (q) {
         if (getSmartProductScore(p, q) <= 0) return false;
@@ -375,6 +438,11 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
     searchText,
     selectedCategories,
     selectedCondition,
+    activeSpecKind,
+    propertyListingFilter,
+    vehicleTransFilter,
+    vehicleFuelFilter,
+    clothingTargetFilter,
     sortBy,
     showSold,
     currentUserUid,
@@ -387,7 +455,17 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
       return;
     }
     setCurrentPage(1);
-  }, [searchText, selectedCategories, selectedCondition, sortBy, showSold]);
+  }, [
+    searchText,
+    selectedCategories,
+    selectedCondition,
+    propertyListingFilter,
+    vehicleTransFilter,
+    vehicleFuelFilter,
+    clothingTargetFilter,
+    sortBy,
+    showSold,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / LISTINGS_PER_PAGE));
   const safePage = Math.min(currentPage, totalPages);
@@ -427,6 +505,10 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
     Boolean(searchText) ||
     selectedCategories.length > 0 ||
     selectedCondition !== 'All' ||
+    propertyListingFilter !== 'All' ||
+    vehicleTransFilter !== 'All' ||
+    vehicleFuelFilter !== 'All' ||
+    clothingTargetFilter !== 'All' ||
     sortBy !== 'newest' ||
     showSold;
 
@@ -449,12 +531,12 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
           aria-hidden="true"
         />
 
-        <div className="relative z-10 p-4 sm:p-6 md:px-8 md:py-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <p className="text-xs sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
+        <div className="relative z-10 p-3.5 sm:p-6 md:px-8 md:py-7 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
+          <div className="space-y-1 sm:space-y-1.5 max-w-2xl">
+            <p className="text-[11px] sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
               Postmasburg (8420) Buy &amp; Sell
             </p>
-            <h1 className="font-display text-xl sm:text-3xl md:text-4xl font-bold text-white leading-tight drop-shadow-sm">
+            <h1 className="font-display text-lg sm:text-3xl md:text-4xl font-bold text-white leading-tight drop-shadow-sm">
               Browse local items in 8420
             </h1>
             <p className="hidden sm:block text-sm md:text-base text-white/90 leading-relaxed drop-shadow-xs">
@@ -465,25 +547,25 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
           <button
             type="button"
             onClick={onOpenSellModal}
-            className="w-full sm:w-auto min-h-[44px] md:min-h-[48px] px-5 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
+            className="w-fit sm:w-auto min-h-[36px] sm:min-h-[44px] md:min-h-[48px] px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-lg sm:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             <span>Sell an Item (Free)</span>
           </button>
         </div>
       </section>
 
       {/* Search + Clean Dropdown Filter & Sort Controls */}
-      <section className="space-y-3">
-        <div className="bg-white rounded-xl md:rounded-2xl border border-[#D4D0C5] px-3 md:px-3.5 flex items-center gap-2 focus-within:border-[#1B5E3F]">
+      <section className="space-y-2.5 sm:space-y-3">
+        <div className="bg-white rounded-xl md:rounded-2xl border border-[#D4D0C5] px-2.5 sm:px-3 md:px-3.5 flex items-center gap-2 focus-within:border-[#1B5E3F]">
           <Search className="w-4 h-4 md:w-[19px] md:h-[19px] text-[#5E6266] shrink-0" />
           <input
             type="text"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            placeholder="Search items for sale (e.g. dining table, inverter, braai, fridge)"
+            placeholder="Search bakkie, room to rent, solar..."
             aria-label="Search local products for sale"
-            className="w-full min-h-[38px] md:min-h-[46px] text-sm md:text-base text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent"
+            className="w-full min-h-[38px] md:min-h-[46px] text-xs sm:text-sm md:text-base text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent min-w-0"
           />
           {searchText && (
             <button
@@ -498,7 +580,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
         </div>
 
         {/* Filter & Sort Dropdown Bar (Category Dropdown First) */}
-        <div className="bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] p-3 md:p-4">
+        <div className="bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] p-2.5 md:p-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end gap-2.5 md:gap-3">
             <div className="relative lg:min-w-[230px]" ref={catDropdownRef}>
               <span className="block text-[11px] font-semibold text-[#5E6266] mb-1">
@@ -605,7 +687,12 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
                     </p>
                   ) : (
                     visibleProductCategories.map((cat) => {
-                      const count = publicProducts.filter((p) => p.category === cat).length;
+                      const count = publicProducts.filter((p) =>
+                        cat === 'Other'
+                          ? p.category === 'Other' ||
+                            !FIXED_NON_OTHER_PRODUCT_CATEGORIES.has(p.category)
+                          : p.category === cat
+                      ).length;
                       const checked = selectedCategories.includes(cat);
                       return (
                         <label
@@ -696,6 +783,10 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
                     setSelectedCategories([]);
                     setCatMenuOpen(false);
                     setSelectedCondition('All');
+                    setPropertyListingFilter('All');
+                    setVehicleTransFilter('All');
+                    setVehicleFuelFilter('All');
+                    setClothingTargetFilter('All');
                     setSortBy('newest');
                     setShowSold(false);
                   }}
@@ -706,6 +797,78 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               </div>
             )}
           </div>
+
+          {activeSpecKind === 'property' && (
+            <div className="mt-3 pt-3 border-t border-[#F0EEE8] flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-[#5E6266]">Property filter:</span>
+              {(['All', ...PROPERTY_LISTING_TYPES] as const).map((lt) => (
+                <button
+                  key={lt}
+                  type="button"
+                  onClick={() => setPropertyListingFilter(lt)}
+                  className={`min-h-[34px] px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
+                    propertyListingFilter === lt
+                      ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                      : 'bg-[#FAF9F6] border-[#D4D0C5] text-[#181A1B] hover:border-[#1B5E3F]'
+                  }`}
+                >
+                  {lt === 'All' ? 'All Property' : lt}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activeSpecKind === 'vehicle' && (
+            <div className="mt-3 pt-3 border-t border-[#F0EEE8] flex flex-wrap items-center gap-2.5">
+              <span className="text-[11px] font-semibold text-[#5E6266]">Vehicle filters:</span>
+              <select
+                aria-label="Filter by transmission"
+                value={vehicleTransFilter}
+                onChange={(e) => setVehicleTransFilter(e.target.value)}
+                className="min-h-[34px] px-2.5 rounded-lg border border-[#D4D0C5] bg-[#FAF9F6] text-xs font-medium text-[#181A1B]"
+              >
+                <option value="All">Any transmission</option>
+                {VEHICLE_TRANSMISSIONS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter by fuel type"
+                value={vehicleFuelFilter}
+                onChange={(e) => setVehicleFuelFilter(e.target.value)}
+                className="min-h-[34px] px-2.5 rounded-lg border border-[#D4D0C5] bg-[#FAF9F6] text-xs font-medium text-[#181A1B]"
+              >
+                <option value="All">Any fuel</option>
+                {VEHICLE_FUEL_TYPES.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {activeSpecKind === 'clothing' && (
+            <div className="mt-3 pt-3 border-t border-[#F0EEE8] flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[#5E6266] mr-1">For who:</span>
+              {(['All', ...CLOTHING_TARGETS] as const).map((target) => (
+                <button
+                  key={target}
+                  type="button"
+                  onClick={() => setClothingTargetFilter(target)}
+                  className={`min-h-[32px] px-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                    clothingTargetFilter === target
+                      ? 'bg-[#1B5E3F] border-[#1B5E3F] text-white'
+                      : 'bg-[#FAF9F6] border-[#D4D0C5] text-[#181A1B] hover:border-[#1B5E3F]'
+                  }`}
+                >
+                  {target === 'All' ? 'Everyone' : target}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -748,6 +911,10 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
                 setSelectedCategories([]);
                 setCatMenuOpen(false);
                 setSelectedCondition('All');
+                setPropertyListingFilter('All');
+                setVehicleTransFilter('All');
+                setVehicleFuelFilter('All');
+                setClothingTargetFilter('All');
                 setSortBy('newest');
                 setShowSold(false);
               }}
@@ -759,7 +926,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
         </div>
       ) : (
         <div className="space-y-4 md:space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
+          <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 md:gap-5">
             {visibleProducts.map((prod) => {
               const stats = getSellerRatingStats(prod.sellerUid, sellerReviews);
               return (

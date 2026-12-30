@@ -1,5 +1,6 @@
 import type {
   MarketplaceProduct,
+  ProductSpecs,
   ProductWatchAlert,
   ProviderProfile,
   Review,
@@ -7,6 +8,7 @@ import type {
   SearchResponse,
 } from '../types';
 import { getProviderRatingStats, isProviderLive } from './profileCompleteness';
+import { extractProductSpecsSearchText } from './productSpecs';
 
 interface SynonymRule {
   id: string;
@@ -1280,6 +1282,49 @@ const SYNONYM_RULES: SynonymRule[] = [
     categoryHints: ['Legal & Consulting'],
     expansions: ['legal', 'attorney', 'contract', 'consulting', 'will', 'hr'],
   },
+  {
+    id: 'bnb_accommodation',
+    label: 'B&Bs & guest houses',
+    triggers: [
+      'bnb',
+      'b&b',
+      'bed and breakfast',
+      'guest house',
+      'guesthouse',
+      'accommodation',
+      'lodge',
+      'hotel',
+      'motel',
+      'inn',
+      'overnight',
+      'room',
+      'rooms',
+      'self catering',
+      'self-catering',
+      'stay',
+      'sleep',
+      'booking',
+      'booking.com',
+      'airbnb',
+      'lekkeslaap',
+      'nightsbridge',
+      'contractor stay',
+      // Afrikaans
+      'gastehuis',
+      'verblyf',
+      'oorslaap',
+      'kamer',
+      'kamers',
+      'akkommodasie',
+      'losies',
+      // isiXhosa & isiZulu
+      'indawo yokulala',
+      'indlu yeendwendwe',
+      'ihotele',
+    ],
+    categoryHints: ['B&Bs & Guest Houses'],
+    expansions: ['bnb', 'guest house', 'accommodation', 'lodge', 'room', 'self catering', 'stay', 'booking'],
+  },
 ];
 
 const AREA_KEYWORDS = [
@@ -1750,6 +1795,8 @@ export function runSmartLocalSearch(params: {
 }
 
 interface ProductSynonymRule {
+  id?: string;
+  label?: string;
   triggers: string[];
   categoryHints: string[];
   expansions: string[];
@@ -1757,96 +1804,157 @@ interface ProductSynonymRule {
 
 const PRODUCT_SYNONYM_RULES: ProductSynonymRule[] = [
   {
-    triggers: ['car', 'cars', 'bakkie', 'vehicle', 'auto', 'tyre', 'tyres', 'tire', 'tires', 'wheel', 'rim', 'engine', 'trailer', 'towbar', '4x4', 'kar', 'motor', 'bande', 'imoto', 'izimoto', 'isondo'],
+    id: 'car',
+    label: 'vehicles & spares',
+    triggers: [
+      'car', 'cars', 'bakkie', 'vehicle', 'auto', 'tyre', 'tyres', 'tire', 'tires', 'wheel', 'rim', 'engine', 'trailer', 'towbar', '4x4',
+      'sedan', 'hatchback', 'suv', 'diesel', 'petrol', 'manual', 'automatic', 'toyota', 'hilux', 'ford', 'ranger', 'vw', 'polo', 'isuzu', 'nissan',
+      'kar', 'motor', 'bande', 'imoto', 'izimoto', 'isondo'
+    ],
     categoryHints: ['Vehicles & Parts', 'Tools & Hardware'],
-    expansions: ['car', 'bakkie', 'vehicle', 'tyre', 'wheel', 'engine', 'trailer', 'part'],
+    expansions: ['car', 'bakkie', 'vehicle', 'tyre', 'wheel', 'engine', 'trailer', 'part', 'diesel', 'petrol', 'manual', 'automatic'],
   },
   {
+    id: 'property',
+    label: 'property & rentals',
+    triggers: [
+      'house', 'home', 'flat', 'apartment', 'room', 'rooms', 'cottage', 'granny flat', 'townhouse', 'duplex',
+      'rent', 'rental', 'to rent', 'for rent', 'lease', 'for sale', 'property', 'estate', 'plot', 'smallholding',
+      'commercial', 'warehouse', 'yard', 'bedroom', 'bedrooms', 'furnished', 'unfurnished', 'prepaid',
+      // Afrikaans
+      'huis', 'woonstel', 'kamer', 'kamers', 'te huur', 'te koop', 'eiendom', 'erf', 'plaas', 'plot',
+      // isiXhosa & isiZulu
+      'indlu', 'igumbi', 'ukurenta', 'irhanti', 'umhlaba'
+    ],
+    categoryHints: ['Property & Rentals'],
+    expansions: ['house', 'flat', 'room', 'rent', 'for sale', 'property', 'bedroom', 'furnished'],
+  },
+  {
+    id: 'bike',
+    label: 'bikes & motorcycles',
     triggers: ['bike', 'bicycle', 'mtb', 'cycle', 'motorbike', 'motorcycle', 'scooter', 'helmet', 'fiets', 'ibhayisikili'],
     categoryHints: ['Bicycles & Motorcycles', 'Sports, Camping & Outdoor'],
     expansions: ['bike', 'bicycle', 'motorcycle', 'helmet'],
   },
   {
+    id: 'solar',
+    label: 'solar & electronics',
     triggers: ['solar', 'inverter', 'battery', 'lithium', 'loadshedding', 'load shedding', 'ups', 'generator', 'tv', 'speaker', 'sound', 'electronics', 'electricity', 'electrical', 'sonkrag', 'beurtkrag', 'elektrisiteit', 'umbane', 'ugesi'],
     categoryHints: ['Electronics & Solar', 'Phones, Tablets & Computers'],
     expansions: ['solar', 'inverter', 'battery', 'backup', 'tv', 'speaker', 'electronic'],
   },
   {
+    id: 'phone',
+    label: 'phones & computers',
     triggers: ['phone', 'iphone', 'samsung', 'cellphone', 'tablet', 'ipad', 'laptop', 'computer', 'pc', 'monitor', 'printer', 'wifi', 'router', 'selfoon', 'rekenaar', 'ifoni', 'ikhompyutha'],
     categoryHints: ['Phones, Tablets & Computers', 'Office & Business Equipment'],
     expansions: ['phone', 'laptop', 'computer', 'tablet', 'monitor', 'printer', 'wifi'],
   },
   {
+    id: 'furniture',
+    label: 'furniture',
     triggers: ['table', 'chair', 'chairs', 'couch', 'sofa', 'bed', 'mattress', 'wardrobe', 'cupboard', 'desk', 'shelf', 'dining', 'furniture', 'tafel', 'stoel', 'bank', 'matras', 'kas', 'meubels', 'itafile', 'isitulo', 'umbhede'],
     categoryHints: ['Furniture', 'Office & Business Equipment'],
     expansions: ['table', 'chair', 'couch', 'sofa', 'bed', 'mattress', 'cupboard', 'desk'],
   },
   {
+    id: 'appliances',
+    label: 'appliances',
     triggers: ['fridge', 'freezer', 'washing machine', 'washer', 'dryer', 'stove', 'oven', 'microwave', 'dishwasher', 'aircon', 'heater', 'kettle', 'appliance', 'yskas', 'vrieskas', 'wasmasjien', 'stoof', 'ifriji', 'isitofu'],
     categoryHints: ['Home & Appliances', 'Kitchen & Dining'],
     expansions: ['fridge', 'freezer', 'washing machine', 'stove', 'oven', 'microwave', 'appliance'],
   },
   {
+    id: 'kitchen',
+    label: 'kitchen & dining',
     triggers: ['pot', 'pots', 'pan', 'plates', 'cutlery', 'glass', 'blender', 'mixer', 'airfryer', 'kitchen', 'kombuis', 'potte', 'borde', 'ikhitshi', 'imbiza'],
     categoryHints: ['Kitchen & Dining', 'Home & Appliances'],
     expansions: ['pot', 'pan', 'kitchen', 'plates', 'cutlery', 'airfryer'],
   },
   {
+    id: 'tools',
+    label: 'tools & hardware',
     triggers: ['drill', 'grinder', 'welder', 'welding', 'saw', 'ladder', 'toolbox', 'tools', 'hammer', 'spanner', 'compressor', 'boor', 'gereedskap', 'sweis', 'hamer', 'amathuluzi'],
     categoryHints: ['Tools & Hardware', 'Building Materials & Fencing'],
     expansions: ['welder', 'drill', 'grinder', 'tool', 'tools', 'ladder', 'hardware'],
   },
   {
+    id: 'building',
+    label: 'building materials',
     triggers: ['brick', 'cement', 'roof', 'ibr', 'zinc', 'tile', 'tiles', 'gate', 'fence', 'palisade', 'wire', 'wood', 'timber', 'door', 'window', 'baksteen', 'sement', 'dak', 'hek', 'heining', 'teels', 'deur', 'isitini', 'isango'],
     categoryHints: ['Building Materials & Fencing', 'Tools & Hardware'],
     expansions: ['brick', 'cement', 'roof', 'tile', 'gate', 'fence', 'timber', 'door'],
   },
   {
+    id: 'garden',
+    label: 'garden & braai',
     triggers: ['braai', 'potjie', 'garden', 'lawn', 'grass', 'kikuyu', 'compost', 'hose', 'sprinkler', 'plants', 'patio', 'outdoor', 'tuin', 'gras', 'braaier', 'ingadi', 'utshani'],
     categoryHints: ['Garden & Braai', 'Sports, Camping & Outdoor'],
     expansions: ['braai', 'garden', 'lawn', 'kikuyu', 'compost', 'outdoor', 'patio'],
   },
   {
+    id: 'outdoor',
+    label: 'sports & camping',
     triggers: ['camp', 'camping', 'tent', 'cooler', 'fishing', 'gym', 'weights', 'treadmill', 'sport', 'hunting', 'kamp', 'visvang', 'jag', 'itente'],
     categoryHints: ['Sports, Camping & Outdoor'],
     expansions: ['camping', 'tent', 'gym', 'weights', 'sport', 'outdoor'],
   },
   {
+    id: 'baby',
+    label: 'baby & nursery',
     triggers: ['baby', 'pram', 'stroller', 'cot', 'crib', 'car seat', 'nappy', 'nursery', 'toddler', 'kids', 'baba', 'kinder', 'stoepram', 'usana', 'ingane', 'abantwana'],
     categoryHints: ['Baby & Nursery', 'Clothing & Kids'],
     expansions: ['baby', 'pram', 'stroller', 'cot', 'kids', 'nursery'],
   },
   {
-    triggers: ['clothes', 'clothing', 'shoes', 'sneakers', 'jacket', 'dress', 'uniform', 'shirt', 'jeans', 'klere', 'skoene', 'baadjie', 'rok', 'impahla', 'iimpahla', 'izicathulo'],
+    id: 'clothing',
+    label: 'clothing & shoes',
+    triggers: [
+      'clothes', 'clothing', 'shoes', 'sneakers', 'takkies', 'boots', 'workwear', 'ppe', 'jacket', 'hoodie',
+      'dress', 'uniform', 'shirt', 't-shirt', 'jeans', 'trousers', 'size', 'men', 'women', 'boys', 'girls',
+      'klere', 'skoene', 'baadjie', 'rok', 'impahla', 'iimpahla', 'izicathulo'
+    ],
     categoryHints: ['Clothing & Kids'],
-    expansions: ['clothes', 'shoes', 'jacket', 'dress', 'uniform'],
+    expansions: ['clothes', 'shoes', 'sneakers', 'jacket', 'dress', 'uniform', 'workwear', 'jeans', 'size'],
   },
   {
+    id: 'pets',
+    label: 'pets & pet supplies',
     triggers: ['dog', 'cat', 'puppy', 'kennel', 'leash', 'pet', 'pets', 'bird', 'cage', 'hond', 'kat', 'troeteldier', 'inja', 'ikati'],
     categoryHints: ['Pets & Pet Supplies'],
     expansions: ['dog', 'cat', 'pet', 'kennel', 'cage'],
   },
   {
+    id: 'farm',
+    label: 'farm & livestock',
     triggers: ['farm', 'sheep', 'cattle', 'goat', 'chicken', 'lucerne', 'feed', 'trough', 'tractor', 'borehole', 'jojo', 'plaas', 'skape', 'beeste', 'boorgat', 'ifama', 'izinkomo', 'igusha'],
     categoryHints: ['Farm, Livestock & Feed', 'Building Materials & Fencing'],
     expansions: ['farm', 'feed', 'livestock', 'lucerne', 'tractor', 'jojo'],
   },
   {
+    id: 'food',
+    label: 'food & homemade',
     triggers: ['cake', 'bread', 'biltong', 'jam', 'rusks', 'food', 'honey', 'eggs', 'homemade', 'koek', 'kos', 'eiers', 'tuisgemaak', 'ikhekhe', 'ukudla', 'ukutya'],
     categoryHints: ['Food & Homemade Goods'],
     expansions: ['cake', 'biltong', 'food', 'homemade', 'rusks', 'jam'],
   },
   {
+    id: 'books',
+    label: 'books & study',
     triggers: ['book', 'books', 'textbook', 'matric', 'school', 'stationery', 'study', 'boek', 'boeke', 'skool', 'incwadi', 'izincwadi', 'isikolo'],
     categoryHints: ['Books, Study & Stationery'],
     expansions: ['book', 'textbook', 'school', 'stationery', 'study'],
   },
   {
+    id: 'music',
+    label: 'music & hobbies',
     triggers: ['guitar', 'keyboard', 'piano', 'sewing', 'craft', 'paint', 'art', 'music', 'kitaar', 'klavier', 'musiek', 'kuns', 'umculo'],
     categoryHints: ['Music, Hobbies & Crafts'],
     expansions: ['guitar', 'music', 'sewing', 'craft', 'art'],
   },
   {
+    id: 'beauty',
+    label: 'health & beauty',
     triggers: ['makeup', 'perfume', 'hair', 'nails', 'skincare', 'shaver', 'beauty', 'parfuum', 'hare', 'naels', 'skoonheid', 'iinwele', 'izinwele'],
     categoryHints: ['Health & Beauty'],
     expansions: ['beauty', 'hair', 'perfume', 'makeup', 'skincare'],
@@ -1951,6 +2059,7 @@ export function getSmartProductScore(
     area: string;
     sellerName: string;
     condition: string;
+    specs?: ProductSpecs;
   },
   rawQuery: string
 ): number {
@@ -1960,12 +2069,15 @@ export function getSmartProductScore(
 
   const titleText = normalizeText(product.title);
   const catText = normalizeText(product.category);
+  const specsText = normalizeText(extractProductSpecsSearchText(product.specs));
   const descText = normalizeText(product.description);
   const areaText = normalizeText(product.area);
   const sellerText = normalizeText(product.sellerName);
   const condText = normalizeText(product.condition);
 
-  const combinedText = [titleText, catText, descText, areaText, sellerText, condText].join(' ');
+  const combinedText = [titleText, catText, specsText, descText, areaText, sellerText, condText]
+    .filter(Boolean)
+    .join(' ');
   const combinedWords = combinedText.split(' ').filter(Boolean);
 
   let score = 0;
@@ -1976,6 +2088,7 @@ export function getSmartProductScore(
   for (const token of queryTokens) {
     if (containsWholeOrStem(titleText, titleText.split(' '), token)) score += 16;
     if (containsWholeOrStem(catText, catText.split(' '), token)) score += 14;
+    if (specsText && containsWholeOrStem(specsText, specsText.split(' '), token)) score += 13;
     if (containsWholeOrStem(descText, descText.split(' '), token)) score += 9;
     if (
       containsWholeOrStem(areaText, areaText.split(' '), token) ||
@@ -2046,6 +2159,7 @@ export function matchAlertToProduct(
       area: product.area,
       sellerName: product.sellerName,
       condition: product.condition,
+      specs: product.specs,
     },
     keywordQuery
   );

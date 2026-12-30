@@ -9,7 +9,6 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import safetyWarningImg from '../assets/images/safety_warning_popup_1796973071035.jpg';
 
 export interface SitePopupAdModalProps {
   open: boolean;
@@ -31,7 +30,6 @@ export const SitePopupAdModal: React.FC<SitePopupAdModalProps> = ({
   onListBusiness,
 }) => {
   const [activeSlide, setActiveSlide] = useState<NoticeSlideId>('safety');
-  const [imgFailed, setImgFailed] = useState(false);
 
   if (!open) return null;
 
@@ -194,58 +192,38 @@ export const SitePopupAdModal: React.FC<SitePopupAdModalProps> = ({
 
         {/* Body */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-          {activeSlide === 'safety' && !imgFailed ? (
-            <div className="space-y-3">
-              <div className="rounded-2xl overflow-hidden border border-[#E5E3DC] bg-[#FAF9F6] shadow-xs">
-                <img
-                  src={safetyWarningImg}
-                  alt="Stay Safe on 8420 Pages — Meet in safe daylight spots, no upfront deposits, wait for cleared funds, protect PINs & report scammers"
-                  referrerPolicy="no-referrer"
-                  onError={() => setImgFailed(true)}
-                  className="w-full h-auto object-contain block"
-                />
+          <div
+            className={`p-4 rounded-2xl border ${current.accentBg} ${current.accentBorder} space-y-2.5`}
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-white/90 flex items-center justify-center shrink-0 border border-black/5">
+                {current.icon}
               </div>
-              <p className="text-xs text-[#42464A] text-center leading-relaxed px-2">
-                We remove and ban reported scammers as quickly as possible, but bad actors can
-                still slip in — always check in person before paying or releasing goods.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div
-                className={`p-4 rounded-2xl border ${current.accentBg} ${current.accentBorder} space-y-2.5`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-white/90 flex items-center justify-center shrink-0 border border-black/5">
-                    {current.icon}
-                  </div>
-                  <div>
-                    <p className={`text-[11px] font-bold uppercase tracking-wide ${current.accentText}`}>
-                      {current.badge}
-                    </p>
-                    <h3 className="font-display text-base sm:text-lg font-bold text-[#181A1B]">
-                      {current.title}
-                    </h3>
-                  </div>
-                </div>
-                <p className="text-xs sm:text-sm text-[#2D3134] leading-relaxed">
-                  {current.description}
+              <div>
+                <p className={`text-[11px] font-bold uppercase tracking-wide ${current.accentText}`}>
+                  {current.badge}
                 </p>
+                <h3 className="font-display text-base sm:text-lg font-bold text-[#181A1B]">
+                  {current.title}
+                </h3>
               </div>
+            </div>
+            <p className="text-xs sm:text-sm text-[#2D3134] leading-relaxed">
+              {current.description}
+            </p>
+          </div>
 
-              <ul className="space-y-2">
-                {current.bullets.map((bullet, idx) => (
-                  <li
-                    key={idx}
-                    className="flex items-start gap-2.5 text-xs sm:text-sm text-[#2D3134] leading-relaxed"
-                  >
-                    <CheckCircle2 size={16} className="text-[#1B5E3F] shrink-0 mt-0.5" />
-                    <span>{bullet}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
+          <ul className="space-y-2">
+            {current.bullets.map((bullet, idx) => (
+              <li
+                key={idx}
+                className="flex items-start gap-2.5 text-xs sm:text-sm text-[#2D3134] leading-relaxed"
+              >
+                <CheckCircle2 size={16} className="text-[#1B5E3F] shrink-0 mt-0.5" />
+                <span>{bullet}</span>
+              </li>
+            ))}
+          </ul>
 
           <div className="pt-1 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
             <button

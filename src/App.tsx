@@ -113,9 +113,23 @@ import { ProviderCard } from './components/ProviderCard';
 import { ProviderQuickViewModal } from './components/ProviderQuickViewModal';
 import { ProviderProfilePage } from './components/ProviderProfilePage';
 import { CustomerDashboard } from './components/CustomerDashboard';
-import { ProviderDashboard } from './components/ProviderDashboard';
-import { ProviderOnboardingWizard } from './components/ProviderOnboardingWizard';
-import { AdminPanel } from './components/AdminPanel';
+const ProviderDashboard = React.lazy(() =>
+  import('./components/ProviderDashboard').then((m) => ({ default: m.ProviderDashboard }))
+);
+const ProviderOnboardingWizard = React.lazy(() =>
+  import('./components/ProviderOnboardingWizard').then((m) => ({
+    default: m.ProviderOnboardingWizard,
+  }))
+);
+const AdminPanel = React.lazy(() =>
+  import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+const EmergencyTab = React.lazy(() =>
+  import('./components/EmergencyTab').then((m) => ({ default: m.EmergencyTab }))
+);
+const LegalModal = React.lazy(() =>
+  import('./components/LegalModal').then((m) => ({ default: m.LegalModal }))
+);
 import { ProductsMarketplace } from './components/ProductsMarketplace';
 import { SellProductModal, SellProductPayload } from './components/SellProductModal';
 import { ProductDetailModal } from './components/ProductDetailModal';
@@ -123,13 +137,12 @@ import { ProductProfilePage } from './components/ProductProfilePage';
 import { MessengerCenter } from './components/MessengerCenter';
 import { FlagListingModal } from './components/FlagListingModal';
 import { BanNoticeCard } from './components/BanNoticeCard';
-import { LegalModal, LegalTab } from './components/LegalModal';
+import type { LegalTab } from './components/LegalModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ShareAppModal } from './components/ShareAppModal';
 import { WaveLoader } from './components/WaveLoader';
 import { SitePopupAdModal } from './components/SitePopupAdModal';
 import { SavedSection } from './components/SavedSection';
-import { EmergencyTab } from './components/EmergencyTab';
 import { NotificationsSection } from './components/NotificationsSection';
 import { GuideChatbotWidget } from './components/GuideChatbotWidget';
 import {
@@ -260,6 +273,7 @@ export default function App() {
     products: 0,
   });
   const profileReturnViewRef = useRef<AppView>('home');
+  const processedCheckoutsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     applyColorSchemeToDocument(activeColorSchemeId);
@@ -293,6 +307,15 @@ export default function App() {
 
   const [view, setView] = useState<AppView>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [mobileMenuOpen]);
   const [showPopupAd, setShowPopupAd] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem('8420_safety_popup_dismissed_v1') !== '1';
@@ -1210,6 +1233,9 @@ export default function App() {
     const providerId = params.get('providerId');
     const gatewayParam = params.get('gateway');
     if (paymentState === 'success' && checkoutId && providerId) {
+      if (processedCheckoutsRef.current.has(checkoutId)) return;
+      processedCheckoutsRef.current.add(checkoutId);
+
       fetch('/api/payments/verify-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1258,6 +1284,7 @@ export default function App() {
                 ...(resolvedPlan ? { subscriptionPlan: resolvedPlan } : {}),
                 ...(storedTermsConsent ? { termsConsent: storedTermsConsent } : {}),
               });
+              let receiptSaved = true;
               await createPaymentRecordInCloud({
                 providerId,
                 businessName: prov?.businessName || 'Local Business',
@@ -1273,14 +1300,20 @@ export default function App() {
                 status: 'completed',
                 checkoutId,
                 ...(storedTermsConsent ? { termsConsent: storedTermsConsent } : {}),
-              }).catch(() => {});
+              }).catch(() => {
+                receiptSaved = false;
+              });
               await refreshCloud(firebaseUser.uid, isAdmin);
-              setStatusBanner(
+              const baseMessage =
                 resolvedPlan?.planType === 'monthly_recurring'
                   ? `Payment verified! Monthly recurring subscription active (auto-debit day ${resolvedPlan.billingDayOfMonth || 1}).`
                   : monthsCovered > 1
                   ? `Payment verified! Your ${monthsCovered}-month advance listing is active until ${subEnd}.`
-                  : `Payment verified! Your listing is active until ${subEnd}.`
+                  : `Payment verified! Your listing is active until ${subEnd}.`;
+              setStatusBanner(
+                receiptSaved
+                  ? baseMessage
+                  : `${baseMessage} (Note: payment receipt log could not be saved — keep reference ${checkoutId}.)`
               );
             } else {
               setStatusBanner('Payment is still pending confirmation.');
@@ -1288,7 +1321,10 @@ export default function App() {
             window.history.replaceState({}, document.title, window.location.pathname);
           }
         )
-        .catch(() => {});
+        .catch(() => {
+          processedCheckoutsRef.current.delete(checkoutId);
+          setStatusBanner('Could not verify payment right now. Please refresh or contact support with your payment reference.');
+        });
     }
   }, [authReady, firebaseUser, isAdmin, refreshCloud, state.providers, state.subscriptionMonthlyPriceZar]);
 
@@ -1304,7 +1340,7 @@ export default function App() {
           : 'this app domain';
       setUnauthorizedDomainHost(currentHost);
       setCopiedDomainHost(false);
-      return `Google Sign-In is blocked because "${currentHost}" is not on the authorized domains allowlist for Firebase project ${FIREBASE_PROJECT_ID}. Every new agent/preview session creates a new domain URL — approve the Firebase setup prompt in chat or add "${currentHost}" under Firebase Console → Authentication → Settings → Authorized domains.`;
+      return `Google Sign-In is blocked on preview domain "${currentHost}". Open https://8420pages.web.app or add this host to Firebase Authorized domains.`;
     }
     setUnauthorizedDomainHost(null);
     if (code === 'auth/popup-blocked') {
@@ -1533,13 +1569,13 @@ export default function App() {
   }, [state.providers]);
 
   const allServiceCategories = useMemo(
-    () =>
-      mergeCategoryLists(
-        INITIAL_CATEGORIES,
-        state.categories,
-        liveProviders.map((p) => p.category)
-      ),
-    [state.categories, liveProviders]
+    () => mergeCategoryLists(INITIAL_CATEGORIES, state.categories),
+    [state.categories]
+  );
+
+  const fixedNonOtherServiceCategories = useMemo(
+    () => new Set(allServiceCategories.filter((c) => c !== 'Other Services')),
+    [allServiceCategories]
   );
 
   const visibleServiceCategories = useMemo(
@@ -1549,7 +1585,13 @@ export default function App() {
 
   const browsableProviders = useMemo(() => {
     const filtered = liveProviders.filter((p) => {
-      if (selectedCategories.length > 0 && !selectedCategories.includes(p.category)) return false;
+      if (selectedCategories.length > 0) {
+        const matchesDirect = selectedCategories.includes(p.category);
+        const matchesOtherFallback =
+          selectedCategories.includes('Other Services') &&
+          !fixedNonOtherServiceCategories.has(p.category);
+        if (!matchesDirect && !matchesOtherFallback) return false;
+      }
       if (ratingFilter === 'weekends') {
         if (p.workingSchedule) {
           const openSat = !p.workingSchedule.sat?.closed;
@@ -1613,7 +1655,14 @@ export default function App() {
           return a.provider.businessName.localeCompare(b.provider.businessName);
       }
     });
-  }, [liveProviders, selectedCategories, ratingFilter, serviceSort, state.reviews]);
+  }, [
+    liveProviders,
+    selectedCategories,
+    fixedNonOtherServiceCategories,
+    ratingFilter,
+    serviceSort,
+    state.reviews,
+  ]);
 
   useEffect(() => {
     setServicesPage(1);
@@ -1849,14 +1898,22 @@ export default function App() {
     });
 
     // Trigger optional SMS alert if Twilio/Clickatell is configured
-    fetch('/api/sms/notify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        phone: provider.phone,
-        message: `8420 Pages: New job request from ${activeCustomer.name} (${payload.customerArea}) for ${payload.serviceNeeded}.`,
-      }),
-    }).catch(() => {});
+    activeUser
+      .getIdToken()
+      .then((idToken) =>
+        fetch('/api/sms/notify', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            phone: provider.phone,
+            message: `8420 Pages: New job request from ${activeCustomer.name} (${payload.customerArea}) for ${payload.serviceNeeded}.`,
+          }),
+        })
+      )
+      .catch(() => {});
 
     const activeAdmin =
       Boolean(activeUser.emailVerified) &&
@@ -2416,31 +2473,31 @@ export default function App() {
           </div>
         </header>
       ) : (
-        <header className="bg-white border-b border-[#E5E3DC]">
-          {/* Row 1: Brand + Right Action Controls (zero overlap with nav tabs) */}
-          <div className="w-full max-w-6xl mx-auto px-4 h-[68px] md:h-[74px] flex items-center justify-between gap-2 md:gap-4">
-            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+        <header className="relative z-40 bg-white border-b border-[#E5E3DC]">
+          {/* Row 1: Brand + Right Action Controls (fitted cleanly on mobile 320px+) */}
+          <div className="w-full max-w-6xl mx-auto px-2.5 sm:px-4 h-14 md:h-[72px] flex items-center justify-between gap-1.5 sm:gap-2 md:gap-4">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((prev) => !prev)}
-                className="md:hidden min-h-[44px] min-w-[44px] rounded-xl border border-[#E5E3DC] bg-white flex items-center justify-center text-[#181A1B] cursor-pointer shrink-0"
+                className="md:hidden min-h-[38px] min-w-[38px] sm:min-h-[44px] sm:min-w-[44px] rounded-lg sm:rounded-xl border border-[#E5E3DC] bg-white flex items-center justify-center text-[#181A1B] cursor-pointer shrink-0"
                 aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
                 aria-expanded={mobileMenuOpen}
               >
-                {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+                {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
               </button>
               <button
                 type="button"
                 onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
-                className="inline-flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg md:text-xl font-bold tracking-tight text-[#181A1B] whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 sm:gap-2.5 font-display font-bold tracking-tight text-[#181A1B] min-w-0 cursor-pointer"
               >
                 <img
                   src="/assets/logo-8420-transparent.png"
                   alt="8420 Pages logo"
-                  className="w-10 h-10 sm:w-11 sm:h-11 object-contain shrink-0"
+                  className="w-7 h-7 sm:w-10 sm:h-10 object-contain shrink-0"
                 />
-                <div className="flex flex-col items-start leading-none">
-                  <span className="font-display text-base sm:text-lg md:text-xl font-extrabold tracking-tight text-[#181A1B]">
+                <div className="flex flex-col items-start leading-none min-w-0">
+                  <span className="font-display text-[13px] min-[380px]:text-sm sm:text-lg md:text-xl font-extrabold tracking-tight text-[#181A1B] truncate">
                     8420 PAGES
                   </span>
                   <span className="hidden sm:block text-[10px] font-semibold tracking-wider uppercase text-[#5E6266] mt-0.5">
@@ -2450,7 +2507,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2 shrink-0">
               <PWAInstallButton />
               {/* Persistent Top Notification Bell Widget */}
               <button
@@ -2458,7 +2515,7 @@ export default function App() {
                 onClick={() => navigateWithLoader('notifications', 'Opening Notifications...')}
                 aria-label={`Notifications (${unreadNotificationsCount} unread)`}
                 title="Open notifications & alerts"
-                className={`relative inline-flex items-center justify-center gap-1 min-h-[42px] px-2.5 rounded-lg md:rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                className={`relative inline-flex items-center justify-center gap-1 min-h-[36px] min-w-[36px] sm:min-h-[42px] px-2 sm:px-2.5 rounded-lg md:rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
                   view === 'notifications'
                     ? 'border-[#1B5E3F] bg-[#EEF5F0] text-[#1B5E3F]'
                     : 'border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#1B5E3F]'
@@ -2466,7 +2523,7 @@ export default function App() {
               >
                 <Bell className="w-4 h-4" />
                 {unreadNotificationsCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-[#DC2626] text-white text-[10px] font-bold leading-none tabular-nums">
+                  <span className="px-1 py-0.5 rounded-full bg-[#DC2626] text-white text-[10px] font-bold leading-none tabular-nums">
                     {unreadNotificationsCount}
                   </span>
                 )}
@@ -2474,7 +2531,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowShareModal(true)}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-2.5 md:px-3 py-1.5 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[36px] min-w-[36px] sm:min-h-[42px] px-2 md:px-3 py-1.5 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-[#181A1B] hover:border-[#181A1B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 title="Share link, download printable QR poster, or save to home screen"
               >
                 <QrCode className="w-4 h-4 text-[#1B5E3F]" />
@@ -2492,9 +2549,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowLoginModal(true)}
-                    className="inline-flex items-center justify-center min-h-[42px] px-3 md:px-3.5 py-1.5 rounded-lg md:rounded-xl bg-[#181A1B] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center min-h-[36px] sm:min-h-[42px] px-2 sm:px-3 md:px-3.5 py-1 sm:py-1.5 rounded-lg md:rounded-xl bg-[#181A1B] text-white text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer max-w-[96px] sm:max-w-none"
                   >
-                    {customer.name.split(' ')[0]} · Portals
+                    <span className="truncate sm:hidden">{customer.name.split(' ')[0]}</span>
+                    <span className="hidden sm:inline">{customer.name.split(' ')[0]} · Portals</span>
                   </button>
                 </>
               ) : (
@@ -2509,9 +2567,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowLoginModal(true)}
-                    className="min-h-[42px] px-3 md:px-4 py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[36px] sm:min-h-[42px] px-2.5 sm:px-3.5 md:px-4 py-1 sm:py-1.5 rounded-lg md:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1 md:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <LogIn className="w-4 h-4" />
+                    <LogIn className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     <span>Sign In</span>
                   </button>
                 </>
@@ -2639,14 +2697,19 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Clean Mobile Navigation Drawer */}
+          {/* Clean Mobile Navigation Overlay Drawer (isolated scroll — never reveals background page underneath) */}
           {mobileMenuOpen && (
-            <div className="md:hidden border-t border-[#E5E3DC] bg-white px-4 py-3 space-y-2">
-              <div className="grid grid-cols-1 gap-1.5 text-sm font-semibold">
+            <div
+              className="fixed inset-x-0 top-14 bottom-14 z-40 md:hidden bg-white border-t border-[#E5E3DC] overflow-y-auto overscroll-contain px-3 py-3"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Mobile menu"
+            >
+              <div className="grid grid-cols-1 gap-1.5 text-[13px] font-semibold">
                 <button
                   type="button"
                   onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
                 >
                   <span>Services Directory</span>
                   <Home size={16} className="text-[#1B5E3F]" />
@@ -2654,7 +2717,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateWithLoader('products', 'Opening Buy & Sell...')}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
                 >
                   <span>Buy &amp; Sell</span>
                   <ShoppingBag size={16} className="text-[#1B5E3F]" />
@@ -2662,7 +2725,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateWithLoader('emergency', 'Opening Emergency directory...')}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FEF2F2] border border-[#FECACA] text-[#7F1D1D] cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FEF2F2] border border-[#FECACA] text-[#7F1D1D] cursor-pointer"
                 >
                   <span>Emergency (Postmasburg 8420 &amp; SA)</span>
                   <Siren size={16} className="text-[#DC2626]" />
@@ -2670,7 +2733,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateWithLoader('notifications', 'Opening Notifications...')}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
                 >
                   <span>
                     Notifications{' '}
@@ -2681,7 +2744,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateWithLoader('saved', 'Opening Saved items...')}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
                 >
                   <span>Saved Profiles &amp; Numbers</span>
                   <Bookmark size={16} className="text-[#1B5E3F]" />
@@ -2689,7 +2752,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateWithLoader('messages', 'Opening Messages...')}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
                 >
                   <span>
                     Messages {unreadMessagesCount > 0 ? `(${unreadMessagesCount})` : ''}
@@ -2699,7 +2762,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateWithLoader('customer', 'Opening My Bookings...')}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
                 >
                   <span>My Bookings</span>
                   <ClipboardList size={16} className="text-[#1B5E3F]" />
@@ -2707,7 +2770,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateWithLoader('provider', 'Opening Business Portal...')}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#FAF9F6] text-[#181A1B] cursor-pointer"
                 >
                   <span>Business Portal</span>
                   <Store size={16} className="text-[#1B5E3F]" />
@@ -2718,7 +2781,7 @@ export default function App() {
                     setMobileMenuOpen(false);
                     handleAddMyServicesClick();
                   }}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#1B5E3F] text-white cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#1B5E3F] text-white cursor-pointer"
                 >
                   <span>List Your Business</span>
                   <Plus size={16} />
@@ -2727,7 +2790,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => navigateWithLoader('admin', 'Opening Owner Admin...')}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#181A1B] text-white cursor-pointer"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl text-left flex items-center justify-between bg-[#181A1B] text-white cursor-pointer"
                   >
                     <span>Owner Admin</span>
                     <Shield size={16} />
@@ -2739,7 +2802,12 @@ export default function App() {
         </header>
       )}
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 py-6 space-y-5 md:space-y-6">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-4 py-3.5 sm:py-6 space-y-4 md:space-y-6">
+        <React.Suspense
+          fallback={
+            <div className="py-12 text-center text-sm text-[#5E6266]">Loading...</div>
+          }
+        >
         {/* Account & Cloud Status Toolbar (shown when signed in or inside private portals) */}
         {authReady && (firebaseUser || isBusinessPortal || isOwnerPortal) && (
           <div className="bg-white rounded-2xl border border-[#E5E3DC] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2811,6 +2879,7 @@ export default function App() {
 
         {statusBanner && (() => {
           const isWarningBanner =
+            statusBanner.includes('Authorized domains') ||
             statusBanner.includes('authorized domains') ||
             statusBanner.includes('not authorized') ||
             statusBanner.includes('blocked') ||
@@ -2818,7 +2887,7 @@ export default function App() {
             statusBanner.includes('Blocked');
           return (
             <div
-              className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-sm font-medium ${
+              className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs sm:text-sm font-medium ${
                 isWarningBanner
                   ? 'bg-[#FEF2F2] border-[#FECACA] text-[#7F1D1D]'
                   : 'bg-[#EEF5F0] border-[#C6DFCD] text-[#1B5E3F]'
@@ -2826,25 +2895,29 @@ export default function App() {
             >
               <div className="flex items-start gap-2 min-w-0 flex-1">
                 {isWarningBanner && (
-                  <AlertTriangle size={17} className="text-[#DC2626] shrink-0 mt-0.5" />
+                  <AlertTriangle size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
                 )}
-                <span>{statusBanner}</span>
+                <span className="break-words [overflow-wrap:anywhere] min-w-0">
+                  {statusBanner}
+                </span>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {unauthorizedDomainHost && statusBanner.includes('authorized domains') && (
-                  <button
-                    type="button"
-                    onClick={handleCopyUnauthorizedDomain}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-[#FECACA] text-xs font-semibold text-[#7F1D1D] hover:bg-[#FEE2E2] cursor-pointer"
-                  >
-                    {copiedDomainHost ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedDomainHost ? 'Domain Copied' : 'Copy Domain'}</span>
-                  </button>
-                )}
+              <div className="flex flex-wrap items-center gap-2 sm:shrink-0 pl-6 sm:pl-0">
+                {unauthorizedDomainHost &&
+                  (statusBanner.includes('Authorized domains') ||
+                    statusBanner.includes('authorized domains')) && (
+                    <button
+                      type="button"
+                      onClick={handleCopyUnauthorizedDomain}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#FECACA] text-xs font-semibold text-[#7F1D1D] hover:bg-[#FEE2E2] cursor-pointer whitespace-nowrap"
+                    >
+                      {copiedDomainHost ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{copiedDomainHost ? 'Domain Copied' : 'Copy Domain'}</span>
+                    </button>
+                  )}
                 <button
                   type="button"
                   onClick={() => setStatusBanner('')}
-                  className="text-xs underline cursor-pointer shrink-0"
+                  className="text-xs underline cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   Dismiss
                 </button>
@@ -2867,26 +2940,26 @@ export default function App() {
                 aria-hidden="true"
               />
 
-              <div className="relative z-10 p-4 sm:p-6 md:px-8 md:py-7 space-y-3.5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <p className="text-xs sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
+              <div className="relative z-10 p-3.5 sm:p-6 md:px-8 md:py-7 space-y-2.5 sm:space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] sm:text-sm font-semibold text-[#E2F4EA] drop-shadow-xs">
                     Postmasburg (8420) Trade Directory · Northern Cape
                   </p>
                   <button
                     type="button"
                     onClick={handleAddMyServicesClick}
-                    className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
+                    className="w-fit sm:w-auto min-h-[34px] sm:min-h-[42px] px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm border border-white/20"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     <span>Add My Services</span>
                   </button>
                 </div>
 
-                <div className="w-full md:max-w-[65%] space-y-2.5">
-                  <h1 className="font-display text-xl sm:text-3xl md:text-[2.15rem] font-bold text-white leading-[1.13] [text-wrap:balance] drop-shadow-sm">
+                <div className="w-full md:max-w-[65%] space-y-2 sm:space-y-2.5">
+                  <h1 className="font-display text-lg sm:text-3xl md:text-[2.15rem] font-bold text-white leading-[1.15] [text-wrap:balance] drop-shadow-sm">
                     Find trusted local help in Postmasburg
                   </h1>
-                  <p className="text-xs sm:text-sm text-white/90 leading-snug max-w-xl drop-shadow-xs">
+                  <p className="text-[11px] sm:text-sm text-white/90 leading-snug max-w-xl drop-shadow-xs">
                     Describe what you need in plain words — we check local services, price lists,
                     and verified customer reviews.
                   </p>
@@ -2896,18 +2969,18 @@ export default function App() {
                       e.preventDefault();
                       runSearch(searchInput);
                     }}
-                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1"
+                    className="flex items-center gap-1.5 bg-white rounded-xl p-1 border border-white/30 shadow-sm max-w-xl"
                   >
-                    <div className="flex-1 flex items-center gap-2 px-3 rounded-xl bg-white border border-white/30 shadow-sm min-w-0">
+                    <div className="flex-1 flex items-center gap-1.5 pl-2 min-w-0">
                       <Search className="w-4 h-4 text-[#5E6266] shrink-0" />
                       <input
                         ref={heroSearchInputRef}
                         type="text"
                         value={searchInput}
                         onChange={(e) => setSearchInput(e.target.value)}
-                        placeholder="e.g. my geyser is leaking, electricity, motor..."
+                        placeholder="Search geyser, bakkie, electrical..."
                         aria-label="Search local services"
-                        className="w-full min-h-[44px] text-sm text-[#181A1B] placeholder:text-[#6E7378] focus:outline-none bg-transparent min-w-0"
+                        className="w-full min-h-[36px] sm:min-h-[42px] text-xs sm:text-sm text-[#181A1B] placeholder:text-[#6E7378] focus:outline-none bg-transparent min-w-0"
                       />
                       {searchInput && (
                         <button
@@ -2917,7 +2990,7 @@ export default function App() {
                             setSearchResult(null);
                             setSearchError('');
                           }}
-                          className="min-h-[34px] min-w-[34px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
+                          className="min-h-[30px] min-w-[30px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
                           aria-label="Clear search"
                         >
                           <X className="w-4 h-4" />
@@ -2927,20 +3000,20 @@ export default function App() {
                     <button
                       type="submit"
                       disabled={searching}
-                      className="w-full sm:w-auto min-h-[44px] px-5 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+                      className="min-h-[34px] sm:min-h-[40px] px-3 sm:px-4 py-1.5 rounded-lg bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <Search className="w-4 h-4" />
-                      <span>{searching ? `Searching (${searchProgress}%)...` : 'Find Help'}</span>
+                      <Search className="w-3.5 h-3.5 hidden sm:inline" />
+                      <span>{searching ? `${searchProgress}%` : 'Find Help'}</span>
                     </button>
                   </form>
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 pt-0.5">
                     {QUICK_SEARCH_EXAMPLES.map((example) => (
                       <button
                         key={example}
                         type="button"
                         onClick={() => runSearch(example)}
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#071B30]/60 hover:bg-[#1B5E3F] text-white text-xs font-medium border border-white/25 backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer"
+                        className="min-h-[28px] sm:min-h-[32px] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-[#071B30]/60 hover:bg-[#1B5E3F] text-white text-[11px] sm:text-xs font-medium border border-white/25 backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer"
                       >
                         {example}
                       </button>
@@ -3214,7 +3287,12 @@ export default function App() {
                           </p>
                         ) : (
                           visibleServiceCategories.map((cat) => {
-                            const count = liveProviders.filter((p) => p.category === cat).length;
+                            const count = liveProviders.filter((p) =>
+                              cat === 'Other Services'
+                                ? p.category === 'Other Services' ||
+                                  !fixedNonOtherServiceCategories.has(p.category)
+                                : p.category === cat
+                            ).length;
                             const checked = selectedCategories.includes(cat);
                             const CatIcon = getCategoryIcon(cat);
                             return (
@@ -4003,6 +4081,7 @@ export default function App() {
             }}
           />
         )}
+        </React.Suspense>
       </main>
 
       <footer className="border-t border-[#E5E3DC] bg-white py-6 px-4 text-xs text-[#5E6266]">
@@ -4011,10 +4090,10 @@ export default function App() {
             <p className="font-medium text-[#181A1B]">
               8420 PAGES · Local Trade Directory &amp; Noticeboard for Postmasburg, Northern Cape ·{' '}
               <a
-                href="mailto:support@8420pages.co.za"
+                href="mailto:mypostcodepages@gmail.com"
                 className="text-[#1B5E3F] underline underline-offset-4"
               >
-                support@8420pages.co.za
+                mypostcodepages@gmail.com
               </a>
             </p>
             <div className="flex flex-wrap items-center gap-4">
@@ -4194,26 +4273,30 @@ export default function App() {
             </div>
 
             {loginModalError && (
-              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] leading-relaxed space-y-2">
-                <div className="flex items-start gap-2">
+              <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] leading-relaxed space-y-2">
+                <div className="flex items-start gap-2 min-w-0">
                   <AlertTriangle size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
-                  <span>{loginModalError}</span>
+                  <span className="break-words [overflow-wrap:anywhere] min-w-0">
+                    {loginModalError}
+                  </span>
                 </div>
-                {unauthorizedDomainHost && loginModalError.includes('authorized domains') && (
-                  <div className="flex items-center justify-between gap-2 pt-1 pl-6">
-                    <code className="text-[11px] bg-white/80 border border-[#FECACA] px-2 py-0.5 rounded truncate max-w-[230px]">
-                      {unauthorizedDomainHost}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={handleCopyUnauthorizedDomain}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#FECACA] text-[11px] font-semibold text-[#7F1D1D] hover:bg-[#FEE2E2] cursor-pointer shrink-0"
-                    >
-                      {copiedDomainHost ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedDomainHost ? 'Copied' : 'Copy Domain'}</span>
-                    </button>
-                  </div>
-                )}
+                {unauthorizedDomainHost &&
+                  (loginModalError.includes('Authorized domains') ||
+                    loginModalError.includes('authorized domains')) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 pl-6">
+                      <code className="text-[11px] bg-white/80 border border-[#FECACA] px-2 py-0.5 rounded truncate max-w-[210px]">
+                        {unauthorizedDomainHost}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopyUnauthorizedDomain}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#FECACA] text-[11px] font-semibold text-[#7F1D1D] hover:bg-[#FEE2E2] cursor-pointer shrink-0"
+                      >
+                        {copiedDomainHost ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedDomainHost ? 'Copied' : 'Copy Domain'}</span>
+                      </button>
+                    </div>
+                  )}
               </div>
             )}
 
@@ -4369,14 +4452,6 @@ export default function App() {
               contextTitle: p.businessName,
             })
           }
-          onFlagProvider={(p) =>
-            setFlagTarget({
-              targetType: 'provider',
-              targetId: p.id,
-              targetName: p.businessName,
-              targetOwnerUid: p.ownerUid,
-            })
-          }
         />
       )}
 
@@ -4417,14 +4492,6 @@ export default function App() {
           onNavigateProduct={handleNavigateProduct}
           onOpenFullProfile={handleOpenProductProfile}
           onClose={() => setSelectedProduct(null)}
-          onFlagProduct={(prod) =>
-            setFlagTarget({
-              targetType: 'product',
-              targetId: prod.id,
-              targetName: prod.title,
-              targetOwnerUid: prod.sellerUid,
-            })
-          }
         />
       )}
 
@@ -4476,11 +4543,14 @@ export default function App() {
       />
 
       {legalTab && (
-        <LegalModal
-          activeTab={legalTab}
-          onChangeTab={(nextTab) => openLegalPage(nextTab)}
-          onClose={closeLegalPage}
-        />
+        <React.Suspense fallback={null}>
+          <LegalModal
+            activeTab={legalTab}
+            monthlyPriceZar={state.subscriptionMonthlyPriceZar}
+            onChangeTab={(nextTab) => openLegalPage(nextTab)}
+            onClose={closeLegalPage}
+          />
+        </React.Suspense>
       )}
       {showShareModal && (
         <ShareAppModal onClose={() => setShowShareModal(false)} />

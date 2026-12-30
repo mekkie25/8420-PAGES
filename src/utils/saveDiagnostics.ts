@@ -281,5 +281,5 @@ export function buildSupportMailtoHref(
     .filter(Boolean)
     .join('\n');
 
-  return `mailto:support@8420pages.co.za?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return `mailto:mypostcodepages@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }

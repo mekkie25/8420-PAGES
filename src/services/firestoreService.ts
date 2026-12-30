@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -24,6 +25,7 @@ import {
   mergeCategoryLists,
 } from '../data/seedData';
 import { checkProhibitedContent } from '../utils/contentModeration';
+import { extractProductSpecsSearchText, sanitizeProductSpecs } from '../utils/productSpecs';
 import { computeBanLockId, normalizePhoneDigits, sha256Hex } from '../utils/saIdValidator';
 import { normalizeColorSchemeId } from '../utils/themeSchemes';
 import type {
@@ -50,6 +52,7 @@ import type {
   OpenTownRequest,
   PaymentRecord,
   ProductCondition,
+  ProductSpecs,
   ProductWatchAlert,
   ProfileSectionConfig,
   ProviderProfile,
@@ -341,6 +344,18 @@ function sanitizeServicesList(raw?: ProviderProfile['services']): ServiceItem[] 
     }
     if (typeof s?.description === 'string' && s.description.trim()) {
       item.description = s.description.trim().slice(0, 400);
+    }
+    if (typeof s?.imageUrl === 'string' && s.imageUrl.trim()) {
+      item.imageUrl = s.imageUrl.trim().slice(0, 45000);
+    }
+    if (typeof s?.servesLabel === 'string' && s.servesLabel.trim()) {
+      item.servesLabel = s.servesLabel.trim().slice(0, 60);
+    }
+    if (typeof s?.allergens === 'string' && s.allergens.trim()) {
+      item.allergens = s.allergens.trim().slice(0, 140);
+    }
+    if (typeof s?.dietaryNotes === 'string' && s.dietaryNotes.trim()) {
+      item.dietaryNotes = s.dietaryNotes.trim().slice(0, 100);
     }
     return item;
   });
@@ -1224,6 +1239,8 @@ function mapProductDoc(raw: Record<string, unknown>, id: string): MarketplacePro
     typeof raw.previousPriceZar === 'number' && Number.isFinite(raw.previousPriceZar)
       ? Math.max(0, Math.round(raw.previousPriceZar))
       : 0;
+  const rawCat = String(raw.category || 'Other');
+  const cleanSpecs = sanitizeProductSpecs(raw.specs, rawCat);
   return {
     id,
     sellerUid: String(raw.sellerUid || ''),
@@ -1238,11 +1255,12 @@ function mapProductDoc(raw: Record<string, unknown>, id: string): MarketplacePro
     title: String(raw.title || ''),
     priceZar,
     ...(rawPrev > 0 && rawPrev !== priceZar ? { previousPriceZar: rawPrev } : {}),
-    category: String(raw.category || 'Other'),
+    category: rawCat,
     condition: cond,
     area: String(raw.area || 'Postmasburg'),
     description: String(raw.description || ''),
     photos: Array.isArray(raw.photos) ? (raw.photos as string[]) : [],
+    ...(cleanSpecs ? { specs: cleanSpecs } : {}),
     status: raw.status === 'sold' ? 'sold' : 'available',
     ...(raw.hiddenFromPublic === true ? { hiddenFromPublic: true } : {}),
     createdAt: tsToDateStr(raw.createdAt),
@@ -1882,10 +1900,7 @@ export async function loadMarketplaceFromCloud(options: {
 
     return {
       seeded: false,
-      categories: mergeCategoryLists(
-        INITIAL_MARKETPLACE_STATE.categories,
-        mergedPreSeedProviders.map((p) => p.category)
-      ),
+      categories: mergeCategoryLists(INITIAL_MARKETPLACE_STATE.categories),
       categoryDocs: [],
       providers: mergedPreSeedProviders,
       reviews: INITIAL_MARKETPLACE_STATE.reviews,
@@ -2127,8 +2142,7 @@ export async function loadMarketplaceFromCloud(options: {
   const providersList = Array.from(providerMap.values());
   const mergedCategories = mergeCategoryLists(
     categoryDocs.map((c) => c.name),
-    INITIAL_CATEGORIES,
-    providersList.map((p) => p.category)
+    INITIAL_CATEGORIES
   );
 
   const deletedSampleIds = readDeletedSampleProductIds();
@@ -2216,7 +2230,10 @@ export async function createProviderInCloud(
     {
       label: 'services',
       text: (data.services || [])
-        .map((s) => `${s.name || ''} ${s.subCategory || ''} ${s.description || ''}`)
+        .map(
+          (s) =>
+            `${s.name || ''} ${s.subCategory || ''} ${s.description || ''} ${s.servesLabel || ''} ${s.allergens || ''} ${s.dietaryNotes || ''}`
+        )
         .join(' '),
     },
   ]);
@@ -2301,7 +2318,7 @@ export async function createProviderInCloud(
       if (pLock.exists()) {
         if (String(pLock.data().ownerUid || '') !== ownerUid) {
           throw new Error(
-            'An account with this cellphone number is already registered on 8420 PAGES. Please sign in with that account or contact support@8420pages.co.za.'
+            'An account with this cellphone number is already registered on 8420 PAGES. Please sign in with that account or contact mypostcodepages@gmail.com.'
           );
         }
         writePhoneLock = false;
@@ -2522,7 +2539,10 @@ export async function updateProviderInCloud(
     {
       label: 'services',
       text: (updates.services || [])
-        .map((s) => `${s.name || ''} ${s.subCategory || ''} ${s.description || ''}`)
+        .map(
+          (s) =>
+            `${s.name || ''} ${s.subCategory || ''} ${s.description || ''} ${s.servesLabel || ''} ${s.allergens || ''} ${s.dietaryNotes || ''}`
+        )
         .join(' '),
     },
   ]);
@@ -3080,6 +3100,7 @@ export async function createProductInCloud(
     area: string;
     description: string;
     photos: string[];
+    specs?: ProductSpecs;
     contactStartTime?: string;
     contactEndTime?: string;
     allowInAppChat?: boolean;
@@ -3090,14 +3111,20 @@ export async function createProductInCloud(
   }
 ): Promise<MarketplaceProduct> {
   const cleanCondition = (String(data.condition || '').trim() || 'Good Used').slice(0, 40);
+  const cleanCategory = (data.category.trim() || 'Other').slice(0, 60);
+  const cleanSpecs = sanitizeProductSpecs(data.specs, cleanCategory);
+  const specsText = [extractProductSpecsSearchText(cleanSpecs), cleanSpecs?.externalUrl || '']
+    .filter(Boolean)
+    .join(' ');
   const mod = checkProhibitedContent([
     { label: 'title', text: data.title },
-    { label: 'category', text: data.category },
+    { label: 'category', text: cleanCategory },
     { label: 'condition', text: cleanCondition },
     { label: 'area', text: data.area },
     { label: 'description', text: data.description },
     { label: 'sellerName', text: data.sellerName },
     { label: 'contactInstructions', text: data.contactInstructions || '' },
+    ...(specsText ? [{ label: 'specs', text: specsText }] : []),
   ]);
   if (!mod.allowed) {
     throw new Error(mod.reason || 'This item cannot be listed under Restriction Mode.');
@@ -3128,11 +3155,12 @@ export async function createProductInCloud(
     ...(cleanPrevPrice > 0 && cleanPrevPrice !== cleanPrice
       ? { previousPriceZar: cleanPrevPrice }
       : {}),
-    category: (data.category.trim() || 'Other').slice(0, 60),
+    category: cleanCategory,
     condition: cleanCondition,
     area: (data.area.trim() || 'Postmasburg').slice(0, 80),
     description: data.description.trim().slice(0, 1000),
     photos: cleanPhotos,
+    ...(cleanSpecs ? { specs: cleanSpecs } : {}),
     status: 'available' as const,
     hiddenFromPublic: false,
     ...(data.contactStartTime ? { contactStartTime: data.contactStartTime.slice(0, 10) } : {}),
@@ -3170,6 +3198,7 @@ export async function updateProductInCloud(
     area: string;
     description: string;
     photos: string[];
+    specs?: ProductSpecs;
     contactStartTime?: string;
     contactEndTime?: string;
     allowInAppChat?: boolean;
@@ -3180,14 +3209,20 @@ export async function updateProductInCloud(
   }
 ): Promise<Partial<MarketplaceProduct>> {
   const cleanCondition = (String(data.condition || '').trim() || 'Good Used').slice(0, 40);
+  const cleanCategory = (data.category.trim() || 'Other').slice(0, 60);
+  const cleanSpecs = sanitizeProductSpecs(data.specs, cleanCategory);
+  const specsText = [extractProductSpecsSearchText(cleanSpecs), cleanSpecs?.externalUrl || '']
+    .filter(Boolean)
+    .join(' ');
   const mod = checkProhibitedContent([
     { label: 'title', text: data.title },
-    { label: 'category', text: data.category },
+    { label: 'category', text: cleanCategory },
     { label: 'condition', text: cleanCondition },
     { label: 'area', text: data.area },
     { label: 'description', text: data.description },
     { label: 'sellerName', text: data.sellerName },
     { label: 'contactInstructions', text: data.contactInstructions || '' },
+    ...(specsText ? [{ label: 'specs', text: specsText }] : []),
   ]);
   if (!mod.allowed) {
     throw new Error(mod.reason || 'This item cannot be saved under Restriction Mode.');
@@ -3216,11 +3251,12 @@ export async function updateProductInCloud(
     title: data.title.trim().slice(0, 120),
     priceZar: cleanPrice,
     previousPriceZar: cleanPrevPrice,
-    category: (data.category.trim() || 'Other').slice(0, 60),
+    category: cleanCategory,
     condition: cleanCondition,
     area: (data.area.trim() || 'Postmasburg').slice(0, 80),
     description: data.description.trim().slice(0, 1000),
     photos: cleanPhotos,
+    specs: cleanSpecs ? cleanSpecs : deleteField(),
     contactStartTime: (data.contactStartTime || '').slice(0, 10),
     contactEndTime: (data.contactEndTime || '').slice(0, 10),
     allowInAppChat: data.allowInAppChat !== false,
@@ -3245,11 +3281,12 @@ export async function updateProductInCloud(
     title: String(patch.title),
     priceZar: cleanPrice,
     previousPriceZar: cleanPrevPrice > 0 ? cleanPrevPrice : undefined,
-    category: String(patch.category),
+    category: cleanCategory,
     condition: cleanCondition,
     area: String(patch.area),
     description: String(patch.description),
     photos: cleanPhotos,
+    specs: cleanSpecs,
     contactStartTime: String(patch.contactStartTime || ''),
     contactEndTime: String(patch.contactEndTime || ''),
     allowInAppChat: Boolean(patch.allowInAppChat),

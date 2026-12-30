@@ -22,6 +22,10 @@ export interface ServiceItem {
   maxQty?: number;
   packSummary?: string;
   description?: string;
+  imageUrl?: string;
+  servesLabel?: string;
+  allergens?: string;
+  dietaryNotes?: string;
 }
 
 export interface PortfolioPhoto {
@@ -339,6 +343,38 @@ export type ProductCondition =
   | 'For Parts / Damaged'
   | (string & {});
 
+export interface ProductSpecs {
+  // Vehicles & Parts / Bicycles & Motorcycles
+  vehicleMake?: string;
+  vehicleModel?: string;
+  vehicleYear?: number;
+  vehicleMileageKm?: number;
+  vehicleBodyType?: string;
+  vehicleTransmission?: string;
+  vehicleFuelType?: string;
+  vehiclePapersUpToDate?: string;
+  vehicleServiceHistory?: string;
+  vehicleSaleOption?: string;
+
+  // Clothing & Kids / Baby & Nursery
+  clothingTarget?: string;
+  clothingType?: string;
+  clothingSize?: string;
+  clothingBrand?: string;
+  clothingColour?: string;
+
+  // Property & Rentals
+  propertyListingType?: string;
+  propertyType?: string;
+  propertyBedrooms?: number;
+  propertyBathrooms?: number;
+  propertyParking?: string;
+  propertyFurnished?: string;
+  propertyUtilities?: string;
+  propertyPetFriendly?: string;
+  externalUrl?: string;
+}
+
 export interface MarketplaceProduct {
   id: string;
   sellerUid: string;
@@ -364,6 +400,7 @@ export interface MarketplaceProduct {
   allowWhatsApp?: boolean;
   allowEmail?: boolean;
   contactInstructions?: string;
+  specs?: ProductSpecs;
 }
 
 export interface SellerReview {

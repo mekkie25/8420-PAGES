@@ -12,6 +12,7 @@
 9. **Business Deletion Audit & Subcollection Ownership**: `/providers/{providerId}` deletion is restricted to `existing().ownerUid == request.auth.uid` or admins, and requires a logged reason under `/deletedBusinesses/{recordId}`. Overflow price list attachments under `/providers/{providerId}/priceListFiles/{fileId}` allow writes strictly by the matching provider owner or admins, and public reads only when the parent listing is `'approved'` and `'active'`.
 10. **Non-Enumerable Hashed BanLocks**: Suspended accounts create deterministic SHA-256 locks under `/banLocks/{lockId}` containing zero PII (`email`, `phone`, `SA ID`), supporting exact `get()` checks without ever allowing `list()` enumeration. Plaintext 13-digit SA IDs are never stored in Firestore or browser storage; only `idNumberHash` and `idNumberMasked` are persisted on `/providers/{providerId}`.
 11. **Ban Appeal Progression**: Banned users can only create `/banAppeals/{appealId}` with `uid == request.auth.uid`, `status == 'open'`, and no `adminNote`. Only verified admins can resolve appeals (`'reinstated'` or `'rejected'`) and write/lift `/bans/{banId}` or `/banLocks/{lockId}`.
+12. **Bounded Marketplace Product Specs**: Optional `specs` map on `/products/{productId}` strictly enforces `hasOnly` across the 24 allowed Vehicle, Clothing, and Property keys, string `.size()` bounds, integer ranges (`vehicleYear` 1950–2035, `vehicleMileageKm` 0–2000000, `propertyBedrooms`/`propertyBathrooms` 0–50), and `externalUrl` length `<= 240`.
 
 ## 2. The "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
 1. **Shadow Admin Claim**: User writes `{ uid: auth.uid, displayName: "Betsie", area: "Newton", isAdmin: true, ... }` to `/users/{uid}`.
@@ -31,4 +32,5 @@
 15. **BanLock Enumeration**: Any user attempts `list()` on `/banLocks`.
 16. **Self-Reinstatement / Unauthorized Ban**: Suspended user updates `/banAppeals/{appealId}` setting `status: "reinstated"` or writes `/bans/{banId}`.
 17. **Non-Owner Price File Injection**: Signed-in User B attempts to write `/providers/provOwner/priceListFiles/{fileId}`.
+18. **Unbounded / Unknown Product Specs Poisoning**: Seller writes `/products/{productId}` with arbitrary keys inside `specs`, out-of-range `vehicleYear`, or oversized `externalUrl`.
 

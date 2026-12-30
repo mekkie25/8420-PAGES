@@ -15,11 +15,12 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={install}
-        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#EEF5F0] border border-[#1B5E3F]/30 text-[#1B5E3F] hover:bg-[#DFECE3] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex items-center gap-1 sm:gap-1.5 min-h-[36px] sm:min-h-[40px] px-2 sm:px-3.5 py-1.5 sm:py-2 rounded-lg sm:rounded-xl bg-[#EEF5F0] border border-[#1B5E3F]/30 text-[#1B5E3F] hover:bg-[#DFECE3] text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         title="Save 8420 Pages to your phone or computer home screen"
       >
-        <Download size={15} />
-        <span>Install App</span>
+        <Download size={14} className="shrink-0" />
+        <span className="sm:hidden">Install</span>
+        <span className="hidden sm:inline">Install App</span>
       </button>
     );
   }
@@ -30,11 +31,12 @@ export const PWAInstallButton: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl bg-[#EEF5F0] border border-[#1B5E3F]/30 text-[#1B5E3F] hover:bg-[#DFECE3] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1 sm:gap-1.5 min-h-[36px] sm:min-h-[40px] px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg sm:rounded-xl bg-[#EEF5F0] border border-[#1B5E3F]/30 text-[#1B5E3F] hover:bg-[#DFECE3] text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           title="Save 8420 Pages to your iPhone or iPad Home Screen"
         >
-          <Smartphone size={15} />
-          <span>Save App</span>
+          <Smartphone size={14} className="shrink-0" />
+          <span className="sm:hidden">Save</span>
+          <span className="hidden sm:inline">Save App</span>
         </button>
 
         {showIOSGuide && (

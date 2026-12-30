@@ -8,7 +8,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Flag,
+  ExternalLink,
   Layers,
   MapPin,
   Maximize2,
@@ -19,6 +19,13 @@ import {
 } from 'lucide-react';
 import { MarketplaceProduct, SellerReview } from '../types';
 import { formatZarPrice } from './ProductsMarketplace';
+import { PRODUCT_CATEGORIES } from '../data/seedData';
+import { getProductSpecRows } from '../utils/productSpecs';
+import { sanitizeExternalWebsiteUrl } from '../utils/contactAvailability';
+
+const FIXED_NON_OTHER_PRODUCT_CATEGORIES = new Set(
+  PRODUCT_CATEGORIES.filter((c) => c !== 'Other')
+);
 
 interface ProductDetailModalProps {
   product: MarketplaceProduct;
@@ -33,7 +40,6 @@ interface ProductDetailModalProps {
   onNavigateProduct: (product: MarketplaceProduct) => void;
   onOpenFullProfile: (product: MarketplaceProduct) => void;
   onClose: () => void;
-  onFlagProduct: (product: MarketplaceProduct) => void;
 }
 
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
@@ -49,7 +55,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onNavigateProduct,
   onOpenFullProfile,
   onClose,
-  onFlagProduct,
 }) => {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
@@ -67,11 +72,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     [allProducts, product.id]
   );
 
-  // Available categories that have at least 1 listing for quick category swiping
+  // Available fixed categories that have at least 1 listing for quick category swiping
   const categoriesWithCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const item of publicProducts) {
-      map.set(item.category, (map.get(item.category) || 0) + 1);
+      const displayCat = FIXED_NON_OTHER_PRODUCT_CATEGORIES.has(item.category)
+        ? item.category
+        : 'Other';
+      map.set(displayCat, (map.get(displayCat) || 0) + 1);
     }
     return Array.from(map.entries()).map(([name, count]) => ({ name, count }));
   }, [publicProducts]);
@@ -79,7 +87,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   // Sequence of products to swipe through based on selected scope ('All' or specific category)
   const swipeList = useMemo(() => {
     if (swipeCategory === 'All') return publicProducts;
-    const catItems = publicProducts.filter((p) => p.category === swipeCategory);
+    const catItems = publicProducts.filter((p) =>
+      swipeCategory === 'Other'
+        ? p.category === 'Other' || !FIXED_NON_OTHER_PRODUCT_CATEGORIES.has(p.category)
+        : p.category === swipeCategory
+    );
     return catItems.length > 0 ? catItems : publicProducts;
   }, [publicProducts, swipeCategory]);
 
@@ -168,6 +180,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   const activePhoto = !imgFailed ? product.photos[selectedIdx] || product.photos[0] : '';
   const isSold = product.status === 'sold';
+  const specRows = useMemo(() => getProductSpecRows(product), [product]);
+  const externalListingHref = useMemo(
+    () => sanitizeExternalWebsiteUrl(product.specs?.externalUrl),
+    [product.specs?.externalUrl]
+  );
 
   return (
     <div
@@ -518,6 +535,32 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </div>
                 </div>
 
+                {/* Structured Specs for Vehicles, Clothing, or Property */}
+                {specRows.length > 0 && (
+                  <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-[#FAF9F6] border border-[#E5E3DC]">
+                    {specRows.slice(0, 6).map((row) => (
+                      <div key={row.label} className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-[#5E6266] truncate">
+                          {row.label}
+                        </p>
+                        <p className="text-xs font-semibold text-[#181A1B] truncate">{row.value}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {externalListingHref && (
+                  <a
+                    href={externalListingHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-[#1B5E3F] bg-[#EEF5F0] hover:bg-[#DFECE3] text-xs font-semibold text-[#1B5E3F] inline-flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink size={14} />
+                    <span>Open External Listing / Booking Link</span>
+                  </a>
+                )}
+
                 {/* Short Description */}
                 <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3] text-sm text-[#2D3134] leading-relaxed">
                   <p className="line-clamp-4">{product.description}</p>
@@ -555,14 +598,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   Open the full profile page to see complete product details, seller profile, seller
                   reviews, and contact options.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onFlagProduct(product)}
-                  className="text-xs font-semibold text-[#5E6266] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Flag size={13} />
-                  <span>Flag / Report item</span>
-                </button>
               </div>
             </div>
           </div>

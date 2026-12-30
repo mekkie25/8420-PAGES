@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  ExternalLink,
   Eye,
   EyeOff,
   Flag,
@@ -37,6 +38,13 @@ import {
 import { formatZarPrice } from './ProductsMarketplace';
 import { ContactOptionsPanel } from './ContactOptionsPanel';
 import { SafetyNoticeBanner } from './SafetyNoticeBanner';
+import { PRODUCT_CATEGORIES } from '../data/seedData';
+import { getProductSpecRows } from '../utils/productSpecs';
+import { sanitizeExternalWebsiteUrl } from '../utils/contactAvailability';
+
+const FIXED_NON_OTHER_PRODUCT_CATEGORIES = new Set(
+  PRODUCT_CATEGORIES.filter((c) => c !== 'Other')
+);
 
 type ProductProfileTab = 'details' | 'contact' | 'seller' | 'reviews';
 
@@ -139,11 +147,14 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
     [allProducts, product.id]
   );
 
-  // Categories available in Buy & Sell right now for swiping
+  // Fixed categories available in Buy & Sell right now for swiping
   const categoriesWithCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const item of visibleSwipeProducts) {
-      map.set(item.category, (map.get(item.category) || 0) + 1);
+      const displayCat = FIXED_NON_OTHER_PRODUCT_CATEGORIES.has(item.category)
+        ? item.category
+        : 'Other';
+      map.set(displayCat, (map.get(displayCat) || 0) + 1);
     }
     return Array.from(map.entries()).map(([name, count]) => ({ name, count }));
   }, [visibleSwipeProducts]);
@@ -151,7 +162,11 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
   // Swipe sequence across all products or strictly inside chosen category
   const swipeList = useMemo(() => {
     if (swipeCategory === 'All') return visibleSwipeProducts;
-    const catItems = visibleSwipeProducts.filter((p) => p.category === swipeCategory);
+    const catItems = visibleSwipeProducts.filter((p) =>
+      swipeCategory === 'Other'
+        ? p.category === 'Other' || !FIXED_NON_OTHER_PRODUCT_CATEGORIES.has(p.category)
+        : p.category === swipeCategory
+    );
     return catItems.length > 0 ? catItems : visibleSwipeProducts;
   }, [visibleSwipeProducts, swipeCategory]);
 
@@ -268,6 +283,11 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
   const isOwnListing = Boolean(currentUserUid && currentUserUid === product.sellerUid);
   const isSold = product.status === 'sold';
   const activePhoto = !imgFailed ? product.photos[selectedPhotoIdx] || product.photos[0] : '';
+  const specRows = useMemo(() => getProductSpecRows(product), [product]);
+  const externalListingHref = useMemo(
+    () => sanitizeExternalWebsiteUrl(product.specs?.externalUrl),
+    [product.specs?.externalUrl]
+  );
 
   const initials = product.sellerName
     .split(/\s+/)
@@ -647,6 +667,17 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
                 <Star size={16} className="text-[#D97706]" />
                 <span>Seller Reviews ({visibleSellerReviews.length})</span>
               </button>
+              {externalListingHref && (
+                <a
+                  href={externalListingHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full sm:w-auto min-h-[46px] px-4 py-2.5 rounded-xl border border-[#1B5E3F] bg-[#EEF5F0] hover:bg-[#DFECE3] text-sm font-semibold text-[#1B5E3F] inline-flex items-center justify-center gap-1.5"
+                >
+                  <ExternalLink size={16} />
+                  <span>Open Listing / Booking Link</span>
+                </a>
+              )}
               {isSold && onToggleSimilarAlert && (
                 <button
                   type="button"
@@ -766,6 +797,38 @@ export const ProductProfilePage: React.FC<ProductProfilePageProps> = ({
               </p>
             </div>
           </div>
+
+          {specRows.length > 0 && (
+            <div className="space-y-3 pt-2 border-t border-[#F0EEE8]">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
+                Category Specifications
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {specRows.map((row) => (
+                  <div
+                    key={row.label}
+                    className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#ECEAE3]"
+                  >
+                    <p className="text-xs text-[#5E6266]">{row.label}</p>
+                    <p className="font-semibold text-sm sm:text-base text-[#181A1B] mt-0.5">
+                      {row.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              {externalListingHref && (
+                <a
+                  href={externalListingHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[42px] px-4 py-2 rounded-xl border border-[#1B5E3F] bg-[#EEF5F0] hover:bg-[#DFECE3] text-sm font-semibold text-[#1B5E3F] items-center gap-2"
+                >
+                  <ExternalLink size={16} />
+                  <span>Open External Property / Booking Link</span>
+                </a>
+              )}
+            </div>
+          )}
 
           {canManage && (
             <div className="pt-4 border-t border-[#E5E3DC] flex flex-wrap items-center gap-2.5">

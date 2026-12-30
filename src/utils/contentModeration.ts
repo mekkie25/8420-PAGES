@@ -279,7 +279,10 @@ export function evaluateAutoApprovalEligibility(
     {
       label: 'services',
       text: (provider.services || [])
-        .map((s) => `${s.name || ''} ${s.subCategory || ''} ${s.description || ''}`)
+        .map(
+          (s) =>
+            `${s.name || ''} ${s.subCategory || ''} ${s.description || ''} ${s.servesLabel || ''} ${s.allergens || ''} ${s.dietaryNotes || ''}`
+        )
         .join(' '),
     },
   ]);

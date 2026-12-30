@@ -301,6 +301,43 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidProductSpecs(s) {
+      return s is map
+        && s.keys().hasOnly([
+          'vehicleMake', 'vehicleModel', 'vehicleYear', 'vehicleMileageKm',
+          'vehicleBodyType', 'vehicleTransmission', 'vehicleFuelType',
+          'vehiclePapersUpToDate', 'vehicleServiceHistory', 'vehicleSaleOption',
+          'clothingTarget', 'clothingType', 'clothingSize', 'clothingBrand', 'clothingColour',
+          'propertyListingType', 'propertyType', 'propertyBedrooms', 'propertyBathrooms',
+          'propertyParking', 'propertyFurnished', 'propertyUtilities', 'propertyPetFriendly',
+          'externalUrl'
+        ])
+        && (!('vehicleMake' in s) || (s.vehicleMake is string && s.vehicleMake.size() <= 40))
+        && (!('vehicleModel' in s) || (s.vehicleModel is string && s.vehicleModel.size() <= 50))
+        && (!('vehicleYear' in s) || (s.vehicleYear is int && s.vehicleYear >= 1950 && s.vehicleYear <= 2035))
+        && (!('vehicleMileageKm' in s) || (s.vehicleMileageKm is int && s.vehicleMileageKm >= 0 && s.vehicleMileageKm <= 2000000))
+        && (!('vehicleBodyType' in s) || (s.vehicleBodyType is string && s.vehicleBodyType.size() <= 40))
+        && (!('vehicleTransmission' in s) || (s.vehicleTransmission is string && s.vehicleTransmission.size() <= 30))
+        && (!('vehicleFuelType' in s) || (s.vehicleFuelType is string && s.vehicleFuelType.size() <= 30))
+        && (!('vehiclePapersUpToDate' in s) || (s.vehiclePapersUpToDate is string && s.vehiclePapersUpToDate.size() <= 50))
+        && (!('vehicleServiceHistory' in s) || (s.vehicleServiceHistory is string && s.vehicleServiceHistory.size() <= 60))
+        && (!('vehicleSaleOption' in s) || (s.vehicleSaleOption is string && s.vehicleSaleOption.size() <= 40))
+        && (!('clothingTarget' in s) || (s.clothingTarget is string && s.clothingTarget.size() <= 30))
+        && (!('clothingType' in s) || (s.clothingType is string && s.clothingType.size() <= 40))
+        && (!('clothingSize' in s) || (s.clothingSize is string && s.clothingSize.size() <= 30))
+        && (!('clothingBrand' in s) || (s.clothingBrand is string && s.clothingBrand.size() <= 40))
+        && (!('clothingColour' in s) || (s.clothingColour is string && s.clothingColour.size() <= 30))
+        && (!('propertyListingType' in s) || (s.propertyListingType is string && s.propertyListingType.size() <= 30))
+        && (!('propertyType' in s) || (s.propertyType is string && s.propertyType.size() <= 45))
+        && (!('propertyBedrooms' in s) || (s.propertyBedrooms is int && s.propertyBedrooms >= 0 && s.propertyBedrooms <= 50))
+        && (!('propertyBathrooms' in s) || (s.propertyBathrooms is int && s.propertyBathrooms >= 0 && s.propertyBathrooms <= 50))
+        && (!('propertyParking' in s) || (s.propertyParking is string && s.propertyParking.size() <= 40))
+        && (!('propertyFurnished' in s) || (s.propertyFurnished is string && s.propertyFurnished.size() <= 30))
+        && (!('propertyUtilities' in s) || (s.propertyUtilities is string && s.propertyUtilities.size() <= 50))
+        && (!('propertyPetFriendly' in s) || (s.propertyPetFriendly is string && s.propertyPetFriendly.size() <= 30))
+        && (!('externalUrl' in s) || (s.externalUrl is string && s.externalUrl.size() <= 240));
+    }
+
     function isValidProduct(data, productId) {
       return data.keys().hasAll([
           'id', 'sellerUid', 'sellerName', 'sellerPhone', 'title',
@@ -310,7 +347,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'sellerUid', 'sellerName', 'sellerPhone', 'sellerWhatsApp', 'sellerEmail', 'title',
           'priceZar', 'previousPriceZar', 'category', 'condition', 'area', 'description',
-          'photos', 'status', 'hiddenFromPublic', 'contactStartTime', 'contactEndTime',
+          'photos', 'specs', 'status', 'hiddenFromPublic', 'contactStartTime', 'contactEndTime',
           'allowInAppChat', 'allowCall', 'allowWhatsApp', 'allowEmail', 'contactInstructions',
           'createdAt', 'updatedAt'
         ])
@@ -330,6 +367,7 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 1000
         && data.photos is list && data.photos.size() <= 30
         && (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 150000))
+        && (!('specs' in data) || isValidProductSpecs(data.specs))
         && data.status in ['available', 'sold']
         && (!('hiddenFromPublic' in data) || data.hiddenFromPublic is bool)
         && (!('contactStartTime' in data) || (data.contactStartTime is string && data.contactStartTime.size() <= 10))
@@ -434,7 +472,7 @@ service cloud.firestore {
         && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100
         && isValidId(data.providerOwnerUid)
         && data.gateway in ['payfast', 'yoco', 'demo', 'manual']
-        && data.amountZar is int && data.amountZar >= 0 && data.amountZar <= 100000
+        && data.amountZar is int && data.amountZar >= 1 && data.amountZar <= 100000
         && data.status in ['completed', 'pending', 'failed']
         && (!('checkoutId' in data) || (data.checkoutId is string && data.checkoutId.size() <= 128))
         && (!('termsConsent' in data) || (data.termsConsent is map && data.termsConsent.keys().hasOnly(['accepted', 'acceptedAt', 'version', 'signerName', 'businessName', 'planType', 'months', 'billingDayOfMonth', 'totalAmountZar', 'summary'])))
@@ -672,12 +710,16 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (incoming().ownerUid == request.auth.uid && (
-            incoming().approvalStatus == 'pending' ||
-            (incoming().approvalStatus == 'approved'
-              && exists(/databases/$(database)/documents/settings/marketplace)
-              && get(/databases/$(database)/documents/settings/marketplace).data.autoApproveListings == true)
-          ))
+          (incoming().ownerUid == request.auth.uid
+            && incoming().profileViews == 0
+            && incoming().requestsReceived == 0
+            && (!('listingTier' in incoming()) || incoming().listingTier != 'featured' || incoming().subscriptionStatus == 'active')
+            && (
+              incoming().approvalStatus == 'pending' ||
+              (incoming().approvalStatus == 'approved'
+                && exists(/databases/$(database)/documents/settings/marketplace)
+                && get(/databases/$(database)/documents/settings/marketplace).data.autoApproveListings == true)
+            ))
         );
       allow update: if isValidId(providerId) && isVerifiedUser()
         && isValidProvider(incoming(), providerId)
@@ -695,6 +737,7 @@ service cloud.firestore {
                 && get(/databases/$(database)/documents/settings/marketplace).data.autoApproveListings == true))
             && incoming().profileViews == existing().profileViews
             && incoming().requestsReceived == existing().requestsReceived
+            && (!('listingTier' in incoming()) || incoming().listingTier != 'featured' || incoming().subscriptionStatus == 'active')
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'businessName', 'ownerName', 'category', 'description', 'services',
               'serviceArea', 'workingHours', 'workingSchedule', 'specialOccasions', 'publicHolidayPolicy',
@@ -994,7 +1037,11 @@ service cloud.firestore {
         && (existing().providerOwnerUid == request.auth.uid || isAdmin());
       allow create: if isValidId(paymentId) && isVerifiedUser()
         && isValidPaymentRecord(incoming(), paymentId)
-        && (isAdmin() || incoming().providerOwnerUid == request.auth.uid)
+        && (isAdmin() || (
+          incoming().providerOwnerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/providers/$(incoming().providerId))
+          && get(/databases/$(database)/documents/providers/$(incoming().providerId)).data.ownerUid == request.auth.uid
+        ))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(paymentId) && isAdmin()

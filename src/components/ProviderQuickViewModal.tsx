@@ -7,7 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Flag,
+  ExternalLink,
   MapPin,
   Maximize2,
   Minimize2,
@@ -18,6 +18,7 @@ import {
 import { ProviderProfile, Review } from '../types';
 import { ProviderAvatar, WorkPhotoTile } from './PortfolioVisual';
 import { ContactOptionsPanel } from './ContactOptionsPanel';
+import { evaluateContactChannels } from '../utils/contactAvailability';
 import { formatServicePriceDisplay } from '../utils/categoryExperiences';
 
 interface ProviderQuickViewModalProps {
@@ -33,7 +34,6 @@ interface ProviderQuickViewModalProps {
   onOpenFullProfile: (provider: ProviderProfile) => void;
   onOpenProviderServices?: (provider: ProviderProfile) => void;
   onContactInApp: (provider: ProviderProfile) => void | Promise<void>;
-  onFlagProvider: (provider: ProviderProfile) => void;
 }
 
 export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
@@ -49,7 +49,6 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
   onOpenFullProfile,
   onOpenProviderServices,
   onContactInApp,
-  onFlagProvider,
 }) => {
   const touchStartXRef = useRef<number | null>(null);
   const [expandedPhotoIdx, setExpandedPhotoIdx] = useState<number | null>(null);
@@ -206,6 +205,22 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
   const hasRealProfilePhoto = Boolean(
     provider.profilePhoto && !provider.profilePhoto.startsWith('avatar:')
   );
+  const externalBookingLinks = useMemo(
+    () =>
+      evaluateContactChannels(
+        {
+          displayName: provider.businessName,
+          websiteUrl: provider.websiteUrl,
+          customLinks: provider.customLinks,
+        },
+        new Date()
+      ).links,
+    [provider.businessName, provider.websiteUrl, provider.customLinks]
+  );
+  const isBnbCategory =
+    provider.category === 'B&Bs & Guest Houses' ||
+    provider.category.toLowerCase().includes('b&b') ||
+    provider.category.toLowerCase().includes('guest house');
 
   return (
     <div
@@ -565,6 +580,29 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
               </button>
             </div>
 
+            {/* Direct Booking / External Links (highlighted especially for B&Bs & Guest Houses) */}
+            {externalBookingLinks.length > 0 && (
+              <div className="p-3.5 rounded-xl bg-[#EEF5F0] border border-[#C6DFCD] space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#1B5E3F]">
+                  {isBnbCategory ? 'Direct Room Booking Links' : 'Website & External Links'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {externalBookingLinks.map((link) => (
+                    <a
+                      key={link.id}
+                      href={link.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <ExternalLink size={14} />
+                      <span>{isBnbCategory ? `Book via ${link.label}` : link.label}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Direct Contact Options */}
             <div className="p-4 rounded-xl bg-white border border-[#E5E3DC] space-y-2.5">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-[#5E6266]">
@@ -577,6 +615,7 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
                   phone: provider.phone,
                   email: provider.email,
                   websiteUrl: provider.websiteUrl,
+                  customLinks: provider.customLinks,
                   workingHours: provider.workingHours,
                   contactStartTime: provider.contactStartTime,
                   contactEndTime: provider.contactEndTime,
@@ -636,28 +675,11 @@ export const ProviderQuickViewModal: React.FC<ProviderQuickViewModalProps> = ({
           </div>
 
           {/* Footer Actions */}
-          <div className="px-5 py-4 bg-[#FAF9F6] border-t border-[#E5E3DC] flex flex-col-reverse md:flex-row items-stretch md:items-center justify-between gap-3 shrink-0">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] bg-white text-sm font-medium text-[#42464A] cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => onFlagProvider(provider)}
-                className="w-full sm:w-auto min-h-[44px] px-3.5 py-2 rounded-xl border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Flag size={14} />
-                <span>Report</span>
-              </button>
-            </div>
+          <div className="px-5 py-4 bg-[#FAF9F6] border-t border-[#E5E3DC] flex items-center justify-end gap-3 shrink-0">
             <button
               type="button"
               onClick={() => onOpenFullProfile(provider)}
-              className="w-full md:w-auto min-h-[44px] px-6 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full min-h-[46px] px-6 py-2.5 rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <span>View Full Profile &amp; Book</span>
               <ArrowRight size={17} />

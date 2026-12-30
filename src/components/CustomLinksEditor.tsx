@@ -5,9 +5,12 @@ import { ExternalLinkItem } from '../types';
 interface CustomLinksEditorProps {
   customLinks?: ExternalLinkItem[];
   legacyWebsiteUrl?: string;
+  category?: string;
   onChange: (nextLinks: ExternalLinkItem[], primaryUrl: string) => void;
   maxLinks?: number;
 }
+
+const BNB_BOOKING_PRESETS = ['Booking.com', 'Airbnb', 'NightsBridge', 'LekkeSlaap', 'Direct Booking Website'];
 
 export function resolveEditableLinks(
   customLinks?: ExternalLinkItem[],
@@ -26,23 +29,28 @@ export function resolveEditableLinks(
 export const CustomLinksEditor: React.FC<CustomLinksEditorProps> = ({
   customLinks,
   legacyWebsiteUrl,
+  category,
   onChange,
   maxLinks = 12,
 }) => {
   const links = resolveEditableLinks(customLinks, legacyWebsiteUrl);
+  const isBnbCategory =
+    category === 'B&Bs & Guest Houses' ||
+    (category || '').toLowerCase().includes('b&b') ||
+    (category || '').toLowerCase().includes('guest house');
 
   const emitChange = (next: ExternalLinkItem[]) => {
     const firstValid = next.find((l) => l.url.trim().length > 0)?.url.trim() || '';
     onChange(next, firstValid);
   };
 
-  const handleAdd = () => {
+  const handleAdd = (presetLabel?: string) => {
     if (links.length >= maxLinks) return;
     emitChange([
       ...links,
       {
         id: `link-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        label: links.length === 0 ? 'Website' : '',
+        label: presetLabel || (links.length === 0 ? (isBnbCategory ? 'Booking.com' : 'Website') : ''),
         url: '',
       },
     ]);
@@ -62,34 +70,59 @@ export const CustomLinksEditor: React.FC<CustomLinksEditorProps> = ({
         <div>
           <p className="text-xs font-semibold text-[#181A1B] inline-flex items-center gap-1.5">
             <Globe size={14} className="text-[#1B5E3F]" />
-            <span>Website &amp; Custom Links (optional · e.g. Google Docs, Portfolio, Facebook)</span>
+            <span>
+              {isBnbCategory
+                ? 'Direct Room Booking & Guest House Links (Booking.com, Airbnb, NightsBridge, Website)'
+                : 'Website & Custom Links (optional · e.g. Google Docs, Portfolio, Facebook)'}
+            </span>
           </p>
           <p className="text-[11px] text-[#5E6266]">
-            Give each link your own label so customers know whether it opens your website, Google
-            Docs gallery, Facebook page, or price brochure.
+            {isBnbCategory
+              ? 'Paste your Booking.com, Airbnb, NightsBridge, LekkeSlaap, or own booking page URL so guests can book a room in 1 tap from your profile.'
+              : 'Give each link your own label so customers know whether it opens your website, Google Docs gallery, Facebook page, or price brochure.'}
           </p>
         </div>
         {links.length < maxLinks && (
           <button
             type="button"
-            onClick={handleAdd}
+            onClick={() => handleAdd()}
             className="min-h-[34px] px-3 rounded-lg border border-[#1B5E3F] text-[#1B5E3F] hover:bg-[#EEF5F0] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
           >
             <Plus size={13} />
-            <span>Add link</span>
+            <span>{isBnbCategory ? 'Add booking link' : 'Add link'}</span>
           </button>
         )}
       </div>
 
+      {isBnbCategory && links.length < maxLinks && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-[#5E6266]">Quick add:</span>
+          {BNB_BOOKING_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => handleAdd(preset)}
+              className="px-2.5 py-1 rounded-lg bg-[#EEF5F0] hover:bg-[#DCECE1] border border-[#C6DFCD] text-[11px] font-semibold text-[#1B5E3F] cursor-pointer"
+            >
+              + {preset}
+            </button>
+          ))}
+        </div>
+      )}
+
       {links.length === 0 ? (
         <div className="p-3 rounded-xl bg-white border border-dashed border-[#D4D0C5] flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E6266]">
-          <span>No website or portfolio links added yet.</span>
+          <span>
+            {isBnbCategory
+              ? 'No direct booking links added yet.'
+              : 'No website or portfolio links added yet.'}
+          </span>
           <button
             type="button"
-            onClick={handleAdd}
+            onClick={() => handleAdd()}
             className="font-semibold text-[#1B5E3F] hover:underline cursor-pointer"
           >
-            + Add your first link
+            {isBnbCategory ? '+ Add Booking.com / Room link' : '+ Add your first link'}
           </button>
         </div>
       ) : (
@@ -106,7 +139,11 @@ export const CustomLinksEditor: React.FC<CustomLinksEditorProps> = ({
                   maxLength={60}
                   value={link.label}
                   onChange={(e) => handleUpdate(link.id, { label: e.target.value })}
-                  placeholder="Label (e.g. Google Docs, Website)"
+                  placeholder={
+                    isBnbCategory
+                      ? 'Label (e.g. Booking.com, Airbnb)'
+                      : 'Label (e.g. Google Docs, Website)'
+                  }
                   className="w-full min-h-[38px] px-3 rounded-lg border border-[#D4D0C5] text-xs sm:text-sm"
                 />
               </div>
@@ -117,7 +154,9 @@ export const CustomLinksEditor: React.FC<CustomLinksEditorProps> = ({
                   maxLength={240}
                   value={link.url}
                   onChange={(e) => handleUpdate(link.id, { url: e.target.value })}
-                  placeholder="https://..."
+                  placeholder={
+                    isBnbCategory ? 'https://www.booking.com/hotel/za/...' : 'https://...'
+                  }
                   className="w-full min-h-[38px] px-3 rounded-lg border border-[#D4D0C5] text-xs sm:text-sm"
                 />
               </div>

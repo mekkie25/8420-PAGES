@@ -92,7 +92,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
     >
       <div>
         {/* Visual Showcase Header */}
-        <div className="relative h-28 sm:h-36 md:h-40 w-full overflow-hidden bg-[#F3F2EE] border-b border-[#EFECE6]">
+        <div className="relative h-24 sm:h-36 md:h-40 w-full overflow-hidden bg-[#F3F2EE] border-b border-[#EFECE6]">
           <div
             className="absolute top-2.5 left-2.5 z-20 w-9 h-9 rounded-xl bg-white/95 border border-black/10 flex items-center justify-center shadow-sm"
             title={provider.category}
@@ -180,7 +180,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
         </div>
 
         {/* Content Body */}
-        <div className="p-3 md:p-4 space-y-2 md:space-y-2.5">
+        <div className="p-2.5 sm:p-4 space-y-1.5 sm:space-y-2.5">
           {/* Metadata Line */}
           <div className="flex items-center justify-between gap-2 text-[11px] md:text-xs text-[#5E6266]">
             <div className="flex items-center gap-1.5 min-w-0 truncate">
@@ -215,11 +215,11 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
             <ProviderAvatar
               src={provider.profilePhoto}
               name={provider.businessName}
-              sizeClass="w-10 h-10 md:w-11 md:h-11"
+              sizeClass="w-9 h-9 sm:w-11 sm:h-11"
               shape={provider.avatarShape}
             />
             <div className="min-w-0 flex-1">
-              <h3 className="font-display font-bold text-base md:text-[17px] text-[#181A1B] group-hover:text-[#1B5E3F] transition-colors leading-tight truncate">
+              <h3 className="font-display font-bold text-[15px] sm:text-[17px] text-[#181A1B] group-hover:text-[#1B5E3F] transition-colors leading-tight truncate">
                 {provider.businessName}
               </h3>
               <p className="text-xs text-[#5E6266] truncate">{provider.ownerName}</p>
@@ -273,7 +273,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
       </div>
 
       {/* Footer Action */}
-      <div className="px-3 pb-3 md:px-4 md:pb-4 pt-2 border-t border-[#F0EEE8] flex items-center justify-between gap-2 bg-[#FCFBF9]">
+      <div className="px-2.5 pb-2.5 sm:px-4 sm:pb-4 pt-2 border-t border-[#F0EEE8] flex items-center justify-between gap-2 bg-[#FCFBF9]">
         <span className="inline-flex items-center gap-1 text-xs text-[#5E6266] truncate">
           <MapPin className="w-3.5 h-3.5 shrink-0 text-[#6B7075]" />
           <span className="truncate">{primaryArea}</span>

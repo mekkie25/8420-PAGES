@@ -51,7 +51,39 @@ interface CheckoutRecord {
 
 const otpStore = new Map<string, OtpRecord>();
 const otpRateLimits = new Map<string, { count: number; windowStart: number }>();
+const apiRateLimits = new Map<string, { count: number; windowStart: number }>();
 const checkoutStore = new Map<string, CheckoutRecord>();
+
+function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const entry = apiRateLimits.get(key);
+  if (!entry || now - entry.windowStart >= windowMs) {
+    apiRateLimits.set(key, { count: 1, windowStart: now });
+    return true;
+  }
+  if (entry.count >= maxRequests) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+// Periodically prune expired OTPs, rate limit windows, and stale checkouts (>24h)
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of otpStore) {
+    if (now > v.expiresAt) otpStore.delete(k);
+  }
+  for (const [k, v] of otpRateLimits) {
+    if (now - v.windowStart > 30 * 60 * 1000) otpRateLimits.delete(k);
+  }
+  for (const [k, v] of apiRateLimits) {
+    if (now - v.windowStart > 30 * 60 * 1000) apiRateLimits.delete(k);
+  }
+  for (const [k, v] of checkoutStore) {
+    if (now - v.createdAt > 24 * 60 * 60 * 1000) checkoutStore.delete(k);
+  }
+}, 10 * 60 * 1000).unref();
 
 function loadFallbackState(): MarketplaceState {
   try {
@@ -218,7 +250,9 @@ function loadFirebaseWebConfig(): { apiKey?: string; projectId?: string; firesto
   return {};
 }
 
-async function verifyOwnerAdminBearer(req: express.Request): Promise<{ ok: boolean; email?: string; reason?: string }> {
+async function verifyFirebaseBearer(
+  req: express.Request
+): Promise<{ ok: boolean; uid?: string; email?: string; emailVerified?: boolean; reason?: string }> {
   const authHeader = req.get('authorization') || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (!token) {
@@ -241,17 +275,32 @@ async function verifyOwnerAdminBearer(req: express.Request): Promise<{ ok: boole
       return { ok: false, reason: 'Invalid or expired authentication session.' };
     }
     const payload = (await resp.json()) as {
-      users?: Array<{ email?: string; emailVerified?: boolean }>;
+      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
     };
     const user = payload.users?.[0];
-    const email = user?.email?.toLowerCase() || '';
-    if (!user || user.emailVerified !== true || email !== OWNER_ADMIN_EMAIL.toLowerCase()) {
-      return { ok: false, reason: 'Owner admin privileges required.' };
+    if (!user?.localId) {
+      return { ok: false, reason: 'Invalid authentication session.' };
     }
-    return { ok: true, email };
+    return {
+      ok: true,
+      uid: user.localId,
+      email: user.email?.toLowerCase() || '',
+      emailVerified: user.emailVerified === true,
+    };
   } catch {
     return { ok: false, reason: 'Could not verify authentication token.' };
   }
+}
+
+async function verifyOwnerAdminBearer(req: express.Request): Promise<{ ok: boolean; email?: string; reason?: string }> {
+  const verified = await verifyFirebaseBearer(req);
+  if (!verified.ok) {
+    return { ok: false, reason: verified.reason };
+  }
+  if (!verified.emailVerified || verified.email !== OWNER_ADMIN_EMAIL.toLowerCase()) {
+    return { ok: false, reason: 'Owner admin privileges required.' };
+  }
+  return { ok: true, email: verified.email };
 }
 
 function buildAdminTelemetryPayload(): AdminTelemetryPayload {
@@ -470,6 +519,11 @@ async function startServer() {
 
   // Record a site visit (hashed visitor ID, zero raw PII)
   app.post('/api/telemetry/visit', (req, res) => {
+    const ipKey = `visit:${req.ip || 'unknown'}`;
+    if (!checkRateLimit(ipKey, 30, 60 * 1000)) {
+      res.status(429).json({ error: 'Too many requests.' });
+      return;
+    }
     const rawVisitorId =
       typeof req.body?.visitorId === 'string' && req.body.visitorId.trim()
         ? req.body.visitorId.trim().slice(0, 80)
@@ -492,6 +546,11 @@ async function startServer() {
 
   // Record a client or runtime crash/error report
   app.post('/api/telemetry/crash', (req, res) => {
+    const ipKey = `crash:${req.ip || 'unknown'}`;
+    if (!checkRateLimit(ipKey, 20, 60 * 1000)) {
+      res.status(429).json({ error: 'Too many crash reports.' });
+      return;
+    }
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
     if (!message) {
       res.status(400).json({ error: 'Crash message is required.' });
@@ -593,6 +652,11 @@ async function startServer() {
     }
 
     const now = Date.now();
+    const ipKey = `otp_ip:${req.ip || 'unknown'}`;
+    if (!checkRateLimit(ipKey, 10, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many SMS requests from this connection. Please wait a few minutes.' });
+      return;
+    }
     const rate = otpRateLimits.get(phone);
     if (rate && now - rate.windowStart < 10 * 60 * 1000 && rate.count >= 5) {
       res.status(429).json({ error: 'Too many SMS codes requested. Please wait a few minutes.' });
@@ -673,6 +737,15 @@ async function startServer() {
 
   // SMS Job Alert Notification (when Twilio or Clickatell is connected)
   app.post('/api/sms/notify', async (req, res) => {
+    const auth = await verifyFirebaseBearer(req);
+    if (!auth.ok || !auth.uid) {
+      res.status(401).json({ error: 'Sign in required to send job alert SMS.' });
+      return;
+    }
+    if (!checkRateLimit(`sms_notify:${auth.uid}`, 10, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'SMS alert limit reached. Please wait a few minutes.' });
+      return;
+    }
     const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
     const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 160) : '';
     if (!rawPhone || !message) {
@@ -680,6 +753,10 @@ async function startServer() {
       return;
     }
     const phone = normalizeZaPhone(rawPhone);
+    if (phone.length < 10 || phone.length > 16) {
+      res.status(400).json({ error: 'Invalid destination cellphone number.' });
+      return;
+    }
     try {
       const mode = await sendRealSms(phone, message);
       res.json({ sent: mode !== 'demo', mode });
@@ -742,15 +819,32 @@ async function startServer() {
   }
 
   app.post('/api/payments/create-checkout', async (req, res) => {
+    if (!checkRateLimit(`checkout:${req.ip || 'unknown'}`, 20, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many checkout attempts. Please wait a minute and try again.' });
+      return;
+    }
     const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId.trim() : '';
     const businessName =
       typeof req.body?.businessName === 'string' ? req.body.businessName.trim().slice(0, 80) : '8420 Business';
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
-    const amountZar = Math.max(1, Math.min(100000, Math.round(Number(req.body?.amountZar) || 149)));
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 160) : '';
+    const rawAmount = Number(req.body?.amountZar);
+    if (!Number.isFinite(rawAmount) || rawAmount < 10 || rawAmount > 100000) {
+      res.status(400).json({ error: 'Invalid checkout amount.' });
+      return;
+    }
+    const envMinMonthly = Number(process.env.SUBSCRIPTION_MONTHLY_PRICE_ZAR);
+    const amountZar = Math.round(rawAmount);
     const billingPlan = normalizeCheckoutBillingPlan(req.body?.billingPlan, amountZar);
+    if (Number.isFinite(envMinMonthly) && envMinMonthly >= 10) {
+      const expectedMinimum = Math.round(envMinMonthly) * billingPlan.months;
+      if (amountZar < expectedMinimum) {
+        res.status(400).json({ error: 'Checkout amount does not match the selected plan price.' });
+        return;
+      }
+    }
     const requestedGateway = req.body?.gateway as 'payfast' | 'yoco' | 'auto' | undefined;
 
-    if (!providerId) {
+    if (!providerId || !/^[a-zA-Z0-9_-]{1,128}$/.test(providerId)) {
       res.status(400).json({ error: 'Provider ID is required to start checkout.' });
       return;
     }
@@ -832,13 +926,14 @@ async function startServer() {
           ? `${billingPlan.months}-Month Advance`
           : '1-Month Pass';
 
+      const buyerEmail = email || process.env.PAYFAST_FALLBACK_EMAIL?.trim() || '';
       const formFields: Record<string, string> = {
         merchant_id: process.env.PAYFAST_MERCHANT_ID!.trim(),
         merchant_key: process.env.PAYFAST_MERCHANT_KEY!.trim(),
         return_url: `${origin}/?payment=success&gateway=payfast&providerId=${encodeURIComponent(providerId)}&checkoutId=${checkoutId}`,
         cancel_url: `${origin}/?payment=cancelled&providerId=${encodeURIComponent(providerId)}`,
         notify_url: `${origin}/api/payments/payfast-itn`,
-        email_address: email || 'mypostcodepages@gmail.com',
+        ...(buyerEmail ? { email_address: buyerEmail } : {}),
         m_payment_id: checkoutId,
         amount: amountZar.toFixed(2),
         item_name: `8420 Pages (${planDescriptor}) - ${businessName}`.slice(0, 95),
@@ -941,7 +1036,19 @@ async function startServer() {
       return;
     }
 
-    // Sandbox demo verification
+    // Sandbox demo verification (disabled automatically once live payment keys are configured)
+    const liveStatus = getIntegrationStatus().payments;
+    if (
+      liveStatus.payfastConfigured ||
+      liveStatus.yocoConfigured ||
+      process.env.DISABLE_DEMO_PAYMENTS === 'true'
+    ) {
+      res.status(403).json({
+        verified: false,
+        error: 'Demo checkout verification is disabled when live payments are enabled.',
+      });
+      return;
+    }
     record.status = 'paid';
     res.json({
       verified: true,
@@ -952,28 +1059,57 @@ async function startServer() {
     });
   });
 
-  // PayFast ITN webhook with MD5 signature check
-  app.post('/api/payments/payfast-itn', (req, res) => {
-    const payload = req.body as Record<string, string>;
-    const receivedSig = payload?.signature || '';
+  // PayFast ITN webhook with signature, merchant, amount, and live server-to-server validation
+  app.post('/api/payments/payfast-itn', async (req, res) => {
+    const payload = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, string>;
+    const receivedSig = String(payload.signature || '');
     const withoutSig: Record<string, string> = {};
-    for (const [k, v] of Object.entries(payload || {})) {
+    for (const [k, v] of Object.entries(payload)) {
       if (k !== 'signature') withoutSig[k] = String(v);
     }
     const expectedSig = buildPayFastSignature(withoutSig, process.env.PAYFAST_PASSPHRASE);
-    if (!receivedSig || receivedSig !== expectedSig) {
+    if (!receivedSig || !safeEqualHex(receivedSig.toLowerCase(), expectedSig.toLowerCase())) {
       res.status(400).send('Invalid signature');
       return;
     }
-    const checkoutId = payload.m_payment_id;
+    const expectedMerchantId = process.env.PAYFAST_MERCHANT_ID?.trim();
+    if (expectedMerchantId && String(payload.merchant_id || '').trim() !== expectedMerchantId) {
+      res.status(400).send('Invalid merchant');
+      return;
+    }
+    const checkoutId = String(payload.m_payment_id || '').trim();
     const record = checkoutStore.get(checkoutId);
     if (record && payload.payment_status === 'COMPLETE') {
+      const amountGross = Number(payload.amount_gross);
+      if (!Number.isFinite(amountGross) || Math.abs(amountGross - record.amountZar) > 0.01) {
+        res.status(400).send('Amount mismatch');
+        return;
+      }
+      const isSandbox = process.env.PAYFAST_SANDBOX !== 'false';
+      if (!isSandbox) {
+        try {
+          const validateBody = new URLSearchParams(withoutSig).toString();
+          const validateResp = await fetch('https://www.payfast.co.za/eng/query/validate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: validateBody,
+          });
+          const validateText = (await validateResp.text()).trim();
+          if (!validateResp.ok || validateText !== 'VALID') {
+            res.status(400).send('ITN validation failed');
+            return;
+          }
+        } catch {
+          res.status(502).send('ITN validation unavailable');
+          return;
+        }
+      }
       record.status = 'paid';
     }
     res.status(200).send('OK');
   });
 
-  // Yoco webhook with HMAC-SHA256 verification
+  // Yoco webhook with HMAC-SHA256, replay-window, and amount verification
   app.post('/api/payments/yoco-webhook', (req, res) => {
     const secret = process.env.YOCO_WEBHOOK_SECRET?.trim();
     if (!secret) {
@@ -981,10 +1117,19 @@ async function startServer() {
       return;
     }
     const sigHeader = req.get('webhook-signature') || '';
+    const tsHeader = req.get('webhook-timestamp') || '';
     const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
     if (!rawBody || !sigHeader) {
       res.status(400).send('Missing signature');
       return;
+    }
+    if (tsHeader) {
+      const tsNum = Number(tsHeader);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (!Number.isFinite(tsNum) || Math.abs(nowSec - tsNum) > 300) {
+        res.status(401).send('Expired webhook timestamp');
+        return;
+      }
     }
     const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('base64');
     const providedParts = sigHeader.split(' ').map((p) => p.replace(/^v1,/, ''));
@@ -997,11 +1142,21 @@ async function startServer() {
       res.status(401).send('Invalid webhook signature');
       return;
     }
-    const event = req.body as { type?: string; payload?: { metadata?: { checkoutId?: string } } };
+    const event = req.body as {
+      type?: string;
+      payload?: { amount?: number; metadata?: { checkoutId?: string } };
+    };
     const checkoutId = event?.payload?.metadata?.checkoutId;
     if (event?.type === 'payment.succeeded' && checkoutId) {
       const record = checkoutStore.get(checkoutId);
-      if (record) record.status = 'paid';
+      if (record) {
+        const paidCents = event.payload?.amount;
+        if (typeof paidCents === 'number' && Math.abs(paidCents - record.amountZar * 100) > 1) {
+          res.status(400).send('Amount mismatch');
+          return;
+        }
+        record.status = 'paid';
+      }
     }
     res.status(200).send('OK');
   });
@@ -1024,6 +1179,12 @@ async function startServer() {
   });
 
   app.post('/api/guide-chat', async (req, res) => {
+    if (!checkRateLimit(`guide:${req.ip || 'unknown'}`, 20, 60 * 1000)) {
+      res.status(429).json({
+        error: 'Too many guide messages in a row. Please wait a minute and try again.',
+      });
+      return;
+    }
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       res.status(503).json({
@@ -1033,9 +1194,10 @@ async function startServer() {
       return;
     }
 
-    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const message =
+      typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 1000) : '';
     const currentView =
-      typeof req.body?.currentView === 'string' ? req.body.currentView.trim() : 'home';
+      typeof req.body?.currentView === 'string' ? req.body.currentView.trim().slice(0, 40) : 'home';
     const history = Array.isArray(req.body?.history) ? req.body.history.slice(-6) : [];
 
     if (!message) {
@@ -1056,7 +1218,7 @@ async function startServer() {
       const historyText = history
         .map((h: { role?: unknown; text?: unknown }) => {
           const roleLabel = h?.role === 'user' ? 'User' : 'Guide';
-          const text = typeof h?.text === 'string' ? h.text : '';
+          const text = typeof h?.text === 'string' ? h.text.trim().slice(0, 400) : '';
           return text ? `${roleLabel}: ${text}` : '';
         })
         .filter(Boolean)
