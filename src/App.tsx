@@ -141,6 +141,7 @@ import { BanNoticeCard } from './components/BanNoticeCard';
 import type { LegalTab } from './components/LegalModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { InstallAppGuideModal } from './components/InstallAppGuideModal';
+import { OverlayScrollbar } from './components/OverlayScrollbar';
 import { UserAvatarMenu } from './components/UserAvatarMenu';
 import { ShareAppModal } from './components/ShareAppModal';
 import { WaveLoader } from './components/WaveLoader';
@@ -2380,7 +2381,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F9F9F7] text-[#181A1B] pb-16 md:pb-0 overflow-x-hidden">
+    <div className="min-h-screen flex flex-col bg-[#F9F9F7] text-[#181A1B] pb-20 overflow-x-clip">
+      <OverlayScrollbar />
       {showIntroSplash && <IntroBookSplash onComplete={handleFinishIntroSplash} />}
       {!showIntroSplash && transitionState.active && (
         <WaveLoader
@@ -2810,21 +2812,21 @@ export default function App() {
         </header>
       )}
 
-      {/* Full-width Edge-to-Edge Banner below Header (Services & Buy & Sell) */}
+      {/* Full-width Edge-to-Edge Banner below Header — art breathes openly above a sleek bottom search bar */}
       {!mobileMenuOpen && (view === 'home' || view === 'products') && (
-        <section className="relative w-full overflow-hidden bg-[#0B2239] border-b border-[#071B30]/20">
+        <section className="relative w-full min-h-[210px] sm:min-h-[270px] md:min-h-[310px] flex flex-col justify-end overflow-hidden bg-[#0B2239] border-b border-[#071B30]/20">
           <img
             src="/assets/aistudio/Postmasburg_Sunset_Welcome_Banner__1__cabd057a.png"
             alt="Postmasburg sunset banner"
-            className="absolute inset-0 w-full h-full object-cover object-center sm:object-[72%_center]"
+            className="absolute inset-0 w-full h-full object-cover object-center sm:object-[68%_38%]"
           />
           <div
-            className="absolute inset-0 bg-gradient-to-b from-[#071B30]/72 via-[#071B30]/58 to-[#071B30]/78"
+            className="absolute inset-0 bg-gradient-to-b from-transparent via-[#071B30]/15 to-[#071B30]/80"
             aria-hidden="true"
           />
 
-          <div className="relative z-10 w-full max-w-2xl mx-auto px-4 py-6 sm:py-9 md:py-11 text-center space-y-3 sm:space-y-4">
-            <h1 className="font-display text-xl sm:text-3xl md:text-[2.15rem] font-bold text-white leading-tight drop-shadow-sm [text-wrap:balance]">
+          <div className="relative z-10 w-full max-w-2xl mx-auto px-3.5 sm:px-4 pt-14 pb-3.5 sm:pt-20 sm:pb-5 text-center space-y-2 sm:space-y-2.5">
+            <h1 className="font-display text-lg sm:text-2xl md:text-[1.85rem] font-bold text-white leading-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.55)] [text-wrap:balance]">
               {view === 'home'
                 ? 'What service are you looking for?'
                 : 'What product are you looking for?'}
@@ -2836,18 +2838,18 @@ export default function App() {
                   e.preventDefault();
                   runSearch(searchInput);
                 }}
-                className="flex items-center gap-1.5 bg-white rounded-xl sm:rounded-2xl p-1 sm:p-1.5 shadow-lg border border-white/40 max-w-xl mx-auto"
+                className="flex items-center gap-1.5 bg-white/95 backdrop-blur-xs rounded-xl p-1 shadow-lg border border-white/50 max-w-lg mx-auto"
               >
                 <div className="flex-1 flex items-center gap-2 pl-2.5 min-w-0">
-                  <Search className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#5E6266] shrink-0" />
+                  <Search className="w-4 h-4 text-[#5E6266] shrink-0" />
                   <input
                     ref={heroSearchInputRef}
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Search plumber, geyser, electrician..."
+                    placeholder="Plumber, geyser, electrician..."
                     aria-label="What service are you looking for?"
-                    className="w-full min-h-[38px] sm:min-h-[44px] text-sm sm:text-base text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent min-w-0"
+                    className="w-full min-h-[38px] sm:min-h-[40px] text-sm text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent min-w-0"
                   />
                   {searchInput && (
                     <button
@@ -2857,7 +2859,7 @@ export default function App() {
                         setSearchResult(null);
                         setSearchError('');
                       }}
-                      className="min-h-[30px] min-w-[30px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
+                      className="min-h-[32px] min-w-[32px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
                       aria-label="Clear search"
                     >
                       <X className="w-4 h-4" />
@@ -2867,28 +2869,28 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={searching}
-                  className="min-h-[38px] sm:min-h-[44px] px-4 sm:px-5 rounded-lg sm:rounded-xl bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  className="min-h-[36px] sm:min-h-[40px] px-4 rounded-lg bg-[#1B5E3F] hover:bg-[#154A31] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 >
                   {searching ? `${searchProgress}%` : 'Search'}
                 </button>
               </form>
             ) : (
-              <div className="flex items-center gap-2 bg-white rounded-xl sm:rounded-2xl p-1 sm:p-1.5 shadow-lg border border-white/40 max-w-xl mx-auto">
+              <div className="flex items-center gap-2 bg-white/95 backdrop-blur-xs rounded-xl p-1 shadow-lg border border-white/50 max-w-lg mx-auto">
                 <div className="flex-1 flex items-center gap-2 pl-2.5 min-w-0">
-                  <Search className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#5E6266] shrink-0" />
+                  <Search className="w-4 h-4 text-[#5E6266] shrink-0" />
                   <input
                     type="text"
                     value={productSearchText}
                     onChange={(e) => setProductSearchText(e.target.value)}
-                    placeholder="Search bakkie, room, solar..."
+                    placeholder="Bakkie, room, solar..."
                     aria-label="What product are you looking for?"
-                    className="w-full min-h-[38px] sm:min-h-[44px] text-sm sm:text-base text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent min-w-0"
+                    className="w-full min-h-[38px] sm:min-h-[40px] text-sm text-[#181A1B] placeholder:text-[#7A7E82] focus:outline-none bg-transparent min-w-0"
                   />
                   {productSearchText && (
                     <button
                       type="button"
                       onClick={() => setProductSearchText('')}
-                      className="min-h-[30px] min-w-[30px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
+                      className="min-h-[32px] min-w-[32px] flex items-center justify-center text-[#6B7075] hover:text-[#181A1B] cursor-pointer shrink-0"
                       aria-label="Clear product search"
                     >
                       <X className="w-4 h-4" />
@@ -2898,7 +2900,7 @@ export default function App() {
               </div>
             )}
 
-            <p className="text-xs sm:text-sm text-white/90 drop-shadow-xs">
+            <p className="text-xs text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]">
               {view === 'home' ? (
                 <>
                   Own a local business?{' '}
@@ -2918,7 +2920,7 @@ export default function App() {
                     onClick={handleSellProductClick}
                     className="font-semibold text-[#D6F3E2] underline underline-offset-2 hover:text-white cursor-pointer"
                   >
-                    Sell Free
+                    Sell it here
                   </button>
                 </>
               )}
@@ -3165,19 +3167,18 @@ export default function App() {
               </section>
             )}
 
-            <section ref={servicesSectionRef} className="space-y-4 md:space-y-5 scroll-mt-4">
-              <div className="flex flex-col md:flex-row md:items-end justify-between gap-2 md:gap-3">
+            <section ref={servicesSectionRef} className="space-y-3 md:space-y-4 scroll-mt-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-lg sm:text-xl md:text-2xl font-bold text-[#181A1B]">
-                    Postmasburg Trades &amp; Local Businesses
+                  <h2 className="font-display text-base sm:text-xl font-bold text-[#181A1B] leading-tight">
+                    Postmasburg Trades &amp; Businesses
                   </h2>
-                  <p className="text-xs sm:text-sm text-[#5E6266] mt-0.5">
-                    Browse approved local businesses, price lists, and verified customer reviews in
-                    8420.
+                  <p className="hidden sm:block text-xs text-[#5E6266] mt-0.5">
+                    Approved local businesses, price lists, and verified reviews.
                   </p>
                 </div>
-                <div className="flex items-center justify-between sm:justify-start gap-2 md:gap-3">
-                  <span className="text-xs md:text-sm font-medium text-[#5E6266] tabular-nums">
+                <div className="flex items-center justify-between sm:justify-start gap-2">
+                  <span className="text-xs font-medium text-[#5E6266] tabular-nums">
                     {browsableProviders.length === 0
                       ? `0 of ${liveProviders.length}`
                       : servicesBrowseMode === 'continuous'
@@ -3194,18 +3195,16 @@ export default function App() {
                 </div>
               </div>
 
-              {/* CLEAN DROPDOWN FILTER & SORT BAR */}
-              <div className="bg-white rounded-xl md:rounded-2xl border border-[#E5E3DC] p-3 md:p-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-end gap-2.5 md:gap-3">
-                  <div className="relative lg:min-w-[230px]" ref={serviceCatDropdownRef}>
-                    <span className="block text-[11px] font-semibold text-[#5E6266] mb-1">
-                      Category
-                    </span>
+              {/* COMPACT INSTAGRAM-PROPORTIONED FILTER BAR (40px+ touch targets) */}
+              <div className="bg-white rounded-xl border border-[#E5E3DC] p-2 sm:p-2.5">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 sm:gap-2">
+                  <div className="relative col-span-2 sm:min-w-[200px]" ref={serviceCatDropdownRef}>
                     <button
                       type="button"
                       id="service-cat-select"
+                      aria-label="Filter by service category"
                       onClick={() => setServiceCatMenuOpen((prev) => !prev)}
-                      className={`w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border text-xs md:text-sm font-medium text-[#181A1B] flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      className={`w-full min-h-[40px] px-3 rounded-xl border text-xs sm:text-sm font-medium text-[#181A1B] flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                         selectedCategories.length > 0
                           ? 'border-[#1B5E3F] bg-[#EEF5F0]/50'
                           : 'border-[#D4D0C5] bg-white hover:border-[#1B5E3F]'
@@ -3213,7 +3212,7 @@ export default function App() {
                     >
                       <span className="truncate">
                         {selectedCategories.length === 0
-                          ? `All categories (${liveProviders.length})`
+                          ? `Categories (${liveProviders.length})`
                           : selectedCategories.length === 1
                           ? selectedCategories[0]
                           : `${selectedCategories.length} categories`}
@@ -3222,7 +3221,7 @@ export default function App() {
                     </button>
 
                     {serviceCatMenuOpen && (
-                      <div className="absolute left-0 right-0 sm:right-auto sm:w-80 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-2 space-y-1.5 max-h-80 overflow-y-auto">
+                      <div className="absolute left-0 right-0 sm:right-auto sm:w-72 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-1.5 space-y-1 max-h-56 overflow-y-auto">
                         <div className="sticky top-0 bg-white pt-0.5 pb-1.5 space-y-1.5 border-b border-[#F0EEE8] z-10">
                           <div className="flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg border border-[#D4D0C5] focus-within:border-[#1B5E3F] bg-[#FAF9F6]">
                             <Search size={13} className="text-[#5E6266] shrink-0" />
@@ -3325,65 +3324,49 @@ export default function App() {
                     )}
                   </div>
 
-                  <div className="lg:min-w-[165px]">
-                    <label
-                      htmlFor="service-rating-select"
-                      className="block text-[11px] font-semibold text-[#5E6266] mb-1"
-                    >
-                      Rating &amp; hours
-                    </label>
-                    <select
-                      id="service-rating-select"
-                      value={ratingFilter}
-                      onChange={(e) =>
-                        setRatingFilter(e.target.value as 'all' | '4_plus' | 'weekends')
-                      }
-                      className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
-                    >
-                      <option value="all">All ratings &amp; hours</option>
-                      <option value="4_plus">4.0★ &amp; above</option>
-                      <option value="weekends">Open weekends</option>
-                    </select>
-                  </div>
+                  <select
+                    id="service-rating-select"
+                    aria-label="Filter by rating and hours"
+                    value={ratingFilter}
+                    onChange={(e) =>
+                      setRatingFilter(e.target.value as 'all' | '4_plus' | 'weekends')
+                    }
+                    className="min-h-[40px] px-2.5 rounded-xl border border-[#D4D0C5] bg-white text-xs sm:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+                  >
+                    <option value="all">All ratings</option>
+                    <option value="4_plus">4.0★ &amp; above</option>
+                    <option value="weekends">Open weekends</option>
+                  </select>
 
-                  <div className="lg:min-w-[175px]">
-                    <label
-                      htmlFor="service-sort-select"
-                      className="block text-[11px] font-semibold text-[#5E6266] mb-1"
-                    >
-                      Sort by
-                    </label>
-                    <select
-                      id="service-sort-select"
-                      value={serviceSort}
-                      onChange={(e) => setServiceSort(e.target.value as ServiceSortOption)}
-                      className="w-full min-h-[38px] md:min-h-[42px] px-2.5 md:px-3 rounded-xl border border-[#D4D0C5] bg-white text-xs md:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
-                    >
-                      <option value="highest_rated">Highest rated</option>
-                      <option value="alpha_asc">Name (A to Z)</option>
-                      <option value="alpha_desc">Name (Z to A)</option>
-                      <option value="price_asc">Price: lowest first</option>
-                      <option value="price_desc">Price: highest first</option>
-                    </select>
-                  </div>
+                  <select
+                    id="service-sort-select"
+                    aria-label="Sort businesses"
+                    value={serviceSort}
+                    onChange={(e) => setServiceSort(e.target.value as ServiceSortOption)}
+                    className="min-h-[40px] px-2.5 rounded-xl border border-[#D4D0C5] bg-white text-xs sm:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+                  >
+                    <option value="highest_rated">Top rated</option>
+                    <option value="alpha_asc">A → Z</option>
+                    <option value="alpha_desc">Z → A</option>
+                    <option value="price_asc">Price: Low</option>
+                    <option value="price_desc">Price: High</option>
+                  </select>
 
                   {(selectedCategories.length > 0 ||
                     ratingFilter !== 'all' ||
                     serviceSort !== 'highest_rated') && (
-                    <div className="flex items-end">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedCategories([]);
-                          setServiceCatMenuOpen(false);
-                          setRatingFilter('all');
-                          setServiceSort('highest_rated');
-                        }}
-                        className="w-full sm:w-auto min-h-[42px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
-                      >
-                        Reset
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategories([]);
+                        setServiceCatMenuOpen(false);
+                        setRatingFilter('all');
+                        setServiceSort('highest_rated');
+                      }}
+                      className="col-span-2 sm:col-span-1 min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
+                    >
+                      Reset
+                    </button>
                   )}
                 </div>
               </div>
@@ -4150,60 +4133,62 @@ export default function App() {
         </div>
       </footer>
 
-      <nav
-        aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DC] h-14 pb-safe grid grid-cols-4"
-      >
-        <button
-          type="button"
-          onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
-          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            view === 'home' || view === 'profile' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
-          }`}
+      {!mobileMenuOpen && (
+        <nav
+          aria-label="Quick navigation"
+          className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DC] min-h-[56px] pb-safe grid grid-cols-4 md:bottom-4 md:left-1/2 md:-translate-x-1/2 md:right-auto md:w-[400px] md:rounded-2xl md:border md:shadow-lg md:pb-0"
         >
-          <Home size={18} />
-          <span className="text-[11px]">Services</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigateWithLoader('products', 'Opening Buy & Sell...')}
-          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            view === 'products' || view === 'product_profile'
-              ? 'text-[#1B5E3F] font-semibold'
-              : 'text-[#5E6266]'
-          }`}
-        >
-          <ShoppingBag size={18} />
-          <span className="text-[11px]">Buy &amp; Sell</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigateWithLoader('emergency', 'Opening Emergency directory...')}
-          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            view === 'emergency' ? 'text-[#DC2626] font-semibold' : 'text-[#5E6266]'
-          }`}
-        >
-          <Siren size={18} className={view === 'emergency' ? 'text-[#DC2626]' : ''} />
-          <span className="text-[11px]">Emergency</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigateWithLoader('messages', 'Opening Messages...')}
-          className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            view === 'messages' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266]'
-          }`}
-        >
-          <div className="relative">
-            <MessageSquare size={18} />
-            {unreadMessagesCount > 0 && (
-              <span className="absolute -top-1 -right-2 px-1 rounded-full bg-[#1B5E3F] text-white text-[9px] font-bold leading-tight tabular-nums">
-                {unreadMessagesCount}
-              </span>
-            )}
-          </div>
-          <span className="text-[11px]">Messages</span>
-        </button>
-      </nav>
+          <button
+            type="button"
+            onClick={() => navigateWithLoader('home', 'Opening Services directory...')}
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+              view === 'home' || view === 'profile' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266] hover:text-[#181A1B]'
+            }`}
+          >
+            <Home size={19} />
+            <span className="text-[11px] leading-none">Services</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateWithLoader('products', 'Opening Buy & Sell...')}
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+              view === 'products' || view === 'product_profile'
+                ? 'text-[#1B5E3F] font-semibold'
+                : 'text-[#5E6266] hover:text-[#181A1B]'
+            }`}
+          >
+            <ShoppingBag size={19} />
+            <span className="text-[11px] leading-none">Buy &amp; Sell</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateWithLoader('emergency', 'Opening Emergency directory...')}
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+              view === 'emergency' ? 'text-[#DC2626] font-semibold' : 'text-[#5E6266] hover:text-[#181A1B]'
+            }`}
+          >
+            <Siren size={19} className={view === 'emergency' ? 'text-[#DC2626]' : ''} />
+            <span className="text-[11px] leading-none">Emergency</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateWithLoader('messages', 'Opening Messages...')}
+            className={`min-h-[52px] relative flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+              view === 'messages' ? 'text-[#1B5E3F] font-semibold' : 'text-[#5E6266] hover:text-[#181A1B]'
+            }`}
+          >
+            <div className="relative">
+              <MessageSquare size={19} />
+              {unreadMessagesCount > 0 && (
+                <span className="absolute -top-1 -right-2 px-1 rounded-full bg-[#1B5E3F] text-white text-[9px] font-bold leading-tight tabular-nums">
+                  {unreadMessagesCount}
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] leading-none">Messages</span>
+          </button>
+        </nav>
+      )}
 
       {/* 3-PORTAL LOGIN CHOOSER MODAL */}
       {showLoginModal && (

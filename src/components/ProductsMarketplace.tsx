@@ -540,7 +540,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
                 id="prod-cat-select"
                 aria-label="Filter by category"
                 onClick={() => setCatMenuOpen((prev) => !prev)}
-                className={`w-full min-h-[34px] md:min-h-[38px] px-2.5 rounded-lg md:rounded-xl border text-xs font-medium text-[#181A1B] flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+                className={`w-full min-h-[40px] px-3 rounded-xl border text-xs sm:text-sm font-medium text-[#181A1B] flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
                   selectedCategories.length > 0
                     ? 'border-[#1B5E3F] bg-[#EEF5F0]/50'
                     : 'border-[#D4D0C5] bg-white hover:border-[#1B5E3F]'
@@ -548,7 +548,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               >
                 <span className="truncate">
                   {selectedCategories.length === 0
-                    ? `All categories (${publicProducts.length})`
+                    ? `Categories (${publicProducts.length})`
                     : selectedCategories.length === 1
                     ? selectedCategories[0]
                     : `${selectedCategories.length} categories`}
@@ -557,7 +557,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               </button>
 
               {catMenuOpen && (
-                <div className="absolute left-0 right-0 sm:right-auto sm:w-80 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-2 space-y-1.5 max-h-80 overflow-y-auto">
+                <div className="absolute left-0 right-0 sm:right-auto sm:w-72 mt-1.5 z-30 bg-white rounded-xl border border-[#D4D0C5] shadow-xl p-1.5 space-y-1 max-h-56 overflow-y-auto">
                   <div className="sticky top-0 bg-white pt-0.5 pb-1.5 space-y-1.5 border-b border-[#F0EEE8] z-10">
                     <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#D4D0C5] focus-within:border-[#1B5E3F] bg-[#FAF9F6]">
                       <Search size={13} className="text-[#5E6266] shrink-0" />
@@ -672,11 +672,11 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               aria-label="Filter by condition"
               value={selectedCondition}
               onChange={(e) => setSelectedCondition(e.target.value as 'All' | ProductCondition)}
-              className="min-h-[34px] md:min-h-[38px] px-2 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-xs text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+              className="min-h-[40px] px-2.5 rounded-xl border border-[#D4D0C5] bg-white text-xs sm:text-sm text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
             >
               {conditionFilterOptions.map((cond) => (
                 <option key={cond} value={cond}>
-                  {cond === 'All' ? 'Condition: All' : cond}
+                  {cond === 'All' ? 'All conditions' : cond}
                 </option>
               ))}
             </select>
@@ -686,7 +686,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               aria-label="Sort listings"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as ProductSortOption)}
-              className="min-h-[34px] md:min-h-[38px] px-2 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white text-xs font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
+              className="min-h-[40px] px-2.5 rounded-xl border border-[#D4D0C5] bg-white text-xs sm:text-sm font-medium text-[#181A1B] focus:outline-none focus:border-[#1B5E3F]"
             >
               <option value="newest">Newest</option>
               <option value="oldest">Oldest</option>
@@ -698,12 +698,12 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
               <option value="rating_asc">Rating: Low</option>
             </select>
 
-            <label className="min-h-[34px] md:min-h-[38px] px-2.5 rounded-lg md:rounded-xl border border-[#D4D0C5] bg-white inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#42464A] cursor-pointer select-none whitespace-nowrap">
+            <label className="min-h-[40px] px-3 rounded-xl border border-[#D4D0C5] bg-white inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-medium text-[#42464A] cursor-pointer select-none whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={showSold}
                 onChange={(e) => setShowSold(e.target.checked)}
-                className="w-3.5 h-3.5 accent-[#1B5E3F]"
+                className="w-4 h-4 accent-[#1B5E3F]"
               />
               <span>Sold</span>
             </label>
@@ -723,7 +723,7 @@ export const ProductsMarketplace: React.FC<ProductsMarketplaceProps> = ({
                   setSortBy('newest');
                   setShowSold(false);
                 }}
-                className="min-h-[34px] md:min-h-[38px] px-2.5 rounded-lg md:rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] px-3.5 rounded-xl border border-[#D4D0C5] hover:border-[#181A1B] text-xs font-semibold text-[#42464A] cursor-pointer whitespace-nowrap"
               >
                 Reset
               </button>
